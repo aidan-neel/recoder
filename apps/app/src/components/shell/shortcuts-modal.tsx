@@ -56,6 +56,7 @@ const GROUPS: Group[] = [
 		rows: [
 			[['1', '2', '3', '4'], 'Switch tab'],
 			[['j', 'k'], 'Next and previous file or bug'],
+			[['f'], 'Follow the review while it runs'],
 			[['n', 'p'], 'Next and previous finding in the diff'],
 			[['o'], 'Open or shut the file'],
 			[['v'], 'Mark the file as viewed'],

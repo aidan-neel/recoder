@@ -13,6 +13,9 @@
 @import './chapters.css';
 @import './bugs.css';
 @import './run.css';
+@import './lens.css';
+@import './lens-map.css';
+@import './lens-pane.css';
 @import './studio.css';
 @import './summary.css';
 @import './ask.css';

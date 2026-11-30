@@ -1,0 +1,142 @@
+/* ───────── Lens: a review in progress, as a map of the change beside its code ───────── */
+.lens {
+	display: flex;
+	min-width: 0;
+	min-height: 0;
+	flex: 1;
+	flex-direction: column;
+	overflow-y: auto;
+}
+
+/* ── The status line: what the review does now, then its counts. It keeps its height in every state. ── */
+.lens-status-row {
+	flex-shrink: 0;
+}
+.lens-status {
+	display: flex;
+	height: 48px;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+}
+.lens-status-now {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 9px;
+}
+.lens-status-dot {
+	position: relative;
+	width: 7px;
+	height: 7px;
+	flex-shrink: 0;
+	border-radius: 50%;
+	background: var(--text-ghost);
+	transition: background-color var(--dur-toggle) ease-out;
+}
+.lens-status-dot[data-busy] {
+	background: var(--accent);
+}
+/* A ring leaves the dot while the review works: opacity and scale only, so it costs no layout. */
+.lens-status-dot[data-busy]::after {
+	position: absolute;
+	border-radius: inherit;
+	background: var(--accent);
+	animation: lens-ping 2s var(--ease-out) infinite;
+	content: '';
+	inset: 0;
+}
+.lens-status-title {
+	flex-shrink: 0;
+	color: var(--text-primary);
+	font-size: 14px;
+	font-weight: 500;
+	line-height: 20px;
+	white-space: nowrap;
+}
+.lens-status-detail {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: 14px;
+	line-height: 20px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.lens-status-file {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+}
+.lens-status-facts {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 6px;
+}
+/*
+ * Each count keeps its shape all run: the number sits in a slot as wide as its widest value, right-aligned, so a
+ * count that gains a digit moves neither its word nor the badges beside it.
+ */
+.lens-stat-number {
+	min-width: 2ch;
+	justify-content: flex-end;
+}
+/* `100%`: three digits and a percent sign, which is wider than a digit. */
+.lens-stat-read .lens-stat-number {
+	min-width: 4.7ch;
+}
+/* `1 problem` and `2 problems` share one width. */
+.lens-stat-problems {
+	min-width: 82px;
+}
+
+/* ── The stage: the map and the lens side by side, filling the page under the status line. ── */
+.lens-stage {
+	display: grid;
+	min-height: 440px;
+	flex: 1;
+	grid-template-columns: clamp(340px, 34%, 440px) minmax(0, 1fr);
+	gap: 20px;
+	padding-bottom: 16px;
+}
+.lens-skeleton {
+	width: auto;
+	height: auto;
+	border-radius: var(--radius-card);
+}
+
+/* ── The lens's keyframes, for the status line, the map and the pane. ── */
+@keyframes lens-ping {
+	0% {
+		opacity: 0.55;
+		scale: 1;
+	}
+	70%,
+	100% {
+		opacity: 0;
+		scale: 2.8;
+	}
+}
+@keyframes lens-breathe {
+	0%,
+	100% {
+		opacity: 0.25;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+@keyframes lens-scrolled {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+@keyframes lens-fade {
+	from {
+		opacity: 0;
+	}
+}

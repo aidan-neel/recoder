@@ -425,8 +425,12 @@ It departs from the root `DESIGN.md` (apps/web) in six places:
     full width on the header's gutters, so a bug's chevron, its evidence and
     its votes end on the header's edge. The tab row carries the
     review's own facts as badges (commit, when, model, duration) and posting the
-    review. While a review is queued, runs or is paused, there is
-    no box: its four steps are rows in the bugs' row language (the same
+    review. While a review is queued, runs or is paused, the tab is the
+    lens (see **The lens**), and the tab row holds the commit and model
+    badges and a quiet `Details` toggle; the clock stays in the tab, and
+    pausing and cancelling is the header's review control. `Details`
+    (kept in this browser, lit while on) swaps the lens for the review's
+    four steps as rows in the bugs' row language (the same
     hairlines, title, badge row and chevron lane), with a 16px glyph lane
     before the name: a check once done, a spinner while it runs, a ring while
     it waits or is paused. A done step folds to its badges (claims,
@@ -439,9 +443,7 @@ It departs from the root `DESIGN.md` (apps/web) in six places:
     Cleared), then `N more cleared · N waiting`. A waiting step is its name
     in faint text, with no chevron. A queued review adds a `Waiting to
     start` row with the reason as a badge; a paused one puts `Paused` first
-    on the step it holds. The tab row then holds the commit and model badges,
-    Pause (ghost; Resume, primary, once paused) and Cancel (outline); the
-    clock stays in the tab. Under the steps, the findings of the review
+    on the step it holds. Under the steps, the findings of the review
     before this one stay to read, named "Previous review" with its commit and
     time, stepped back and with nothing to act on, until the new review
     replaces them. A failed, out-of-date, cancelled or missing
@@ -778,8 +780,9 @@ Motion explains a change and never makes the person wait.
   move, Enter opens, `r` reviews and `/` opens a pull request by link. On a
   pull request, 1 to 4 pick a tab, j/k move between files or bugs, `v` marks
   a file viewed, `o` opens or shuts it, `n` and `p` step through the findings
-  in the diff, `r` reviews (or reviews again) and `t` goes to a file. On a
-  bug, Enter opens or closes it, `p` posts it, `y` copies its fix prompt and
+  in the diff, `r` reviews (or reviews again) and `t` goes to a file. While
+  a review runs, j/k step through the map's files and `f` follows the
+  review. On a bug, Enter opens or closes it, `p` posts it, `y` copies its fix prompt and
   `x` dismisses it.
 - **Enter and Space on a focused control belong to that control.** Page keys
   stand down while typing or while a dialog or menu is open.
@@ -940,6 +943,56 @@ https://app.paper.design/file/01M83XRZXCC3NW9JBP9HXHP8FD.
   growing from that bubble's middle. A new message pulses its head once (a ring that swells and fades) and, while no
   window is open, peeks its first line up and to the left of the head for six seconds. Under reduced motion every
   one of these only fades.
+
+## The lens
+
+A review in progress is a map of the change beside the code the review is at
+(`components/lens/`, `lib/lens/`, `styles/lens*.css`). The page keeps one
+shape from the first second to the last: the status line, the map and the
+lens header never move, and what changes changes inside them.
+
+- **The status line** (48px) says what the review does now in a few words
+  (`Reading part 2 of 5`, `Checking 3 claims`), then its subject (a part's
+  title, a claim, a file badge), then four badges that are there from the
+  start: problems, checking, cleared and the share read. Each number has a
+  fixed slot and rolls; a badge never appears, leaves or changes width.
+- **The map** (34% of the page, 340 to 440px) holds every changed file as a
+  tile sized by the square root of its changed lines. The tiles are grouped
+  by folder until the review writes its guide, then by the guide's
+  chapters; on that change they glide to their parts on the soft spring,
+  bare for the flight, and their names fade back when they land (past 80
+  files they change at once). A tile is an outline while it waits, the
+  accent tint with a slow breath while it is read, the selected fill once
+  read, and the tint of its worst problem after one is proven. It prints
+  the file's name only where the name fits whole, on one line or broken
+  before the extension; a tile too small for it stays bare and the line
+  under the map names it. Problem numbers sit in its corner (three at
+  most) and a dot stands for each claim under check (three at most). The
+  line under the map is the legend, or the file under the pointer or the
+  focus.
+- **The lens** shows one file: a 24px header in line with the map's first
+  part (file badge, line counts, where the review is with it, Follow, Open
+  in Changes), then the guide's sentence for its part, then its hunks
+  through the kit's `CodeLines` with each claim under its line. A claim
+  reads `To check`, `Checking`, its tier once proven (with its number,
+  unless it is an FYI), `Not proven` or `Dropped`; the verdict's reason
+  opens under it. A long
+  hunk is cut to 48 lines around its first claim and a file to six hunks,
+  with the way to Changes for the rest.
+- **Follow.** The lens follows the review: the claim that changed last,
+  else the file being read, and it stays at least 4.5 seconds on a file.
+  A file it moved to fades in. A pick by the person (a tile, a problem,
+  `j` or `k`) shows at once and stops the following; Follow or `f` gives
+  it back.
+- **Problems** open under the code as a list, one line a problem (number,
+  title, file badge with its line), 232px at most and scrolling past that.
+  It is the one part of the page that grows, a row at a time. Pointing at
+  a row lights its tile; pressing it brings the line into the lens. The
+  full card, with the explanation and the fix prompt, is on the finished
+  review.
+- **Problem numbers** follow the order the problems were proven, so a
+  number never changes once given.
+
 
 ## Changes
 
