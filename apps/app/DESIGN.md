@@ -266,7 +266,10 @@ It departs from the root `DESIGN.md` (apps/web) in six places:
   one link and the pill another. Each repository loads one page of 30 first; the next pages load as the
   end of the list nears, with skeleton rows at the end while they do and
   one plain line with Retry when a page fails. Rows append in place, below the
-  ones shown, with no entrance.
+  ones shown, with no entrance. With no repository tracked, Connect a
+  repository here, in Automations and in Guidelines opens the repository dialog
+  over the page. While an empty list is read for a repository just added,
+  skeleton rows stand in, never "No open pull requests."
 - **Repositories page**: a full-width page, not the settings column. The bar
   names it and holds a filter field (`/` focuses it; it narrows by owner and
   name) and Add repository (primary), which opens the repository dialog: the

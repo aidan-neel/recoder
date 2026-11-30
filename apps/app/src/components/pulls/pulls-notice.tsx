@@ -6,7 +6,6 @@ import { Link } from '@/components/common/link';
 import { OfflineNotice } from '@/components/common/offline-notice';
 import { useApi } from '@/lib/api/client';
 import type { PullListView } from '@/lib/pulls/types';
-import { openSettings } from '@/lib/settings/open-settings';
 import { newReviewHref, SAMPLE_HREF } from '@/lib/shell/routes';
 
 /** True when a filter, a repository or search text narrows the list. */
@@ -26,7 +25,7 @@ function clearNarrowing(view: PullListView): void {
  * load failed, nothing is connected yet, the filters match nothing, or there
  * is nothing open. Each one names the way out.
  */
-export function PullsNotice({ view }: { view: PullListView }) {
+export function PullsNotice({ view, onConnect }: { view: PullListView; onConnect: () => void }) {
 	const { base } = useApi();
 
 	if (view.offline) return <OfflineNotice onRetry={view.refresh} />;
@@ -49,7 +48,7 @@ export function PullsNotice({ view }: { view: PullListView }) {
 				detail="Connect one and its open pull requests show here."
 				actions={
 					<>
-						<Button variant="primary" onClick={() => openSettings('connections')}>
+						<Button variant="primary" onClick={onConnect}>
 							Connect a repository
 						</Button>
 						<Button asChild variant="outline">

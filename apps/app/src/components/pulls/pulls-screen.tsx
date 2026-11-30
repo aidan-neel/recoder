@@ -3,6 +3,7 @@
 import { Button, Icon, Skeleton } from '@recoder/ui';
 import { useCallback } from 'react';
 
+import { useConnectRepository } from '@/lib/connections/use-connect-repository';
 import type { PullListView, PullRow, PullTarget } from '@/lib/pulls/types';
 import { useOpenPull } from '@/lib/pulls/use-open-pull';
 import { usePullList } from '@/lib/pulls/use-pull-list';
@@ -14,6 +15,7 @@ import { useAction } from '@/lib/shell/use-action';
 import { Age } from '@/components/common/age';
 import { FindField } from '@/components/common/find-field';
 import { Page } from '@/components/common/page';
+import { RepoBrowser } from '@/components/connections/repo-browser';
 
 import { PullFilterMenu } from './pull-filter';
 import { LoadingPullRows, PullList } from './pull-list';
@@ -84,6 +86,7 @@ export function PullsScreen() {
 	const view = usePullList();
 	const opener = useOpenPull();
 	const opening = useAction();
+	const connect = useConnectRepository();
 	const target = opener.resolve(view.query);
 	const pasted = openLabel(target);
 	const loading = view.phase === 'loading';
@@ -156,11 +159,12 @@ export function PullsScreen() {
 					) : null}
 					{!loading && view.rows.length === 0 && !pasted && !view.more.available ? (
 						<div className="page-notice">
-							<PullsNotice view={view} />
+							<PullsNotice view={view} onConnect={() => connect.setOpen(true)} />
 						</div>
 					) : null}
 				</div>
 			</div>
+			<RepoBrowser open={connect.open} onOpenChange={connect.setOpen} />
 		</Page>
 	);
 }

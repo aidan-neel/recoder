@@ -2,6 +2,7 @@ import {
 	REVIEW_CANCELLED,
 	repoLabels,
 	type Provider,
+	type PullList,
 	type PullListItem,
 	type Repo,
 	type ReviewListItem
@@ -96,6 +97,16 @@ export function needsReview({ item, review }: ListedPull): boolean {
 /** True when `repoId` is still connected; a removed repo's reviews and chats stay on the server with nowhere to open. */
 export function isConnectedRepo(repos: Repo[] | null, repoId: string): boolean {
 	return repos?.some((repo) => repo.id === repoId) ?? false;
+}
+
+/**
+ * True while the list is read and the one on screen cannot say that nothing is open: it holds no pull request and was
+ * read before one of the tracked repositories was added. Both times come from the server.
+ */
+export function awaitsFirstRead(list: PullList | null, repos: Repo[] | null, reading: boolean): boolean {
+	if (!reading || !list || list.items.length > 0) return false;
+
+	return repos?.some((repo) => repo.createdAt > list.fetchedAt) ?? false;
 }
 
 /** Two repository names are one name whatever their case, as the forge and `repoLabels` read them. */
