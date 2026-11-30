@@ -200,15 +200,15 @@ const GLIDE_MS = 430;
 /**
  * True while the map's tiles glide to new parts: from the render that names another set of parts (`order`) until
  * the glide is over. The tiles hide their names and marks for the flight, since a box that changes shape in flight
- * would stretch them.
+ * would stretch them. Never true where the tiles change part at once (`glides` false).
  */
-export function useRegrouping(order: string): boolean {
+export function useRegrouping(order: string, glides: boolean): boolean {
 	const [seen, setSeen] = useState(order);
 	const [moving, setMoving] = useState(false);
 
 	if (order !== seen) {
 		setSeen(order);
-		setMoving(seen !== '');
+		setMoving(seen !== '' && glides);
 	}
 
 	useEffect(() => {

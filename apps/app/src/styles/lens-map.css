@@ -203,6 +203,10 @@
 	opacity: 0;
 	transition: none;
 }
+/* The chosen file's bright edge waits out the flight too: a part's head would cut it as the tile passes under. */
+.lens-map[data-regrouping] .lens-tile[data-selected] > .lens-tile-face {
+	box-shadow: inset 0 0 0 1px transparent;
+}
 .lens-tile-name {
 	display: block;
 }

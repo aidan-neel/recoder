@@ -1,7 +1,7 @@
 'use client';
 
 import { DiffStat, Icon, SPRING_SOFT, SwapText } from '@recoder/ui';
-import { LayoutGroup, motion } from 'motion/react';
+import { LayoutGroup, motion, useReducedMotionConfig } from 'motion/react';
 import { memo, useCallback, useState } from 'react';
 
 import { namesWhole } from '@/lib/lens/lens-label';
@@ -218,15 +218,17 @@ interface LensMapProps {
  * The change as a map: every file a tile, grouped by the parts of the review's guide (by folder until the guide is
  * written), each tile showing whether the review has read it, reads it now or found something in it. The map keeps
  * its size whatever the review does; when the guide arrives the tiles glide to their parts on the kit's soft
- * spring, bare for the flight, and their names fade back when they land. The line under it names the file under
- * the pointer, and the legend when there is none.
+ * spring, bare for the flight, and their names fade back when they land; past `MOST_GLIDING` files, and under
+ * reduced motion, they change part at once. The line under it names the file under the pointer, and the legend when
+ * there is none.
  */
 export function LensMap({ parts, selected, linked, onPick }: LensMapProps) {
 	const order = parts.map((part) => part.id).join('|');
 	const [pointed, setPointed] = useState<Pointed | null>(null);
 	const count = parts.reduce((sum, part) => sum + part.tiles.length, 0);
-	const glides = count <= MOST_GLIDING;
-	const regrouping = useRegrouping(order);
+	const reduced = useReducedMotionConfig();
+	const glides = count <= MOST_GLIDING && !reduced;
+	const regrouping = useRegrouping(order, glides);
 	const point = useCallback((path: string | null) => setPointed(path === null ? null : { path, order }), [order]);
 
 	const live =
