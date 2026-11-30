@@ -1,0 +1,340 @@
+/* ───────── Lens pane: a header in line with the map's first part, the code, then what was found ───────── */
+.lens-pane {
+	display: flex;
+	min-width: 0;
+	min-height: 0;
+	flex-direction: column;
+}
+.lens-pane-head {
+	display: flex;
+	height: 24px;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 10px;
+}
+.lens-pane-state {
+	color: var(--text-faint);
+	font-size: 12px;
+	line-height: 16px;
+}
+.lens-pane-state [data-state='reading'] {
+	color: var(--accent-text);
+}
+.lens-pane-tools {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 2px;
+	margin-left: auto;
+}
+.lens-pane-tools > [data-size='icon'] {
+	width: 24px;
+	min-width: 24px;
+	height: 24px;
+}
+/* Follow is lit while the lens goes where the review goes, and quiet once a person took it over. */
+/* The way to a review's details, in the tab row: lit while the details are shown. */
+.details-toggle[aria-pressed='true'] {
+	background: var(--bg-selected);
+	color: var(--text-primary);
+}
+.lens-follow {
+	color: var(--text-faint);
+}
+.lens-follow[aria-pressed='true'] {
+	color: var(--text-secondary);
+}
+.lens-follow-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--text-ghost);
+	transition: background-color var(--dur-toggle) ease-out;
+}
+.lens-follow[aria-pressed='true'] > .lens-follow-dot {
+	background: var(--accent);
+}
+.lens-pane-body {
+	min-height: 0;
+	flex: 1;
+	outline: none;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+/* A hairline under the header once the code has scrolled under it, so a line cut by the edge reads as scrolled. */
+@supports (animation-timeline: scroll()) {
+	.lens-pane-body::before {
+		position: sticky;
+		z-index: 1;
+		top: 0;
+		display: block;
+		height: 1px;
+		margin-bottom: -1px;
+		background: var(--line-subtle);
+		animation: lens-scrolled linear both;
+		animation-range: 0 12px;
+		animation-timeline: scroll(nearest block);
+		content: '';
+	}
+}
+.lens-file {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding-bottom: 20px;
+}
+/* A file the review moved to fades in; a file a person picked is there in the same frame. */
+.lens-file[data-soft] {
+	animation: lens-fade var(--dur-swap) var(--ease-out);
+}
+.lens-explain {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 2px 0 4px;
+}
+.lens-explain-title {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	color: var(--text-primary);
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 20px;
+}
+.lens-explain-text {
+	max-width: 720px;
+	color: var(--text-muted);
+	font-size: 13px;
+	line-height: 20px;
+}
+.lens-quiet {
+	display: flex;
+	min-height: 44px;
+	align-items: center;
+	color: var(--text-faint);
+	font-size: 13px;
+}
+.lens-more {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.lens-loose {
+	display: flex;
+	flex-direction: column;
+}
+
+/* ── A claim under its line ── */
+/* The kit pads a line's note; here the claim pads itself, so its opening starts from nothing. */
+.lens-file [data-ui='code-line-note'] {
+	padding-top: 0;
+	padding-bottom: 0;
+}
+.lens-pin {
+	--pin-ink: var(--text-muted);
+
+	display: grid;
+	grid-template-rows: 1fr;
+	scroll-margin-top: 80px;
+}
+.lens-pin[data-arrives] {
+	transition:
+		grid-template-rows var(--dur-disclose) var(--ease-out),
+		opacity var(--dur-disclose) var(--ease-out);
+}
+@starting-style {
+	.lens-pin[data-arrives] {
+		grid-template-rows: 0fr;
+		opacity: 0;
+	}
+}
+.lens-pin-inner {
+	min-height: 0;
+	overflow: hidden;
+}
+.lens-pin-line {
+	display: flex;
+	min-height: 32px;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 6px 0;
+}
+.lens-pin-word {
+	margin-top: 1px;
+}
+.lens-pin-title {
+	min-width: 0;
+	color: var(--pin-ink);
+	font-size: 13px;
+	line-height: 20px;
+	transition: color var(--dur-disclose) ease-out;
+}
+.lens-pin[data-kind='checking'] {
+	--pin-ink: var(--text-secondary);
+}
+.lens-pin[data-kind='problem'] {
+	--pin-ink: var(--text-primary);
+}
+.lens-pin[data-kind='problem'] .lens-pin-title {
+	font-weight: 500;
+}
+.lens-pin[data-kind='cleared'] {
+	--pin-ink: var(--text-faint);
+}
+.lens-pin[data-marked] .lens-pin-title {
+	color: var(--text-primary);
+}
+/* The live dot of a claim under check. */
+.lens-pin-dot {
+	width: 5px;
+	height: 5px;
+	flex-shrink: 0;
+	border-radius: 50%;
+	background: currentcolor;
+	animation: lens-breathe 1.6s ease-in-out infinite;
+}
+.lens[data-paused] .lens-pin-dot {
+	animation-play-state: paused;
+}
+.lens-pin-number {
+	display: grid;
+	width: 18px;
+	height: 18px;
+	flex-shrink: 0;
+	border-radius: 50%;
+	background: var(--sev-medium-solid);
+	color: var(--bg-canvas);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1;
+	place-items: center;
+}
+.lens-pin-line > .lens-pin-number {
+	transition:
+		opacity var(--dur-toggle) var(--ease-out),
+		scale var(--dur-disclose) var(--ease-out);
+}
+@starting-style {
+	.lens-pin-line > .lens-pin-number {
+		opacity: 0;
+		scale: 0.5;
+	}
+}
+.lens-pin[data-tone='high'] .lens-pin-number,
+.lens-found-row[data-tone='high'] .lens-pin-number {
+	background: var(--sev-high-solid);
+}
+/* The verdict's reason opens under the claim when it lands. */
+.lens-pin-note {
+	display: grid;
+	grid-template-rows: 0fr;
+	opacity: 0;
+	transition:
+		grid-template-rows var(--dur-disclose) var(--ease-out),
+		opacity var(--dur-disclose) var(--ease-out);
+}
+.lens-pin-note[data-shown] {
+	grid-template-rows: 1fr;
+	opacity: 1;
+}
+.lens-pin-note > div {
+	min-height: 0;
+	overflow: hidden;
+}
+.lens-pin-note p {
+	max-width: 720px;
+	margin: 0;
+	padding: 0 0 8px;
+	color: var(--text-muted);
+	font-size: 12.5px;
+	line-height: 18px;
+}
+.lens-pin[data-kind='cleared'] .lens-pin-note p {
+	color: var(--text-faint);
+}
+
+/* ── What the review found so far: shut while there is nothing, then one line a problem. ── */
+.lens-found {
+	display: grid;
+	flex-shrink: 0;
+	grid-template-rows: 1fr;
+	transition: grid-template-rows var(--dur-disclose) var(--ease-out);
+}
+.lens-found[data-empty] {
+	grid-template-rows: 0fr;
+}
+.lens-found-inner {
+	display: flex;
+	min-height: 0;
+	max-height: 232px;
+	flex-direction: column;
+	overflow: hidden;
+	border-top: 1px solid var(--line-subtle);
+}
+.lens-found[data-empty] > .lens-found-inner {
+	border-top-color: transparent;
+}
+.lens-found-head {
+	display: flex;
+	height: 32px;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 8px;
+	padding-top: 4px;
+}
+.lens-found-list {
+	min-height: 0;
+	margin: 0 -8px;
+	padding: 0;
+	list-style: none;
+	overflow-y: auto;
+}
+.lens-found-item {
+	display: grid;
+	grid-template-rows: 1fr;
+	transition: grid-template-rows var(--dur-disclose) var(--ease-out);
+}
+@starting-style {
+	.lens-found-item {
+		grid-template-rows: 0fr;
+	}
+}
+.lens-found-row {
+	display: flex;
+	width: 100%;
+	min-height: 0;
+	align-items: center;
+	gap: 10px;
+	overflow: hidden;
+	padding: 7px 8px;
+	border-radius: var(--radius-row);
+	outline: none;
+	text-align: left;
+	transition: background-color var(--dur-hover) var(--ease-hover);
+}
+@media (hover: hover) {
+	.lens-found-row:hover {
+		background: var(--bg-hover);
+	}
+}
+.lens-found-row:active {
+	background: var(--bg-selected);
+	transition-duration: var(--dur-tap);
+}
+.lens-found-row[aria-current] {
+	background: var(--bg-selected);
+}
+.lens-found-row:focus-visible {
+	box-shadow: inset 0 0 0 2px var(--focus-color);
+}
+.lens-found-title {
+	min-width: 0;
+	color: var(--text-primary);
+	font-size: 13px;
+	line-height: 18px;
+}
+.lens-found-row [data-ui='file-chip'] {
+	flex-shrink: 0;
+	color: var(--text-faint);
+}

@@ -1,0 +1,352 @@
+/* ───────── Lens map: the change as tiles, grouped by the parts of the guide ───────── */
+.lens-map {
+	display: flex;
+	min-width: 0;
+	min-height: 0;
+	flex-direction: column;
+}
+.lens-parts {
+	display: flex;
+	min-height: 0;
+	flex: 1;
+	flex-direction: column;
+	gap: 8px;
+	overflow-y: auto;
+}
+/* A part takes its share of the map's height and never less than a row of tiles a finger can hit. */
+.lens-part {
+	display: flex;
+	min-height: 68px;
+	flex-basis: 0;
+	flex-direction: column;
+}
+/* A part's head stays over the tiles, so a tile on its way to another part passes under it. */
+.lens-part-head {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	height: 24px;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 8px;
+	background: var(--bg-canvas);
+}
+.lens-part-number {
+	flex-shrink: 0;
+	color: var(--text-ghost);
+	font-family: var(--font-code);
+	font-size: 11px;
+	line-height: 16px;
+}
+.lens-part-icon {
+	width: 13px;
+	height: 13px;
+	flex-shrink: 0;
+	color: var(--text-ghost);
+}
+.lens-part-title {
+	min-width: 0;
+	flex: 1;
+	overflow: hidden;
+	color: var(--text-secondary);
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 16px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	transition: color var(--dur-toggle) ease-out;
+}
+.lens-part[data-kind='folder'] .lens-part-title {
+	font-family: var(--font-code);
+	font-size: 12px;
+	font-weight: 400;
+}
+.lens-part[data-state='waiting'] .lens-part-title {
+	color: var(--text-faint);
+}
+.lens-part-state {
+	min-width: 52px;
+	flex-shrink: 0;
+	color: var(--text-faint);
+	text-align: right;
+	font-size: 12px;
+	line-height: 16px;
+	transition: color var(--dur-toggle) ease-out;
+}
+.lens-part[data-state='reading'] .lens-part-state {
+	color: var(--accent-text);
+}
+
+/* The tiles sit in percent of their part, 3px apart: each is padded 1.5px and the box is pulled out by as much. */
+.lens-tiles {
+	position: relative;
+	min-height: 0;
+	flex: 1;
+	margin: -1.5px;
+	font-family: var(--font-code);
+	font-size: 11px;
+	line-height: 15px;
+}
+.lens-tile {
+	--tile-fill: transparent;
+	--tile-ink: var(--text-faint);
+	--tile-edge: var(--line-subtle);
+
+	position: absolute;
+	padding: 1.5px;
+	font: inherit;
+	outline: none;
+	cursor: pointer;
+}
+.lens-tile-face {
+	position: relative;
+	display: block;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	padding: 6px 8px;
+	border-radius: var(--radius-chip);
+	background-color: var(--tile-fill);
+	box-shadow: inset 0 0 0 1px var(--tile-edge);
+	color: var(--tile-ink);
+	text-align: left;
+	transition:
+		background-color var(--dur-disclose) ease-out,
+		box-shadow var(--dur-disclose) ease-out,
+		color var(--dur-disclose) ease-out;
+}
+/* The wash under the pointer and the breath of a file being read share one layer, so neither repaints the tile. */
+.lens-tile-face::after {
+	position: absolute;
+	border-radius: inherit;
+	background: rgb(var(--wash-rgb) / 0.07);
+	content: '';
+	inset: 0;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity var(--dur-hover) var(--ease-hover);
+}
+.lens-tile[data-state='read'] {
+	--tile-fill: var(--bg-selected);
+	--tile-ink: var(--text-muted);
+	--tile-edge: transparent;
+}
+.lens-tile[data-state='reading'] {
+	--tile-fill: var(--accent-tint);
+	--tile-ink: var(--accent-text);
+	--tile-edge: transparent;
+}
+.lens-tile[data-state='reading'] > .lens-tile-face::after {
+	background: var(--accent-tint);
+	animation: lens-breathe 2.4s ease-in-out infinite;
+}
+/* A paused review holds still. */
+.lens[data-paused] .lens-tile[data-state='reading'] > .lens-tile-face::after {
+	animation-play-state: paused;
+}
+.lens-tile[data-tone='medium'] {
+	--tile-fill: var(--sev-medium-tint);
+	--tile-ink: var(--sev-medium);
+	--tile-edge: color-mix(in oklab, var(--sev-medium-solid) 55%, transparent);
+}
+.lens-tile[data-tone='high'] {
+	--tile-fill: var(--sev-high-tint);
+	--tile-ink: var(--sev-high);
+	--tile-edge: color-mix(in oklab, var(--sev-high-solid) 55%, transparent);
+}
+@media (hover: hover) {
+	.lens-tile:hover > .lens-tile-face::after {
+		animation: none;
+		background: rgb(var(--wash-rgb) / 0.07);
+		opacity: 1;
+	}
+}
+.lens-tile[data-linked] > .lens-tile-face::after {
+	animation: none;
+	background: rgb(var(--wash-rgb) / 0.07);
+	opacity: 1;
+}
+.lens-tile:active > .lens-tile-face::after {
+	background: rgb(var(--wash-rgb) / 0.12);
+	opacity: 1;
+	transition-duration: var(--dur-tap);
+}
+/* The file in the lens: a brighter edge and ink, in place, with no move from the tile before. */
+.lens-tile[data-selected] {
+	--tile-edge: var(--text-muted);
+	--tile-ink: var(--text-primary);
+}
+.lens-tile[data-selected][data-state='reading'] {
+	--tile-edge: var(--accent);
+	--tile-ink: var(--accent-text);
+}
+.lens-tile[data-selected][data-tone='medium'] {
+	--tile-edge: var(--sev-medium-solid);
+	--tile-ink: var(--sev-medium);
+}
+.lens-tile[data-selected][data-tone='high'] {
+	--tile-edge: var(--sev-high-solid);
+	--tile-ink: var(--sev-high);
+}
+.lens-tile[data-selected] > .lens-tile-face,
+.lens-tile[data-linked] > .lens-tile-face {
+	box-shadow: inset 0 0 0 1.5px var(--tile-edge);
+}
+.lens-tile:focus-visible > .lens-tile-face {
+	box-shadow: inset 0 0 0 2px var(--focus-color);
+}
+/* What a tile prints is hidden in the frame a regroup starts and fades back once the tiles have landed. */
+.lens-tile-face > * {
+	transition: opacity var(--dur-toggle) ease-out;
+}
+.lens-map[data-regrouping] .lens-tile-face > * {
+	opacity: 0;
+	transition: none;
+}
+.lens-tile-name {
+	display: block;
+}
+.lens-tile-name > span {
+	white-space: nowrap;
+}
+/* The numbers of a file's problems, in the corner: each scales in once, when its problem is proven. */
+.lens-tile-marks {
+	position: absolute;
+	right: 5px;
+	bottom: 5px;
+	display: flex;
+	flex-direction: row-reverse;
+	gap: 3px;
+}
+.lens-tile-mark {
+	display: grid;
+	width: 16px;
+	height: 16px;
+	flex-shrink: 0;
+	border-radius: 50%;
+	background: var(--sev-medium-solid);
+	color: var(--bg-canvas);
+	font-size: 10.5px;
+	font-weight: 600;
+	line-height: 1;
+	place-items: center;
+	transition:
+		opacity var(--dur-toggle) var(--ease-out),
+		scale var(--dur-disclose) var(--ease-out);
+}
+.lens-tile-mark[data-tone='high'] {
+	background: var(--sev-high-solid);
+}
+@starting-style {
+	.lens-tile-mark {
+		opacity: 0;
+		scale: 0.5;
+	}
+}
+/* Claims under check: up to three dots along the bottom, each fading in as its claim is raised. */
+.lens-tile-dots {
+	position: absolute;
+	bottom: 7px;
+	left: 8px;
+	display: flex;
+	gap: 3px;
+}
+.lens-tile-dots > i {
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--accent);
+	transition: opacity var(--dur-toggle) ease-out;
+}
+@starting-style {
+	.lens-tile-dots > i {
+		opacity: 0;
+	}
+}
+
+/* The line under the map: the legend, or the file under the pointer. One height either way. */
+.lens-map-foot {
+	display: flex;
+	height: 28px;
+	flex-shrink: 0;
+	align-items: center;
+	margin-top: 6px;
+	color: var(--text-faint);
+	font-size: 12px;
+	line-height: 16px;
+}
+.lens-legend {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: 10px;
+	overflow: hidden;
+	white-space: nowrap;
+}
+.lens-legend > span {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+}
+.lens-legend > span::before {
+	width: 9px;
+	height: 9px;
+	flex-shrink: 0;
+	border-radius: 2.5px;
+	content: '';
+}
+.lens-legend > [data-state='read']::before {
+	background: var(--bg-selected);
+}
+.lens-legend > [data-state='reading']::before {
+	background: var(--accent-tint);
+	box-shadow: inset 0 0 0 1px var(--accent);
+}
+.lens-legend > [data-state='waiting']::before {
+	box-shadow: inset 0 0 0 1px var(--line-control);
+}
+.lens-legend > [data-state='problem']::before {
+	border-radius: 50%;
+	background: var(--sev-medium-solid);
+}
+.lens-legend > [data-state='checking']::before {
+	width: 5px;
+	height: 5px;
+	margin: 0 2px;
+	border-radius: 50%;
+	background: var(--accent);
+}
+.lens-readout {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	align-items: center;
+	gap: 10px;
+}
+/* The path reads from its end: a long folder gives way on the left and the file's name always shows. */
+.lens-readout-path {
+	min-width: 0;
+	overflow: hidden;
+	direction: rtl;
+	font-size: 12px;
+	text-align: left;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.lens-readout-path > span {
+	direction: ltr;
+	unicode-bidi: embed;
+}
+.lens-readout-name {
+	color: var(--text-primary);
+}
+.lens-readout [data-ui='diff-stat'] {
+	flex-shrink: 0;
+}
+.lens-readout-state {
+	flex-shrink: 0;
+	margin-left: auto;
+}
+.lens-readout-state[data-state='reading'] {
+	color: var(--accent-text);
+}

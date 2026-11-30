@@ -5,6 +5,7 @@ import { Button, Icon, Pill, Tooltip } from '@recoder/ui';
 
 import type { BugsView } from '@/lib/bugs/types';
 import { shortSha } from '@/lib/files/ref-label';
+import { useDetailsShown } from '@/lib/lens/details-shown';
 import { isLive } from '@/lib/run/run-phase';
 import type { RunView } from '@/lib/run/types';
 import { rejectWithToast } from '@/lib/shell/notify';
@@ -104,16 +105,35 @@ function ReviewFacts({ view }: { view: BugsView }) {
 }
 
 /**
- * A review in progress, in the tab row: the commit it reads and its model as badges, and a note while the live
- * connection is down. The tab shows how long it has run; pausing and cancelling it is the header's review control.
+ * Swaps a running review's map and lens for its details: the steps, the reviewers at work and the review before
+ * it. The choice is kept in this browser.
+ */
+function DetailsToggle() {
+	const details = useDetailsShown();
+
+	return (
+		<Button variant="quiet" size="sm" className="details-toggle" aria-pressed={details.shown} onClick={details.toggle}>
+			<Icon name="format_list_bulleted" />
+			Details
+		</Button>
+	);
+}
+
+/**
+ * A review in progress, in the tab row: the commit it reads and its model as badges, a note while the live
+ * connection is down, and the way to its details. The tab shows how long it has run; pausing and cancelling it is
+ * the header's review control.
  */
 function RunFacts({ run }: { run: RunView }) {
 	return (
-		<span className="review-facts" aria-label="This review">
-			{run.connection === 'reconnecting' ? <span className="meta">Reconnecting…</span> : null}
-			{run.headSha ? <CommitPill sha={run.headSha} /> : null}
-			{run.modelLabel ? <Pill>{run.modelLabel}</Pill> : null}
-		</span>
+		<>
+			<span className="review-facts" aria-label="This review">
+				{run.connection === 'reconnecting' ? <span className="meta">Reconnecting…</span> : null}
+				{run.headSha ? <CommitPill sha={run.headSha} /> : null}
+				{run.modelLabel ? <Pill>{run.modelLabel}</Pill> : null}
+			</span>
+			<DetailsToggle />
+		</>
 	);
 }
 

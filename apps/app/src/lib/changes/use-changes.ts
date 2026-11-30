@@ -15,7 +15,8 @@ import { isViewedAt, toggleViewed, viewedKey, writeViewed } from './viewed-files
 
 const NO_FILES: FileDiff[] = [];
 
-function useDiffFiles(): FileDiff[] {
+/** The files of the pull request's diff; empty until it loads. */
+export function useDiffFiles(): FileDiff[] {
 	return useSessionData((data) => loaded(data.diff)?.files ?? NO_FILES);
 }
 

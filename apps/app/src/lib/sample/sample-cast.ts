@@ -8,6 +8,8 @@ import type {
 	ReviewToolCall
 } from '@recoder/shared';
 
+import { hunkId } from '../changes/chapters';
+
 /**
  * The scripted run's cast, step by step: reviewers reading their files hunk by
  * hunk and raising candidates, a subagent answering one reviewer's question,
@@ -21,11 +23,14 @@ export interface CastFile {
 	hunks: string[];
 }
 
-/** The diff's files as the plan deals them: each hunk by its place in the file, and a file with none as one. */
+/**
+ * The diff's files as the plan deals them: each hunk under the id the review gives it, so what reads the progress
+ * finds the hunk's lines in it, and a file with no hunk as one.
+ */
 export function castFiles(diffs: FileDiff[]): CastFile[] {
 	return diffs.map((diff) => ({
 		path: diff.path,
-		hunks: Array.from({ length: Math.max(1, diff.hunks.length) }, (_, index) => `h${index + 1}`)
+		hunks: diff.hunks.length > 0 ? diff.hunks.map((hunk) => hunkId(diff.path, hunk)) : [`${diff.path}:renamed-file`]
 	}));
 }
 

@@ -16,6 +16,7 @@ import { useShowFyi } from '@/lib/bugs/show-fyi';
 import { usePreviousShown } from '@/lib/bugs/previous-shown';
 import { useBugsView } from '@/lib/bugs/use-bugs';
 import { shortSha } from '@/lib/files/ref-label';
+import { useDetailsShown } from '@/lib/lens/details-shown';
 import { usePullPageView } from '@/lib/pull/pull-session';
 import { isLive } from '@/lib/run/run-phase';
 import { useRunView } from '@/lib/run/use-run';
@@ -24,6 +25,7 @@ import { useKeys } from '@/lib/shell/use-keys';
 import { useReviewArriving } from '@/lib/summary/use-review-arriving';
 
 import { Age } from '@/components/common/age';
+import { ReviewLens } from '@/components/lens/review-lens';
 import { RunBanner } from '@/components/pull/run-banner';
 import { ReviewStudio, useStudioShown } from '@/components/studio/review-studio';
 
@@ -165,8 +167,10 @@ function FyiNotes({ view, open, onToggle }: PreviousFindingsProps) {
 /**
  * The Review tab: the open findings of the newest review as cards, the first
  * one open, then what else the review reports. While a review is queued,
- * runs or is paused, its steps show as rows with Studio under them, above the last review's findings,
- * which stay to read until the new one lands; a review that failed,
+ * runs or is paused, the tab is the lens: the change as a map beside the code
+ * the review is at. Details swaps the lens for the review's steps as rows with
+ * Studio under them, above the last review's findings, which stay to read
+ * until the new one lands; a review that failed,
  * is out of date or is not there yet says so in a banner with its next step.
  * `j` and `k` step through the cards; Enter opens the one focus rests on.
  * Until the page and the review's record arrive, rows of bars stand in, so
@@ -182,14 +186,18 @@ export function BugsTab() {
 	const clean = view.phase === 'ready' && view.open.length === 0 && settled;
 	const fyiShown = useShowFyi((state) => state.shown);
 	const studio = useStudioShown(run);
+	const details = useDetailsShown((state) => state.shown);
+	const lens = isLive(run.phase) && !details;
 
-	useKeys({ j: () => stepBug(1), k: () => stepBug(-1) });
+	useKeys(lens ? {} : { j: () => stepBug(1), k: () => stepBug(-1) });
+
+	if (lens) return <ReviewLens run={run} />;
 
 	return (
 		<div className="reading">
 			<div className="page-column reading-column">
 				{isLive(run.phase) ? <RunSteps run={run} lines={false} /> : null}
-				{studio.shown ? <ReviewStudio run={run} ended={studio.ended} /> : null}
+				{studio.shown && details ? <ReviewStudio run={run} ended={studio.ended} /> : null}
 				{isLive(run.phase) ? <PreviousFindings view={view} open={open} onToggle={toggle} /> : null}
 				{!isLive(run.phase) && !arriving ? (
 					<RunBanner run={run} bugs={view.phase === 'ready' ? view.open.length : null} />
