@@ -3,10 +3,11 @@
 import type { GuidelinesOverview } from '@recoder/shared';
 import { Button } from '@recoder/ui';
 
+import { useConnectRepository } from '@/lib/connections/use-connect-repository';
 import { useGuidelines } from '@/lib/guidelines/guidelines-store';
 import { useGuidelinesSection, type GuidelinesSection } from '@/lib/guidelines/use-guidelines-section';
-import { openSettings } from '@/lib/settings/open-settings';
 
+import { RepoBrowser } from '@/components/connections/repo-browser';
 import { SectionNotice } from '@/components/settings/section-notice';
 import { SettingsGroup, SettingsRow } from '@/components/settings/settings-group';
 import { SettingsPage } from '@/components/settings/settings-page';
@@ -19,13 +20,13 @@ import { RepoRow } from './repo-row';
 const SKELETON_GROUPS = [2] as const;
 
 /** Tracked repositories, each with its own file; or the way to connect one. */
-function Repositories({ overview }: { overview: GuidelinesOverview }) {
+function Repositories({ overview, onConnect }: { overview: GuidelinesOverview; onConnect: () => void }) {
 	if (overview.repos.length === 0) {
 		return (
 			<SettingsGroup title="Repositories">
-				<SettingsRow name="No repositories yet" detail="Connect a repository to give it its own guidelines.">
-					<Button variant="outline" onClick={() => openSettings('connections')}>
-						Open Connections
+				<SettingsRow name="No repositories yet">
+					<Button variant="outline" onClick={onConnect}>
+						Connect a repository
 					</Button>
 				</SettingsRow>
 			</SettingsGroup>
@@ -42,13 +43,13 @@ function Repositories({ overview }: { overview: GuidelinesOverview }) {
 }
 
 /** The repositories once the overview loads: a skeleton before that, and a notice when it does not. */
-function Layers({ section }: { section: GuidelinesSection }) {
+function Layers({ section, onConnect }: { section: GuidelinesSection; onConnect: () => void }) {
 	const { overview, status } = section;
 
 	if (overview) {
 		return (
 			<div className="settings">
-				<Repositories overview={overview} />
+				<Repositories overview={overview} onConnect={onConnect} />
 			</div>
 		);
 	}
@@ -67,11 +68,13 @@ function Layers({ section }: { section: GuidelinesSection }) {
  */
 export function GuidelinesScreen() {
 	const section = useGuidelinesSection(useGuidelines.getState().load);
+	const connect = useConnectRepository(() => void useGuidelines.getState().load());
 
 	return (
 		<SettingsPage name="Guidelines">
-			<Layers section={section} />
+			<Layers section={section} onConnect={() => connect.setOpen(true)} />
 			<GuidelinesConfirm />
+			<RepoBrowser open={connect.open} onOpenChange={connect.setOpen} />
 		</SettingsPage>
 	);
 }

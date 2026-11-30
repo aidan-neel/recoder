@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { REVIEW_CANCELLED, type ReviewListItem } from '@recoder/shared';
+import { REVIEW_CANCELLED, type PullList, type Repo, type ReviewListItem } from '@recoder/shared';
 
-import { needsReview, rowStatus, shortRepoName } from '../../src/lib/pulls/pull-rows';
+import { awaitsFirstRead, needsReview, rowStatus, shortRepoName } from '../../src/lib/pulls/pull-rows';
 import { openPull, review, tracked } from '../fixtures';
 
 describe('rowStatus', () => {
@@ -126,5 +126,37 @@ describe('the repository name a row shows', () => {
 		const repos = [tracked('r1', 'acme/API'), tracked('r2', 'globex/api')];
 
 		expect([shortRepoName(repos, 'r1'), shortRepoName(repos, 'r2')]).toEqual(['acme/API', 'globex/api']);
+	});
+});
+
+describe('awaitsFirstRead', () => {
+	const empty: PullList = {
+		items: [],
+		failures: [],
+		nextCursors: {},
+		openCounts: {},
+		fetchedAt: '2026-11-30T10:00:00.000Z'
+	};
+
+	const added = (createdAt: string): Repo[] => [
+		{ id: 'r1', name: 'acme/web', url: '', provider: 'github', defaultBranch: 'main', createdAt, updatedAt: createdAt }
+	];
+
+	const after = added('2026-11-30T10:00:05.000Z');
+
+	test('holds while the list is read for a repository added after the empty one on screen', () => {
+		expect(awaitsFirstRead(empty, after, true)).toBe(true);
+	});
+
+	test('does not hold on a later refresh of a list that already covers every repository', () => {
+		expect(awaitsFirstRead(empty, added('2026-11-30T09:00:00.000Z'), true)).toBe(false);
+	});
+
+	test('lets go when that read ends without a new list', () => {
+		expect(awaitsFirstRead(empty, after, false)).toBe(false);
+	});
+
+	test('does not hold when the list on screen has pull requests to keep showing', () => {
+		expect(awaitsFirstRead({ ...empty, items: [openPull()] }, after, true)).toBe(false);
 	});
 });

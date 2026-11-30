@@ -4,12 +4,13 @@ import type { Repo } from '@recoder/shared';
 import { Button } from '@recoder/ui';
 
 import { ForgeTile } from '@/components/common/forge-tile';
+import { RepoBrowser } from '@/components/connections/repo-browser';
 import { OFFLINE_TEXT } from '@/lib/api/http';
 import { useRetryWhenBack } from '@/lib/api/use-retry-when-back';
-import type { AutoReviewSection } from '@/lib/settings/use-auto-review-section';
+import { useConnectRepository } from '@/lib/connections/use-connect-repository';
+import { loadAutomations, type AutoReviewSection } from '@/lib/settings/use-auto-review-section';
 import { useAutoReviewSwitch } from '@/lib/settings/use-auto-review-switch';
 import { useWatchRepo, type WatchRepoView } from '@/lib/settings/use-watch-repo';
-import { openSettings } from '@/lib/settings/open-settings';
 
 import { SettingsGroup, SettingsRow } from '@/components/settings/settings-group';
 
@@ -59,12 +60,12 @@ function OwnReposRow() {
 	);
 }
 
-/** Nothing is tracked yet: repositories are added in Connections. */
-function NoRepositories() {
+/** Nothing is tracked yet: the way to add the first repository. */
+function NoRepositories({ onConnect }: { onConnect: () => void }) {
 	return (
 		<SettingsRow name="No repositories yet" detail="The watcher checks the repositories you track">
-			<Button variant="outline" onClick={() => openSettings('connections')}>
-				Open Connections
+			<Button variant="outline" onClick={onConnect}>
+				Connect a repository
 			</Button>
 		</SettingsRow>
 	);
@@ -86,10 +87,16 @@ function LoadFailed({ error, retry }: { error: string | null; retry: Retry }) {
 type RepositoriesGroupProps = Pick<AutoReviewSection, 'repos' | 'reposState' | 'reposError' | 'retry'>;
 
 /** The group's rows: one per repository, or why there are none. */
-function RepositoryRows({ repos, reposState, reposError, retry }: RepositoriesGroupProps) {
+function RepositoryRows({
+	repos,
+	reposState,
+	reposError,
+	retry,
+	onConnect
+}: RepositoriesGroupProps & { onConnect: () => void }) {
 	if (reposState === 'failed') return <LoadFailed error={reposError} retry={retry} />;
 
-	if (repos.length === 0) return <NoRepositories />;
+	if (repos.length === 0) return <NoRepositories onConnect={onConnect} />;
 
 	return repos.map((repo) => <RepositoryRow key={repo.id} repo={repo} />);
 }
@@ -99,10 +106,15 @@ function RepositoryRows({ repos, reposState, reposError, retry }: RepositoriesGr
  * watched unless switched off.
  */
 export function RepositoriesGroup(props: RepositoriesGroupProps) {
+	const connect = useConnectRepository(() => void loadAutomations());
+
 	return (
-		<SettingsGroup title="Repositories">
-			<OwnReposRow />
-			<RepositoryRows {...props} />
-		</SettingsGroup>
+		<>
+			<SettingsGroup title="Repositories">
+				<OwnReposRow />
+				<RepositoryRows {...props} onConnect={() => connect.setOpen(true)} />
+			</SettingsGroup>
+			<RepoBrowser open={connect.open} onOpenChange={connect.setOpen} />
+		</>
 	);
 }

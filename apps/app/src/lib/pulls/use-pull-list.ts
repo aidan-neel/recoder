@@ -5,7 +5,7 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 
 import { useListStore } from '../api/client';
-import { inFilter, shortRepoName } from './pull-rows';
+import { awaitsFirstRead, inFilter, shortRepoName } from './pull-rows';
 import type { PullFilter, PullListView, PullRow, RepoOption } from './types';
 import { narrowEntries, useRowEntries, useWatchList, type RowEntry } from './use-rows';
 
@@ -48,6 +48,7 @@ export function usePullList(): PullListView {
 	);
 
 	const { repos, pullList, filter, repoId, query } = data;
+	const phase = awaitsFirstRead(pullList, repos, data.refreshing) ? 'loading' : data.phase;
 
 	const narrowed = useMemo(() => narrowEntries(entries, repoId, query), [entries, repoId, query]);
 
@@ -94,7 +95,7 @@ export function usePullList(): PullListView {
 
 	return useMemo(
 		() => ({
-			phase: data.phase,
+			phase,
 			rows,
 			counts,
 			filter,
@@ -116,7 +117,7 @@ export function usePullList(): PullListView {
 			starting: data.starting
 		}),
 		[
-			data.phase,
+			phase,
 			data.error,
 			data.offline,
 			data.refreshing,
