@@ -1,4 +1,5 @@
 import type { TokenUsage } from '@recoder/shared';
+import { requireMeteredProvider } from '../../agents/devin/devin-spend';
 import { promptPrefix } from '../prompt-prefix';
 import { trackTokenCall } from '../metrics';
 import { isRateLimitError, OutOfTimeError, TimedOutError } from './errors';
@@ -93,6 +94,8 @@ function scopedOptions(
  * call with an {@link OutOfTimeError}.
  */
 export async function runChat(opts: ChatOptions, onToken?: (text: string) => void): Promise<string> {
+	requireMeteredProvider(opts.provider);
+
 	const budget = opts.timeoutMs ?? (opts.settleBy === undefined ? DEFAULT_TIMEOUT_MS : Infinity);
 	const settleBy = opts.settleBy ?? Infinity;
 	const progress = progressReporter(opts.onProgress);

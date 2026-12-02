@@ -11,6 +11,7 @@ import { usageDelta } from '../usage-delta';
 import { exitError, readExport, tokenUsage, type DevinExport } from './devin-output';
 import { devinEnv, runConfig } from './devin-process';
 import { withDevinRetries } from './devin-retry';
+import { DevinSpend } from './devin-spend';
 import { retainDevinExport, retainReviewerPrompt } from './devin-artifacts';
 import { disabledDevinTools, mcpOnlyTools } from './devin-tools';
 
@@ -64,6 +65,12 @@ export class DevinRun extends SessionRun<RunFiles> {
 	private used: TokenUsage | null = null;
 	private turnsMissing = false;
 	private mcpNotice = '';
+	private readonly spend = new DevinSpend(
+		this.host.env,
+		this.options.model,
+		this.files.export,
+		this.options.stage ?? 'other'
+	);
 
 	static async open(host: SessionHost, options: AgentRunOptions): Promise<DevinRun> {
 		const root = await SessionRun.scratchDirectory('devin');
@@ -114,20 +121,25 @@ export class DevinRun extends SessionRun<RunFiles> {
 					await rm(this.files.export, { force: true });
 					usageRead = false;
 
-					const exit = await streamCli({
-						argv: [this.host.path, ...this.args()],
-						cwd: this.files.cwd,
-						env: { ...devinEnv(this.host.env), XDG_CONFIG_HOME: this.files.configHome },
-						stdin: null,
-						signal: deadline.signal,
-						maxOutputBytes: CLI_OUTPUT_CAP_BYTES,
-						onOutput: (piece) => {
-							answer += piece;
-							this.options.onEvent({ type: 'text', delta: piece, partId });
-						},
-						running: this.host.running,
-						name: 'Devin'
-					});
+					const exit = await this.spend.attempt(
+						deadline.signal,
+						() =>
+							streamCli({
+								argv: [this.host.path, ...this.args()],
+								cwd: this.files.cwd,
+								env: { ...devinEnv(this.host.env), XDG_CONFIG_HOME: this.files.configHome },
+								stdin: null,
+								signal: deadline.signal,
+								maxOutputBytes: CLI_OUTPUT_CAP_BYTES,
+								onOutput: (piece) => {
+									answer += piece;
+									this.options.onEvent({ type: 'text', delta: piece, partId });
+								},
+								running: this.host.running,
+								name: 'Devin'
+							}),
+						(exit) => exit.code !== 0 || !answer.trim()
+					);
 
 					const tokens = await this.exported();
 

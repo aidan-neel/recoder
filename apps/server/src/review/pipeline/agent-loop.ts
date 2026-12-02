@@ -15,6 +15,7 @@ import { DELEGATE_SHAPE, commandsRun, executeTurn } from './agent-loop/delegatio
 import { agentDeadlines, callSettleAt, deadlineError, newAgentId, toolTurns } from './agent-loop/limits.js';
 import { runNativeAgent } from './agent-loop/native-engine.js';
 import { agentById } from '../../agents/registry.js';
+import { requireMeteredProvider } from '../../agents/devin/devin-spend.js';
 import { withAgentSlot } from './agent-loop/agent-slots.js';
 import type { JsonAgentOptions } from './agent-loop/options.js';
 import { streamTurn, type TurnResult } from './agent-loop/stream-turn.js';
@@ -133,6 +134,8 @@ export function runJsonAgent<T>(
 ): Promise<{ value: T | null; error?: string; opBudgetExhausted?: boolean }> {
 	return withTokenStage(opts.stage, () =>
 		withAgentSlot(opts.stage, opts.signal, async () => {
+			requireMeteredProvider(opts.config.provider);
+
 			const agent = agentById(opts.config.provider);
 
 			if (agent) return runNativeAgent(opts, agent);

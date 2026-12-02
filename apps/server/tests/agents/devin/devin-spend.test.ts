@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DevinSpend } from '../../../src/agents/devin/devin-spend';
+
+let root: string;
+
+beforeEach(async () => {
+	root = await mkdtemp(join(tmpdir(), 'recoder-devin-spend-'));
+});
+
+afterEach(async () => {
+	await rm(root, { recursive: true, force: true });
+});
+
+const signal = new AbortController().signal;
+const failed = (result: number) => result !== 0;
+
+function meter(bound: string | undefined, name = 'export') {
+	const ledger = join(root, 'ledger.jsonl');
+	const exported = join(root, name);
+
+	const spend = new DevinSpend(
+		{ RECODER_DEVIN_LEDGER_PATH: ledger, RECODER_DEVIN_ATTEMPT_BOUND_USD: bound },
+		'gpt-6-1-terra-high',
+		exported,
+		'verifier',
+		async () => (id) => (id === 'gpt-6.1-terra' ? { input: 1, cacheRead: 0.05, output: 5, cacheWrite: null } : null)
+	);
+
+	const writeUsage = (input: number, cached: number, output: number) =>
+		Bun.write(
+			exported,
+			JSON.stringify({
+				session_id: 'test-session',
+				final_metrics: {
+					total_prompt_tokens: input,
+					total_cached_tokens: cached,
+					total_completion_tokens: output
+				}
+			})
+		);
+
+	return { spend, ledger, writeUsage };
+}
+
+test('an attempt cannot start without a verified reservation bound', async () => {
+	const { spend, ledger } = meter(undefined);
+
+	await expect(spend.attempt(signal, () => Promise.reject(new Error('started')), failed)).rejects.toThrow(
+		'verified upper bound'
+	);
+
+	expect(await Bun.file(ledger).exists()).toBe(false);
+});
+
+test('in-flight reservations prevent concurrent processes from admitting more than the cap', async () => {
+	const { spend, writeUsage } = meter('30');
+	const other = meter('30', 'other');
+	const started = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+
+	const first = spend.attempt(
+		signal,
+		async () => {
+			started.resolve();
+			await finish.promise;
+			await writeUsage(100, 0, 50);
+
+			return 0;
+		},
+		failed
+	);
+
+	await started.promise;
+
+	try {
+		await expect(other.spend.attempt(signal, () => Promise.reject(new Error('started')), failed)).rejects.toThrow(
+			'would exceed the $50 benchmark cap'
+		);
+	} finally {
+		finish.resolve();
+		await first;
+	}
+
+	await expect(other.spend.attempt(signal, async () => (await other.writeUsage(100, 0, 50), 0), failed)).resolves.toBe(
+		0
+	);
+});
+
+test('failed and resumed attempts retain their own export deltas and costs', async () => {
+	const { spend, ledger, writeUsage } = meter('10');
+
+	await spend.attempt(signal, async () => (await writeUsage(100, 20, 10), 1), failed);
+	await spend.attempt(signal, async () => (await writeUsage(240, 70, 40), 0), failed);
+
+	const rows = (await Bun.file(ledger).text())
+		.trim()
+		.split('\n')
+		.map((line) => JSON.parse(line));
+
+	expect(rows[1]).toMatchObject({ outcome: 'failed', tokens: { inputTokens: 100, cachedInputTokens: 20 } });
+	expect(rows[1].catalogUsd).toBeCloseTo(0.000131, 10);
+
+	expect(rows[3]).toMatchObject({
+		outcome: 'ok',
+		tokens: { inputTokens: 140, cachedInputTokens: 50, outputTokens: 30 }
+	});
+
+	expect(rows[3].catalogUsd).toBeCloseTo(0.0002425, 10);
+});
+
+test('a missing export blocks future calls even from a new meter', async () => {
+	const { spend } = meter('10');
+
+	await expect(spend.attempt(signal, async () => 1, failed)).rejects.toThrow('unknown usage');
+
+	await expect(meter('10').spend.attempt(signal, () => Promise.reject(new Error('started')), failed)).rejects.toThrow(
+		'unknown usage'
+	);
+});

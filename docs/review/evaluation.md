@@ -50,6 +50,12 @@ A reuse refuses a report of another repeat (`checkRepeat`). Pass the `--repeat` 
 The report is saved to `evals/benchmark-<dataset>-<startedAt>.json` under the harness's data directory (`writeEvalFile` in `apps/server/src/eval/report.ts`).
 It is rewritten after every run.
 
+### Devin spend ledger
+
+Set `RECODER_DEVIN_LEDGER_PATH` to the same absolute JSONL path on the benchmark client and review server. Keep it in a private, persistent directory, and reuse it across benchmark runs. With the ledger enabled, these benchmark model paths reject non-Devin providers. Each Devin process invocation, including retries, reserves money before starting and records its stage, result, token usage and catalog-estimated cost. Devin exports session totals; resumed invocations record the delta.
+
+Set `RECODER_DEVIN_ATTEMPT_BOUND_USD` only if you can verify that it bounds the cost of a **whole CLI invocation**, including all its internal model turns. The ledger denies calls without a bound or a catalog price, and stops admitting new calls when settled cost plus outstanding reservations plus the next reservation would exceed $50. An export with unknown usage or an exceeded reservation prevents further calls. An interrupted process with no finish record keeps its entire reservation. Per-request model context limits, process timeouts and stdout limits do not bound the cost of a multi-turn CLI invocation. The ledger estimates catalog dollars, not the fraction of a Devin subscription used.
+
 ## Dataset Layout
 
 A dataset is a directory:

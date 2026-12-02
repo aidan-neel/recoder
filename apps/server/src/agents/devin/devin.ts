@@ -14,6 +14,7 @@ import { devinDataHome, devinEnv, removeToolFreeHome, toolFreeHome } from './dev
 import { DevinRun, DEVIN_PRINT_ARGS } from './devin-run';
 import { withDevinRetries } from './devin-retry';
 import { retainDevinExport } from './devin-artifacts';
+import { DevinSpend } from './devin-spend';
 
 const INSTALL = 'curl -fsSL https://cli.devin.ai/install.sh | bash';
 
@@ -103,6 +104,7 @@ export class DevinAgent extends SessionCliAgent {
 		const promptFile = join(scratch, 'prompt.md');
 		const exportFile = join(scratch, 'export.json');
 		const cwd = await emptyDirectory('devin-empty');
+		const spend = new DevinSpend(this.env, opts.model, exportFile);
 		let session: string | undefined;
 
 		try {
@@ -135,7 +137,13 @@ export class DevinAgent extends SessionCliAgent {
 					let reply: { text: string } | { error: unknown };
 
 					try {
-						reply = { text: await this.run(path, args, { cwd, env }, deadline.signal, onToken) };
+						reply = {
+							text: await spend.attempt(
+								deadline.signal,
+								() => this.run(path, args, { cwd, env }, deadline.signal, onToken),
+								(text) => !text.trim()
+							)
+						};
 					} catch (error) {
 						reply = { error };
 					}
