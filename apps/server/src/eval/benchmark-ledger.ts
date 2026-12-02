@@ -9,7 +9,13 @@ const usage = z.object({
 });
 
 const event = z.discriminatedUnion('type', [
-	z.object({ type: z.literal('start'), id: z.string(), stage: z.string(), run: z.string().optional() }),
+	z.object({
+		type: z.literal('start'),
+		id: z.string(),
+		stage: z.string(),
+		run: z.string().optional(),
+		reserveUsd: z.number().nonnegative()
+	}),
 	z.object({
 		type: z.literal('finish'),
 		id: z.string(),
@@ -21,9 +27,9 @@ const event = z.discriminatedUnion('type', [
 
 const empty = (): ModelUsageTotals => ({ calls: 0, catalogUsd: 0, input: 0, cached: 0, output: 0 });
 
-function add(target: ModelUsageTotals, finish: Extract<z.infer<typeof event>, { type: 'finish' }>): void {
+function add(target: ModelUsageTotals, finish: Extract<z.infer<typeof event>, { type: 'finish' }>, cost: number): void {
 	target.calls++;
-	target.catalogUsd += finish.catalogUsd ?? 0;
+	target.catalogUsd += cost;
 	target.input += finish.tokens?.inputTokens ?? 0;
 	target.cached += finish.tokens?.cachedInputTokens ?? 0;
 	target.output += finish.tokens?.outputTokens ?? 0;
@@ -36,11 +42,12 @@ export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): 
 		review: empty(),
 		judge: empty(),
 		failedAttempts: empty(),
+		reservationChargesUsd: 0,
 		unknownCalls: 0,
 		openCalls: 0
 	};
 
-	const starts = new Map<string, string>();
+	const starts = new Map<string, Extract<z.infer<typeof event>, { type: 'start' }>>();
 	let raw: string;
 
 	try {
@@ -58,20 +65,24 @@ export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): 
 		const row = event.parse(JSON.parse(line));
 
 		if (row.type === 'start') {
-			if (row.run && runs.has(row.run)) starts.set(row.id, row.stage);
+			if (row.run && runs.has(row.run)) starts.set(row.id, row);
 
 			continue;
 		}
 
-		const stage = starts.get(row.id);
+		const start = starts.get(row.id);
 
-		if (stage === undefined) continue;
+		if (!start) continue;
 
 		starts.delete(row.id);
+
+		const cost = row.catalogUsd ?? start.reserveUsd;
+
 		if (row.tokens === null || row.catalogUsd === null) result.unknownCalls++;
-		add(result.all, row);
-		add(stage === 'judge' ? result.judge : result.review, row);
-		if (row.outcome === 'failed') add(result.failedAttempts, row);
+		if (row.catalogUsd === null) result.reservationChargesUsd += cost;
+		add(result.all, row, cost);
+		add(start.stage === 'judge' ? result.judge : result.review, row, cost);
+		if (row.outcome === 'failed') add(result.failedAttempts, row, cost);
 	}
 
 	result.openCalls = starts.size;

@@ -129,12 +129,25 @@ test('failed and resumed attempts retain their own export deltas and costs', asy
 	expect(rows[3].catalogUsd).toBeCloseTo(0.0002425, 10);
 });
 
-test('a missing export blocks future calls even from a new meter', async () => {
-	const { spend } = meter('10');
+test('a missing export is charged its reservation without blocking affordable calls', async () => {
+	const { spend, ledger } = meter('30');
 
-	await expect(spend.attempt(signal, async () => 1, failed)).rejects.toThrow('unknown usage');
+	await expect(spend.attempt(signal, async () => 1, failed)).resolves.toBe(1);
 
-	await expect(meter('10').spend.attempt(signal, () => Promise.reject(new Error('started')), failed)).rejects.toThrow(
-		'unknown usage'
+	const rows = (await Bun.file(ledger).text())
+		.trim()
+		.split('\n')
+		.map((line) => JSON.parse(line));
+
+	expect(rows[1]).toMatchObject({ outcome: 'failed', catalogUsd: null, tokens: null, chargedUsd: 30 });
+
+	await expect(meter('30').spend.attempt(signal, () => Promise.reject(new Error('started')), failed)).rejects.toThrow(
+		'would exceed the $50 benchmark cap'
 	);
+
+	const affordable = meter('20', 'other');
+
+	await expect(
+		affordable.spend.attempt(signal, async () => (await affordable.writeUsage(100, 0, 50), 0), failed)
+	).resolves.toBe(0);
 });

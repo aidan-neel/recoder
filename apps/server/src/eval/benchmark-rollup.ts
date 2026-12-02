@@ -15,6 +15,7 @@ export interface BenchmarkUsage {
 	review: ModelUsageTotals;
 	judge: ModelUsageTotals;
 	failedAttempts: ModelUsageTotals;
+	reservationChargesUsd: number;
 	unknownCalls: number;
 	openCalls: number;
 }

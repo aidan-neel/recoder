@@ -11,7 +11,6 @@ type Env = Record<string, string | undefined>;
 const CAP_USD = 50;
 const judge = new AsyncLocalStorage<boolean>();
 const dollars = z.number().finite().nonnegative();
-const UNKNOWN_SPEND = 'Devin spend cannot be bounded: an attempt has unknown usage.';
 
 const event = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('start'), id: z.string(), reserveUsd: dollars }),
@@ -54,10 +53,8 @@ async function committedSpend(path: string, minimum: number) {
 
 		if (row.type === 'start' && !attempt) attempts.set(row.id, { reserve: row.reserveUsd });
 		else if (row.type === 'finish' && attempt && attempt.cost === undefined) {
-			if (row.catalogUsd === null) throw new Error(UNKNOWN_SPEND);
-
-			attempt.cost = row.catalogUsd;
-			reserveUsd = Math.max(reserveUsd, row.catalogUsd);
+			attempt.cost = row.catalogUsd ?? attempt.reserve;
+			reserveUsd = Math.max(reserveUsd, row.catalogUsd ?? 0);
 		} else throw new Error('Invalid benchmark spend ledger.');
 	}
 
@@ -132,6 +129,7 @@ export class DevinSpend {
 				throw new Error('Denying Devin call: its reservation would exceed the $50 benchmark cap.');
 
 			signal.throwIfAborted();
+
 			await append(path, {
 				type: 'start',
 				id,
@@ -146,7 +144,6 @@ export class DevinSpend {
 		}
 
 		let outcome = 'failed';
-		let known: boolean;
 		let result: T;
 
 		try {
@@ -170,14 +167,19 @@ export class DevinSpend {
 			try {
 				const overReservation = catalogUsd !== null && catalogUsd > reserveUsd;
 
-				await append(path, { type: 'finish', id, outcome, tokens, catalogUsd, overReservation });
-				known = catalogUsd !== null;
+				await append(path, {
+					type: 'finish',
+					id,
+					outcome,
+					tokens,
+					catalogUsd,
+					...(catalogUsd === null && { chargedUsd: reserveUsd }),
+					overReservation
+				});
 			} finally {
 				await rmdir(finishGate);
 			}
 		}
-
-		if (!known) throw new Error(UNKNOWN_SPEND);
 
 		return result;
 	}

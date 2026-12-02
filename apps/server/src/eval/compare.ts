@@ -65,6 +65,7 @@ function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 			['Catalog spend ($)', usage?.all.catalogUsd],
 			['Judge spend ($)', usage?.judge.catalogUsd],
 			['Failed-attempt spend ($)', usage?.failedAttempts.catalogUsd],
+			['Reservation charges ($)', usage?.reservationChargesUsd],
 			['Unknown calls', usage?.unknownCalls],
 			['Open calls', usage?.openCalls],
 			['$ / PR', usage?.perPr.usd],
@@ -86,7 +87,7 @@ function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 
 	return [
 		'',
-		'Benchmark rollup (known usage only; spend subtotals may overlap)',
+		'Benchmark rollup (cost includes reservation charges; token counts are known usage only)',
 		`  ${'Metric'.padEnd(27)} ${'A'.padStart(16)} ${'B'.padStart(16)}`,
 		...left.map(
 			([label, value], index) =>

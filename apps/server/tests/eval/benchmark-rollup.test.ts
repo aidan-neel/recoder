@@ -70,7 +70,7 @@ test('rollup separates false, unresolved, repeated, and non-bug findings', () =>
 test('a shared ledger includes retries, judging, and incomplete usage only for the selected arm', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'recoder-benchmark-ledger-'));
 	const path = join(root, 'spend.jsonl');
-	const start = (id: string, stage: string, run = 'arm/one') => ({ type: 'start', id, stage, run });
+	const start = (id: string, stage: string, run = 'arm/one') => ({ type: 'start', id, stage, run, reserveUsd: 3 });
 
 	const finish = (id: string, outcome: string, catalogUsd: number | null) => ({
 		type: 'finish',
@@ -98,10 +98,11 @@ test('a shared ledger includes retries, judging, and incomplete usage only for t
 		const usage = await benchmarkLedger(path, new Set(['arm/one']));
 
 		expect(usage).toMatchObject({
-			all: { calls: 3, catalogUsd: 3, input: 40, cached: 20, output: 8 },
-			review: { calls: 2, catalogUsd: 1 },
+			all: { calls: 3, catalogUsd: 6, input: 40, cached: 20, output: 8 },
+			review: { calls: 2, catalogUsd: 4 },
 			judge: { calls: 1, catalogUsd: 2 },
-			failedAttempts: { calls: 2, catalogUsd: 1 },
+			failedAttempts: { calls: 2, catalogUsd: 4 },
+			reservationChargesUsd: 3,
 			unknownCalls: 1,
 			openCalls: 1
 		});
