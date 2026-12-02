@@ -1,6 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TokenUsage } from '@recoder/shared';
+import { blindEval } from '../../env';
 import { JSON_MODE_INSTRUCTION } from '../../models/llm/request-fields';
 import { CLI_OUTPUT_CAP_BYTES, streamCli } from '../cli-stream';
 import type { AgentPromptOptions, AgentReply, AgentRunOptions } from '../contract';
@@ -10,8 +11,8 @@ import { usageDelta } from '../usage-delta';
 import { exitError, readExport, tokenUsage, type DevinExport } from './devin-output';
 import { devinEnv, runConfig } from './devin-process';
 import { withDevinRetries } from './devin-retry';
-import { retainDevinExport } from './devin-artifacts';
-import { mcpOnlyTools } from './devin-tools';
+import { retainDevinExport, retainReviewerPrompt } from './devin-artifacts';
+import { disabledDevinTools, mcpOnlyTools } from './devin-tools';
 
 type Env = Record<string, string | undefined>;
 
@@ -68,10 +69,14 @@ export class DevinRun extends SessionRun<RunFiles> {
 		const root = await SessionRun.scratchDirectory('devin');
 		const run = new DevinRun(host, options, root, runFiles(root));
 
+		const hideTools = blindEval(host.env) || (host.env.RECODER_DEVIN_MCP_ONLY !== '0' && options.stage === 'verifier');
+
 		const tools =
-			host.env.RECODER_DEVIN_MCP_ONLY !== '0' && options.stage === 'verifier' && run.lease
+			hideTools && run.lease
 				? mcpOnlyTools(run.lease.name, options.tools)
-				: {};
+				: blindEval(host.env)
+					? disabledDevinTools()
+					: {};
 
 		if ('disabled_tools' in tools && run.lease)
 			run.mcpNotice = `The CLI working directory is empty, not the checkout. Its local tools are disabled. Repository access is ONLY through Recoder MCP server ${run.lease.name}: use mcp_list_tools with server_name=${run.lease.name}, then mcp_call_tool on that server. Available Recoder operations: ${options.tools.join(', ')}. A tool refusal is not a verdict; use the MCP equivalent and continue.\n\n`;
@@ -98,13 +103,12 @@ export class DevinRun extends SessionRun<RunFiles> {
 						? `Continue the interrupted request from your saved session. Do not repeat completed tools or work. Finish your answer.${options.schema ? `\n\n${JSON_MODE_INSTRUCTION}` : ''}`
 						: asked;
 
-					await writeFile(
-						this.files.prompt,
-						this.session ? next : `${this.options.system}\n\n${this.mcpNotice}${next}`,
-						{
-							mode: 0o600
-						}
-					);
+					const prompt = this.session ? next : `${this.options.system}\n\n${this.mcpNotice}${next}`;
+
+					await writeFile(this.files.prompt, prompt, { mode: 0o600 });
+
+					if (this.options.stage === 'reviewer' && blindEval(this.host.env))
+						await retainReviewerPrompt(prompt, this.host.env);
 
 					this.options.onEvent({ type: 'step-start' });
 					await rm(this.files.export, { force: true });

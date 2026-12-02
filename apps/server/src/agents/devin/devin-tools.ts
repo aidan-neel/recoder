@@ -38,11 +38,14 @@ const EQUIVALENTS: Record<string, string> = {
 	kill_shell: 'run'
 };
 
+export function disabledDevinTools() {
+	return { disabled_tools: LOCAL_TOOLS, subagents_enabled: false };
+}
+
 /** The real config switch hides definitions; hooks still fail closed if a stale session calls one. */
 export function mcpOnlyTools(server: string, tools: readonly string[]) {
 	return {
-		disabled_tools: LOCAL_TOOLS,
-		subagents_enabled: false,
+		...disabledDevinTools(),
 		hooks: {
 			PreToolUse: LOCAL_TOOLS.map((name) => {
 				const equivalent = EQUIVALENTS[name];

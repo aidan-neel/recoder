@@ -75,6 +75,49 @@ Nothing registers a PR. The benchmark starts each review with `POST /api/reviews
 It matches a tracked repo by id, by name, by URL (ignoring `.git` and a trailing slash), or by a URL ending in `/<query>`.
 No match throws and lists the tracked repos.
 
+### Building a blind real-PR dataset
+
+The builder takes a versioned JSON manifest and upstream Git clones arranged as
+`<source-clones>/<owner>/<repo>`. Each case carries an opaque `id` and
+`source: { repo, base, head, pull? }` for the **bug-introducing change**, not the
+fix. For a bug case, also record the merged fix as
+`fix: { pull, base, head, mergedAt }`, the judge's `defects` on the introduction's
+head-side line numbers, and distinctive `leakMarkers` taken from the future fix.
+Controls instead have `kind: "control"`, an upstream pull number, and no defects.
+The top level is `{ version: 1, name, selectedAt, cases }`.
+
+```sh
+bun run --filter @recoder/server eval:real-pr blame <source-clone> <fix-sha>
+bun run --filter @recoder/server eval:real-pr build <manifest.json> <source-clones> <new-dataset-dir>
+bun run --filter @recoder/server eval:real-pr audit <dataset-dir> <case-id>
+```
+
+Blame is a candidate generator for lines replaced or removed by a fix. Verify
+that the blamed change introduced the labeled behavior; skip ambiguous cases
+and bugs that depend on other changes. Use full first-parent base/head SHAs,
+including the first parent of the merged fix. Choose clean controls by reading
+the diff, not by assuming every merged PR is clean. Do not include security fixes.
+
+The builder copies only the base and head trees and creates two deterministic
+local commits per case. Only the case's two synthetic refs and empty-discussion
+forge metadata are written. Upstream clones, source IDs, fix descriptions, and
+judge labels are not part of the model's checkout. Keep the manifest, labels,
+and reviewer captures private during benchmarking. Register each forge using
+an opaque case name. Use a fresh `RECODER_DATA_DIR`, set
+`RECODER_EVAL_BLIND=1` and `RECODER_REVIEWER_TOOLS=none`, and save
+`subagentCap: 0` in review settings. Blind mode requires a local forge
+and skips PR context and intent history. It disables Devin's web/native tools
+and native subagents; Recoder's sandboxed verification is separate.
+
+To check what Devin actually receives as the reviewer, use
+`RECODER_DEVIN_PROMPT_DIR=<private-empty-dir>` on the server for one case and pass
+that directory as the last argument to `eval:real-pr audit`. The audit dumps
+reviewer prompts, patch, snapshot inventory, and synthetic metadata, while
+checking for private markers in snapshots and prompts and rejecting unexpected
+Git objects, refs, or remotes. It does not guarantee that a public change was
+absent from the model's training data. Run it per case, not on a prompt directory
+shared with other cases.
+
 ### Adjudications
 
 The adjudications file has two kinds of entries:

@@ -3,7 +3,9 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { blindEval } from '../../env';
 import { cliEnv } from '../cli-process';
+import { disabledDevinTools } from './devin-tools';
 
 type Env = Record<string, string | undefined>;
 
@@ -90,7 +92,7 @@ async function userConfig(env: Env): Promise<z.infer<typeof userConfigSchema>> {
 
 /** A config with every tool denied, so a call sees only the prompt Recoder sends. */
 function toolFreeConfig(env: Env): Promise<string> {
-	return callConfig(env, { deny: DENIED_TOOLS });
+	return callConfig(env, { deny: DENIED_TOOLS }, blindEval(env) ? disabledDevinTools() : {});
 }
 
 /**

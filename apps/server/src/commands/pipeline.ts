@@ -9,6 +9,8 @@ import {
 } from '@recoder/shared';
 import { imageRefusal } from '../agents/registry';
 import { reviewImageUploads } from '../attachments/image-store';
+import { blindEval, reviewerTools } from '../env';
+import { emptyContext } from '../forge/context/gather';
 import {
 	closeReviewControl,
 	openReviewControl,
@@ -111,6 +113,10 @@ async function runTrackedReviewPipeline(reviewId: string, signal?: AbortSignal):
 		});
 
 		const provider = repo.provider ?? detectProvider(repo.url);
+
+		if (blindEval() && (provider !== 'local' || reviewerTools() !== 'none' || effectiveSubagentCap() !== 0))
+			throw new Error('Blind eval requires a local forge, RECODER_REVIEWER_TOOLS=none, and subagentCap: 0.');
+
 		const viewCmd = PULL_VIEW_COMMANDS[provider](review.prNumber);
 
 		emitReviewEvent(reviewId, {
@@ -126,7 +132,11 @@ async function runTrackedReviewPipeline(reviewId: string, signal?: AbortSignal):
 
 		baseRef = pr.base;
 		prBody = pr.body ?? '';
-		prContext = contextWithin(repo, review.prNumber, provider, analysis.signal);
+
+		prContext = blindEval()
+			? Promise.resolve(emptyContext())
+			: contextWithin(repo, review.prNumber, provider, analysis.signal);
+
 		await reviewDiffs.set(reviewId, diff);
 
 		review = await touch(reviewId, {
