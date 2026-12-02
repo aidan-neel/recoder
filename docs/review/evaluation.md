@@ -143,15 +143,28 @@ Git objects, refs, or remotes. It does not guarantee that a public change was
 absent from the model's training data. Run it per case, not on a prompt directory
 shared with other cases.
 
-### Native isolation probe (not yet verified)
+### Native reviewer and isolation probe
 
 In the Bubblewrap prototype, a minimal home could authenticate the CLI and
 list models. The Terra-high print session stopped during startup:
 `Failed to save org_id: Failed to rename temp file into place`. The CLI tried
 to persist its selected organization to a read-only config mount. It did not
-export usage. The shared spend ledger recorded an unknown-cost attempt and
-refused new calls. The in-session network, private-path, and checkout-write
-checks did not run; this is not a passing isolation probe.
+export usage. The ledger now charges its full $3 reservation. That session
+never ran the isolation checks.
+
+With a writable throwaway HOME, a Terra-high session ran the checks through its
+native exec tool. It read the head fixture, but `curl https://github.com`
+failed to resolve the host (exit 6), the private benchmark directory was absent
+(exit 2), and writing the head failed with a read-only filesystem error (exit
+1). Writing `/notes/notes.txt` succeeded (exit 0). These are tool observations
+in the exported session, not assertions from the model alone. This CLI build
+did not expose a dedicated local read tool in the probe; use its native shell
+for bounded file reads and searches.
+
+Set `RECODER_REVIEWER_MODE=native` to opt in on Linux with Bubblewrap and
+an authenticated Devin reviewer model. The default remains the current
+reviewer. Native review uses one CLI session, without a Recoder MCP server or
+independent verification; self-checked findings are marked unverified.
 
 ### Adjudications
 

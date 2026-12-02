@@ -3,14 +3,14 @@ import { join } from 'node:path';
 import type { AgentStatus, ModelEntry } from '@recoder/shared';
 import { LlmError } from '../../models/llm/errors';
 import type { ChatOptions } from '../../models/llm/types';
-import { callDeadline, emptyDirectory, findCli, removeScratchDir, scratchDir, stopOnShutdown } from '../cli-process';
+import { callDeadline, emptyDirectory, removeScratchDir, scratchDir, stopOnShutdown } from '../cli-process';
 import { promptText, systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, streamCli } from '../cli-stream';
 import { SessionCliAgent } from '../session-run';
 import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
 import { parseDevinModels } from './devin-models';
 import { DEVIN_LOGIN, exitError, readExport, tokenUsage } from './devin-output';
-import { devinDataHome, devinEnv, removeToolFreeHome, toolFreeHome } from './devin-process';
+import { devinDataHome, devinEnv, findDevin, removeToolFreeHome, toolFreeHome } from './devin-process';
 import { DevinRun, DEVIN_PRINT_ARGS } from './devin-run';
 import { withDevinRetries } from './devin-retry';
 import { retainDevinExport } from './devin-artifacts';
@@ -185,7 +185,7 @@ export class DevinAgent extends SessionCliAgent {
 	}
 
 	protected find(): string | null {
-		return findCli({ pin: 'RECODER_DEVIN_BIN', command: 'devin', installed: ['.local', 'bin', 'devin'] }, this.env);
+		return findDevin(this.env);
 	}
 
 	protected childEnv(): Record<string, string> {

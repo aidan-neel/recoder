@@ -1,0 +1,77 @@
+import { expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openNativeSandbox } from '../../../src/agents/devin/devin-native-sandbox';
+
+const available =
+	process.platform === 'linux' &&
+	Bun.which('bwrap') !== null &&
+	Bun.spawnSync(['bwrap', '--unshare-all', '--ro-bind', '/', '/', '/usr/bin/true']).exitCode === 0;
+
+test.skipIf(!available)(
+	'native commands can read the head and write notes but cannot reach credentials, host services, or checkout writes',
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), 'native-sandbox-test-'));
+		const previousData = process.env.XDG_DATA_HOME;
+		const data = join(root, 'data');
+		const checkout = join(root, 'checkout');
+		const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('outside') });
+
+		try {
+			await mkdir(join(data, 'devin'), { recursive: true });
+			await mkdir(checkout);
+			await writeFile(join(data, 'devin', 'credentials.toml'), 'fixture');
+			await writeFile(join(checkout, 'file.txt'), 'head content');
+
+			const git = (...args: string[]) => {
+				const result = Bun.spawnSync(['git', '-C', checkout, ...args]);
+
+				if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+
+				return result.stdout.toString().trim();
+			};
+
+			git('init');
+			git('add', 'file.txt');
+			git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture');
+			await writeFile(join(checkout, 'untracked.txt'), 'untracked');
+			process.env.XDG_DATA_HOME = data;
+
+			const sandbox = await openNativeSandbox(
+				'/usr/bin/true',
+				checkout,
+				git('rev-parse', 'HEAD'),
+				'prompt',
+				'patch',
+				new AbortController().signal
+			);
+
+			try {
+				const command = [
+					'set -e',
+					'[ "$(cat /head/file.txt)" = "head content" ]',
+					'[ "$(cat /diff)" = patch ]',
+					'test ! -e /head/.git && test ! -e /head/untracked.txt && test ! -e /home/devin',
+					`test ! -e "${data}"`,
+					'if touch /head/file.txt 2>/dev/null; then exit 41; fi',
+					`if (echo > /dev/tcp/127.0.0.1/${server.port}) 2>/dev/null; then exit 42; fi`,
+					'printf notes > /notes/review.md'
+				].join('\n');
+
+				const result = Bun.spawnSync([...sandbox.args.slice(0, -1), '/bin/bash', '-c', command]);
+
+				expect({ code: result.exitCode, stderr: result.stderr.toString() }).toEqual({ code: 0, stderr: '' });
+				expect(await Bun.file(join(sandbox.root, 'notes/review.md')).text()).toBe('notes');
+			} finally {
+				await sandbox.close();
+			}
+		} finally {
+			if (previousData === undefined) delete process.env.XDG_DATA_HOME;
+			else process.env.XDG_DATA_HOME = previousData;
+
+			await server.stop(true);
+			await rm(root, { recursive: true, force: true });
+		}
+	}
+);

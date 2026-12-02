@@ -93,6 +93,7 @@ const envSchema = z.object({
 	RECODER_COMMAND_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
 	RECODER_REVIEW_VARIANT: reviewVariantSchema,
 	RECODER_REVIEWER_TOOLS: reviewerToolsSchema,
+	RECODER_REVIEWER_MODE: z.enum(['current', 'native']).optional(),
 	RECODER_EVAL_BLIND: z.enum(['0', '1']).optional(),
 	RECODER_GITHUB_CLIENT_ID: oauthClientIdSchema,
 	RECODER_GITLAB_CLIENT_ID: oauthClientIdSchema,
