@@ -16,6 +16,7 @@
 		"eval:stability": "bun src/eval/stability.ts",
 		"eval:benchmark": "bun src/eval/benchmark.ts",
 		"eval:arm": "bun src/eval/benchmark-arm.ts",
+		"eval:adjudicate": "bun src/eval/benchmark-adjudicate.ts",
 		"eval:real-pr": "bun src/eval/real-pr.ts",
 		"eval:compare": "bun src/eval/compare.ts",
 		"eval:merge": "bun src/eval/merge.ts",

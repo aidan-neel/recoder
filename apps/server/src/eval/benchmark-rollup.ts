@@ -37,6 +37,7 @@ export function benchmarkRollup(prs: readonly PrResult[], usage?: BenchmarkUsage
 	let scored = 0;
 	let published = 0;
 	let falseFindings = 0;
+	let notABug = 0;
 	let unresolved = 0;
 	let labeledBugs = 0;
 	let matchedBugs = 0;
@@ -80,9 +81,12 @@ export function benchmarkRollup(prs: readonly PrResult[], usage?: BenchmarkUsage
 
 			for (const [index, finding] of findings.entries()) {
 				const label = run.labeled?.classes[index];
+				const group = run.labeled?.adjudicatedBugGroups?.[index];
 
 				if (label === 'false') falseFindings++;
+				else if (label === 'not-a-bug') notABug++;
 				else if (label === 'unresolved' || (!label && run.score.unlabeled.includes(index))) unresolved++;
+				else if (label === 'additional' && group !== undefined) additionallyConfirmed.add(`group:${group}`);
 				else if (label === 'additional' && (finding.kind ?? findingKind(finding.category)) === 'bug') {
 					const key = keyOf(index);
 
@@ -102,6 +106,7 @@ export function benchmarkRollup(prs: readonly PrResult[], usage?: BenchmarkUsage
 		scoredPrRuns: scored,
 		published,
 		falseFindings,
+		notABug,
 		unresolved,
 		falsePositivePercent: rate(100 * falseFindings, published),
 		labeledBugs,
@@ -116,7 +121,10 @@ export function benchmarkRollup(prs: readonly PrResult[], usage?: BenchmarkUsage
 				...usage,
 				complete: usage.unknownCalls === 0 && usage.openCalls === 0,
 				perPr: unitUsage(usage.all, attempted),
-				perBug: unitUsage(usage.all, confirmedBugs)
+				perBug: unitUsage(usage.all, confirmedBugs),
+				measuredUsd: usage.all.catalogUsd - usage.reservationChargesUsd,
+				measuredUsdPerPr: rate(usage.all.catalogUsd - usage.reservationChargesUsd, attempted),
+				measuredUsdPerBug: rate(usage.all.catalogUsd - usage.reservationChargesUsd, confirmedBugs)
 			}
 		})
 	};

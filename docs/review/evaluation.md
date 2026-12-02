@@ -168,6 +168,23 @@ independent verification; self-checked findings are marked unverified.
 
 ### Adjudications
 
+For a real-PR dataset built by `eval:real-pr`, adjudicate the unresolved
+published findings in one or more scored reports:
+
+```sh
+bun run --filter @recoder/server eval:adjudicate -- \
+  --dataset /private/dataset --sources /private/source-clones \
+  --out /private/adjudicated /private/current.json /private/native.json
+```
+
+The Terra-high judge sees bounded base and head excerpts, the reviewed diff,
+private labels and the private fix diff. The reviewers do not see these
+verdicts or fix data. Output reports are new files; the command does not edit
+the source reports or the dataset's human adjudications. It saves judge
+reasons per case under `verdicts/` and reuses completed cases on retry. Use the
+same shared spend ledger with a separate run tag for adjudication so these
+calls count against the experiment budget, not either reviewer's operating cost.
+
 The adjudications file has two kinds of entries:
 
 - Finding labels, keyed by `findingKey` (`<pr>:<fingerprint>`, or `<pr>:<file>:<line>:<category>` without a fingerprint). Value: `label` (`additional`, `false` or `unresolved`), `file`, `line`, `title`, `note`. A finding with no label here that a person dismissed in Recoder as `wrong` counts as `false`; no other dismissal reason labels a finding.

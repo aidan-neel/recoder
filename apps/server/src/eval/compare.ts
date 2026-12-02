@@ -46,7 +46,7 @@ function stageTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 
 function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 	const rows = (report: BenchmarkReport): [string, number | null | undefined][] => {
-		const rollup = report.summary.rollup ?? benchmarkRollup(report.prs);
+		const rollup = benchmarkRollup(report.prs, report.summary.rollup?.usage);
 		const { usage } = rollup;
 
 		return [
@@ -55,6 +55,7 @@ function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 			['Scored PR runs', rollup.scoredPrRuns],
 			['Published findings', rollup.published],
 			['Confirmed false', rollup.falseFindings],
+			['Not a bug', rollup.notABug],
 			['Unresolved findings', rollup.unresolved],
 			['False positives (%)', rollup.falsePositivePercent],
 			['Confirmed bugs', rollup.confirmedBugs],
@@ -62,14 +63,17 @@ function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 			['Labeled bugs', rollup.labeledBugs],
 			['Labeled bug recall (%)', rollup.labeledBugRecall === null ? null : rollup.labeledBugRecall * 100],
 			['Review wall ms / PR', rollup.wallMsPerPr],
-			['Catalog spend ($)', usage?.all.catalogUsd],
+			['Accounted spend ($)', usage?.all.catalogUsd],
+			['Measured spend ($)', usage?.measuredUsd],
 			['Judge spend ($)', usage?.judge.catalogUsd],
 			['Failed-attempt spend ($)', usage?.failedAttempts.catalogUsd],
 			['Reservation charges ($)', usage?.reservationChargesUsd],
 			['Unknown calls', usage?.unknownCalls],
 			['Open calls', usage?.openCalls],
-			['$ / PR', usage?.perPr.usd],
-			['$ / bug', usage?.perBug.usd],
+			['Measured $ / PR', usage?.measuredUsdPerPr],
+			['Measured $ / bug', usage?.measuredUsdPerBug],
+			['Accounted $ / PR', usage?.perPr.usd],
+			['Accounted $ / bug', usage?.perBug.usd],
 			['Input tokens / PR', usage?.perPr.input],
 			['Cached input tokens / PR', usage?.perPr.cached],
 			['Output tokens / PR', usage?.perPr.output],

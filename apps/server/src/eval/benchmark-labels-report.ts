@@ -19,7 +19,7 @@ function boundsText(counts: ClassCounts): string {
 }
 
 function groupLine(label: string, { counts, runs }: LabelGroup, withRates: boolean): string {
-	const classes = FINDING_CLASSES.map((kind) => `${counts[kind]} ${kind}`).join(' · ');
+	const classes = FINDING_CLASSES.map((kind) => `${counts[kind] ?? 0} ${kind}`).join(' · ');
 
 	const rates =
 		withRates && runs
@@ -30,7 +30,7 @@ function groupLine(label: string, { counts, runs }: LabelGroup, withRates: boole
 }
 
 /**
- * Every finding in one of five classes, the precision interval they allow,
+ * Every finding's class, the precision interval they allow,
  * noise per PR, the control PRs' wrong-comment rate and the same bounds by
  * evidence group. An unresolved finding is not counted wrong until a human
  * labels it, so read false comments next to unresolved.

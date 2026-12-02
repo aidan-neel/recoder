@@ -116,3 +116,46 @@ test('a shared ledger includes retries, judging, and incomplete usage only for t
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test('adjudicated bugs count by root cause even when the reviewer used a quality category', () => {
+	const run: ScoredRun = {
+		index: 1,
+		reviewId: 'review',
+		outcome: 'passed',
+		headSha: 'head',
+		durationMs: 0,
+		summary: null,
+		hidden: null,
+		candidates: null,
+		score: score({}),
+		findings: [1, 2, 3, 4].map((line) => ({
+			file: 'a',
+			line,
+			message: 'finding',
+			severity: 'warning',
+			kind: 'quality'
+		})),
+		labeled: {
+			keys: ['a', 'b', 'c', 'd'],
+			classes: ['additional', 'additional', 'not-a-bug', 'false'],
+			evidence: [],
+			adjudicatedBugGroups: { 0: 1, 1: 1 }
+		}
+	};
+
+	expect(
+		benchmarkRollup([
+			{
+				id: 'control',
+				codebase: 'code',
+				pull: 1,
+				verified: true,
+				defects: [],
+				control: true,
+				staleHead: false,
+				agreement: null,
+				runs: [run]
+			}
+		])
+	).toMatchObject({ additionalBugs: 1, notABug: 1, falsePositivePercent: 25, unresolved: 0 });
+});
