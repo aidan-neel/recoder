@@ -94,6 +94,7 @@ const envSchema = z.object({
 	RECODER_REVIEW_VARIANT: reviewVariantSchema,
 	RECODER_REVIEWER_TOOLS: reviewerToolsSchema,
 	RECODER_REVIEWER_MODE: z.enum(['current', 'native']).optional(),
+	RECODER_NATIVE_REVIEW_VARIANT: z.literal('compact').optional(),
 	RECODER_EVAL_BLIND: z.enum(['0', '1']).optional(),
 	RECODER_GITHUB_CLIENT_ID: oauthClientIdSchema,
 	RECODER_GITLAB_CLIENT_ID: oauthClientIdSchema,

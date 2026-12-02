@@ -52,7 +52,7 @@ const BLOCKED = [
 ];
 
 /** The outer CLI can contact Devin. Only the wrapped system shell can run commands in the review. */
-function commandShell(): string {
+function commandShell(outputLimit?: number): string {
 	const args = [
 		'--unshare-all',
 		'--die-with-parent',
@@ -81,7 +81,11 @@ function commandShell(): string {
 		'/bin/bash'
 	];
 
-	return `#!/usr/bin/dash\nexec ${BWRAP} ${args.join(' ')} "$@"\n`;
+	const bounded = outputLimit
+		? ` -c 'set -o pipefail; /bin/bash "$@" 2>&1 | { head -c ${outputLimit}; if [ "$(wc -c)" -gt 0 ]; then printf "\\n[output truncated; narrow the query]\\n"; fi; }' bash`
+		: '';
+
+	return `#!/usr/bin/dash\nexec ${BWRAP} ${args.join(' ')}${bounded} "$@"\n`;
 }
 
 /** A tracked snapshot has no remotes, Git objects, local worktree files, or agent configuration. */
@@ -116,7 +120,8 @@ export async function openNativeSandbox(
 	sha: string,
 	prompt: string,
 	diff: string,
-	signal: AbortSignal
+	signal: AbortSignal,
+	outputLimit?: number
 ) {
 	if (process.platform !== 'linux' || !(await Bun.file(BWRAP).exists()))
 		throw new Error('Native Devin review requires Linux and Bubblewrap.');
@@ -170,7 +175,7 @@ export async function openNativeSandbox(
 			materialize(checkout, sha, head, signal),
 			copyFile(join(devinDataHome(env), 'credentials.toml'), credentials).then(() => chmod(credentials, 0o600)),
 			writeFile(join(config, 'config.json'), sandboxConfig, { mode: 0o600 }),
-			writeFile(shell, commandShell(), { mode: 0o700 }),
+			writeFile(shell, commandShell(outputLimit), { mode: 0o700 }),
 			writeFile(patch, diff, { mode: 0o600 }),
 			writeFile(promptFile, prompt, { mode: 0o600 })
 		]);

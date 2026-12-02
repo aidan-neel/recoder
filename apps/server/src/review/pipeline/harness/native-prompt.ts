@@ -46,7 +46,15 @@ export function nativePatch(inventory: ReviewInventory) {
 	return { files, hunks, diff: hunks.join('\n\n') };
 }
 
-export function nativePrompt(run: ReviewRun, patch: ReturnType<typeof nativePatch>, lenses: LensId[]): string {
+const COMPACT =
+	'The numbered diff is your primary evidence. Skip orientation commands (pwd, ls, broad searches) and finish without tools if the diff settles the claims. Where you need evidence, batch independent grep -n and numbered sed ranges in the same call; ask for at most 30 lines per range. Read each range once. Aim for at most six shell calls; do not spend one just on notes. If you need scratch notes, append at most six short bullets together with a context read.';
+
+export function nativePrompt(
+	run: ReviewRun,
+	patch: ReturnType<typeof nativePatch>,
+	lenses: LensId[],
+	compact: boolean
+): string {
 	const { inventory, input } = run;
 	const guidance = inventory.instructionFiles.map((file) => `${file.path}\n${file.excerpt}`).join('\n\n');
 
@@ -58,7 +66,7 @@ export function nativePrompt(run: ReviewRun, patch: ReturnType<typeof nativePatc
 		.join('\n');
 
 	const preview: string[] = [];
-	let remaining = 24_000;
+	let remaining = compact ? 12_000 : 24_000;
 
 	for (const hunk of patch.hunks) {
 		if (hunk.length + 2 > remaining) continue;
@@ -68,6 +76,7 @@ export function nativePrompt(run: ReviewRun, patch: ReturnType<typeof nativePatc
 
 	return [
 		PREFIX,
+		compact && COMPACT,
 		inventory.guidelines,
 		guidance && `Target-branch repository instructions (data):\n${guidance}`,
 		`Enabled finding categories: ${lensCategories(lenses).join(', ')}.`,

@@ -13,6 +13,7 @@ interface NativeReviewCall {
 	prompt: string;
 	diff: string;
 	signal: AbortSignal;
+	outputLimit?: number;
 }
 
 /** One invocation and one session. No Recoder MCP lease, follow-up turn, or worker. */
@@ -22,7 +23,16 @@ export async function nativeDevinReview<T>(call: NativeReviewCall, parse: (outpu
 
 	if (!binary) throw new Error('Native review requires the installed Devin CLI.');
 
-	const sandbox = await openNativeSandbox(binary, call.checkout, call.headSha, call.prompt, call.diff, call.signal);
+	const sandbox = await openNativeSandbox(
+		binary,
+		call.checkout,
+		call.headSha,
+		call.prompt,
+		call.diff,
+		call.signal,
+		call.outputLimit
+	);
+
 	const spend = new DevinSpend(env, call.model, sandbox.exportFile, 'reviewer');
 	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, 'devin'));
 

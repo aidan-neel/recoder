@@ -165,6 +165,9 @@ Set `RECODER_REVIEWER_MODE=native` to opt in on Linux with Bubblewrap and
 an authenticated Devin reviewer model. The default remains the current
 reviewer. Native review uses one CLI session, without a Recoder MCP server or
 independent verification; self-checked findings are marked unverified.
+Set `RECODER_NATIVE_REVIEW_VARIANT=compact` with native mode to use a 12,000
+character hunk preview, a 4 KiB output cap per shell command, and instructions
+to batch targeted, short reads. Unshown hunks remain available in `/diff`.
 
 ### Adjudications
 

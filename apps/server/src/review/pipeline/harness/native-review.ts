@@ -1,4 +1,5 @@
 import { nativeDevinReview } from '../../../agents/devin/devin-native-review.js';
+import { env } from '../../../env.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import { configForOrchestrator } from '../../../models/models.js';
 import { reviewPausePoint } from '../../session/review-control.js';
@@ -18,6 +19,7 @@ export async function runNativeReview(run: ReviewRun) {
 	const config = configForOrchestrator();
 	const revision = input.revision;
 	const signal = run.controller.signal;
+	const compact = env.RECODER_NATIVE_REVIEW_VARIANT === 'compact';
 
 	if (config.provider !== 'devin') throw new Error('Native review requires a Devin reviewer model.');
 	if (!revision) throw new Error('Native review requires a local checkout of the head commit.');
@@ -59,9 +61,10 @@ export async function runNativeReview(run: ReviewRun) {
 			model: config.model,
 			checkout: revision.checkoutPath,
 			headSha: revision.headSha,
-			prompt: nativePrompt(run, patch, lenses),
+			prompt: nativePrompt(run, patch, lenses, compact),
 			diff: patch.diff,
-			signal
+			signal,
+			outputLimit: compact ? 4096 : undefined
 		},
 		(text) => {
 			const raw = extractJsonValue(text);

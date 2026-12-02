@@ -44,7 +44,8 @@ test.skipIf(!available)(
 				git('rev-parse', 'HEAD'),
 				'prompt',
 				'patch',
-				new AbortController().signal
+				new AbortController().signal,
+				4096
 			);
 
 			try {
@@ -63,6 +64,11 @@ test.skipIf(!available)(
 
 				expect({ code: result.exitCode, stderr: result.stderr.toString() }).toEqual({ code: 0, stderr: '' });
 				expect(await Bun.file(join(sandbox.root, 'notes/review.md')).text()).toBe('notes');
+
+				const bounded = Bun.spawnSync([...sandbox.args.slice(0, -1), '/bin/bash', '-c', 'printf "%05000d" 0; exit 7']);
+
+				expect(bounded.exitCode).toBe(7);
+				expect(bounded.stdout.toString()).toBe(`${'0'.repeat(4096)}\n[output truncated; narrow the query]\n`);
 			} finally {
 				await sandbox.close();
 			}
