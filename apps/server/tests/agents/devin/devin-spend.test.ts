@@ -22,7 +22,7 @@ function meter(bound: string | undefined, name = 'export') {
 	const exported = join(root, name);
 
 	const spend = new DevinSpend(
-		{ RECODER_DEVIN_LEDGER_PATH: ledger, RECODER_DEVIN_ATTEMPT_BOUND_USD: bound },
+		{ RECODER_DEVIN_LEDGER_PATH: ledger, RECODER_DEVIN_RESERVATION_USD: bound },
 		'gpt-6-1-terra-high',
 		exported,
 		'verifier',
@@ -45,14 +45,31 @@ function meter(bound: string | undefined, name = 'export') {
 	return { spend, ledger, writeUsage };
 }
 
-test('an attempt cannot start without a verified reservation bound', async () => {
-	const { spend, ledger } = meter(undefined);
+test('an invalid reservation cannot start an attempt', async () => {
+	const { spend, ledger } = meter('0');
 
 	await expect(spend.attempt(signal, () => Promise.reject(new Error('started')), failed)).rejects.toThrow(
-		'verified upper bound'
+		'reservation must be positive'
 	);
 
 	expect(await Bun.file(ledger).exists()).toBe(false);
+});
+
+test('the default reservation is raised across meters when a call exceeds it', async () => {
+	const { spend, ledger, writeUsage } = meter(undefined);
+	const other = meter(undefined, 'other');
+
+	await spend.attempt(signal, async () => (await writeUsage(4_000_000, 0, 0), 0), failed);
+	await other.spend.attempt(signal, async () => (await other.writeUsage(0, 0, 0), 0), failed);
+
+	const [first, finish, second] = (await Bun.file(ledger).text())
+		.trim()
+		.split('\n')
+		.map((line) => JSON.parse(line));
+
+	expect(first.reserveUsd).toBe(3);
+	expect(finish).toMatchObject({ overReservation: true, catalogUsd: 4 });
+	expect(second.reserveUsd).toBe(4);
 });
 
 test('in-flight reservations prevent concurrent processes from admitting more than the cap', async () => {

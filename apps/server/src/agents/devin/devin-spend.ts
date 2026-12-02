@@ -11,7 +11,7 @@ type Env = Record<string, string | undefined>;
 const CAP_USD = 50;
 const judge = new AsyncLocalStorage<boolean>();
 const dollars = z.number().finite().nonnegative();
-const UNKNOWN_SPEND = 'Devin spend cannot be bounded: an attempt has unknown usage or exceeded its reservation.';
+const UNKNOWN_SPEND = 'Devin spend cannot be bounded: an attempt has unknown usage.';
 
 const event = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('start'), id: z.string(), reserveUsd: dollars }),
@@ -38,7 +38,7 @@ async function append(path: string, row: object): Promise<void> {
 	}
 }
 
-async function committedSpend(path: string): Promise<number> {
+async function committedSpend(path: string, minimum: number) {
 	const lines = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== 'ENOENT') throw error;
 
@@ -46,6 +46,7 @@ async function committedSpend(path: string): Promise<number> {
 	});
 
 	const attempts = new Map<string, { reserve: number; cost?: number }>();
+	let reserveUsd = minimum;
 
 	for (const line of lines.split('\n').filter(Boolean)) {
 		const row = event.parse(JSON.parse(line));
@@ -53,13 +54,17 @@ async function committedSpend(path: string): Promise<number> {
 
 		if (row.type === 'start' && !attempt) attempts.set(row.id, { reserve: row.reserveUsd });
 		else if (row.type === 'finish' && attempt && attempt.cost === undefined) {
-			if (row.catalogUsd === null || row.catalogUsd > attempt.reserve) throw new Error(UNKNOWN_SPEND);
+			if (row.catalogUsd === null) throw new Error(UNKNOWN_SPEND);
 
 			attempt.cost = row.catalogUsd;
+			reserveUsd = Math.max(reserveUsd, row.catalogUsd);
 		} else throw new Error('Invalid benchmark spend ledger.');
 	}
 
-	return [...attempts.values()].reduce((sum, { reserve, cost }) => sum + (cost ?? reserve), 0);
+	return {
+		reserveUsd,
+		committed: [...attempts.values()].reduce((sum, { reserve, cost }) => sum + (cost ?? reserve), 0)
+	};
 }
 
 async function lock(path: string): Promise<string> {
@@ -77,7 +82,7 @@ async function lock(path: string): Promise<string> {
 	}
 }
 
-/** Accounts for each CLI invocation, including retries. The supplied ceiling must bound the entire invocation. */
+/** Accounts for each CLI invocation, including retries, using a rolling spend reservation. */
 export class DevinSpend {
 	private previous: { session: string | undefined; usage: TokenUsage } | undefined;
 
@@ -89,15 +94,24 @@ export class DevinSpend {
 		private loadPrices: () => Promise<PriceLookup> = loadPriceLookup
 	) {}
 
-	async attempt<T>(signal: AbortSignal, run: () => Promise<T>, failed: (result: T) => boolean): Promise<T> {
+	async attempt<T>(
+		signal: AbortSignal,
+		run: (signal: AbortSignal) => Promise<T>,
+		failed: (result: T) => boolean
+	): Promise<T> {
 		const path = this.env.RECODER_DEVIN_LEDGER_PATH;
 
-		if (!path) return run();
+		if (!path) return run(signal);
 
-		const reserveUsd = Number(this.env.RECODER_DEVIN_ATTEMPT_BOUND_USD);
+		const minimum = Number(this.env.RECODER_DEVIN_RESERVATION_USD ?? 3);
 
-		if (!Number.isFinite(reserveUsd) || reserveUsd <= 0 || reserveUsd > CAP_USD)
-			throw new Error('A verified upper bound on the cost of one Devin CLI invocation is required before spending.');
+		if (!Number.isFinite(minimum) || minimum <= 0 || minimum > CAP_USD)
+			throw new Error('Devin spend reservation must be positive and no greater than $50.');
+
+		const timeoutMs = Number(this.env.RECODER_DEVIN_ATTEMPT_TIMEOUT_MS ?? 300_000);
+
+		if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
+			throw new Error('Invalid Devin attempt timeout in milliseconds.');
 
 		const lookup = await this.loadPrices();
 		const catalogModel = this.model === 'gpt-6-1-terra-high' ? 'gpt-6.1-terra' : this.model;
@@ -107,9 +121,14 @@ export class DevinSpend {
 
 		const id = crypto.randomUUID();
 		const gate = await lock(path);
+		let reserveUsd: number;
 
 		try {
-			if ((await committedSpend(path)) + reserveUsd > CAP_USD)
+			const spend = await committedSpend(path, minimum);
+
+			reserveUsd = spend.reserveUsd;
+
+			if (spend.committed + reserveUsd > CAP_USD)
 				throw new Error('Denying Devin call: its reservation would exceed the $50 benchmark cap.');
 
 			signal.throwIfAborted();
@@ -119,12 +138,12 @@ export class DevinSpend {
 		}
 
 		let outcome = 'failed';
-		let bounded: boolean;
+		let known: boolean;
 		let result: T;
 
 		try {
 			signal.throwIfAborted();
-			result = await run();
+			result = await run(AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]));
 
 			if (!failed(result)) outcome = 'ok';
 		} finally {
@@ -141,14 +160,16 @@ export class DevinSpend {
 			const finishGate = await lock(path);
 
 			try {
-				await append(path, { type: 'finish', id, outcome, tokens, catalogUsd });
-				bounded = catalogUsd !== null && catalogUsd <= reserveUsd;
+				const overReservation = catalogUsd !== null && catalogUsd > reserveUsd;
+
+				await append(path, { type: 'finish', id, outcome, tokens, catalogUsd, overReservation });
+				known = catalogUsd !== null;
 			} finally {
 				await rmdir(finishGate);
 			}
 		}
 
-		if (!bounded) throw new Error(UNKNOWN_SPEND);
+		if (!known) throw new Error(UNKNOWN_SPEND);
 
 		return result;
 	}

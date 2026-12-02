@@ -140,7 +140,7 @@ export class DevinAgent extends SessionCliAgent {
 						reply = {
 							text: await spend.attempt(
 								deadline.signal,
-								() => this.run(path, args, { cwd, env }, deadline.signal, onToken),
+								(signal) => this.run(path, args, { cwd, env }, signal, onToken),
 								(text) => !text.trim()
 							)
 						};

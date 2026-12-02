@@ -123,13 +123,13 @@ export class DevinRun extends SessionRun<RunFiles> {
 
 					const exit = await this.spend.attempt(
 						deadline.signal,
-						() =>
+						(signal) =>
 							streamCli({
 								argv: [this.host.path, ...this.args()],
 								cwd: this.files.cwd,
 								env: { ...devinEnv(this.host.env), XDG_CONFIG_HOME: this.files.configHome },
 								stdin: null,
-								signal: deadline.signal,
+								signal,
 								maxOutputBytes: CLI_OUTPUT_CAP_BYTES,
 								onOutput: (piece) => {
 									answer += piece;
