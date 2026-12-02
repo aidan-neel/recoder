@@ -143,6 +143,16 @@ Git objects, refs, or remotes. It does not guarantee that a public change was
 absent from the model's training data. Run it per case, not on a prompt directory
 shared with other cases.
 
+### Native isolation probe (not yet verified)
+
+In the Bubblewrap prototype, a minimal home could authenticate the CLI and
+list models. The Terra-high print session stopped during startup:
+`Failed to save org_id: Failed to rename temp file into place`. The CLI tried
+to persist its selected organization to a read-only config mount. It did not
+export usage. The shared spend ledger recorded an unknown-cost attempt and
+refused new calls. The in-session network, private-path, and checkout-write
+checks did not run; this is not a passing isolation probe.
+
 ### Adjudications
 
 The adjudications file has two kinds of entries:
