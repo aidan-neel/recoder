@@ -131,6 +131,35 @@ describe('lensView', () => {
 		expect(near.focus).toEqual({ path: 'src/b.ts', line: 7, pinId: 'c1' });
 		expect(far.focus).toEqual({ path: 'tests/a.test.ts', line: null, pinId: null });
 	});
+
+	test('names the step the review waits on while its reviewers are planned and none has started', () => {
+		const task = { id: 'intent', label: '', status: 'running' as const, message: '', updatedAt: '' };
+		const planned = { id: 'part-1', role: 'reviewer', title: '', reason: '', status: 'queued' as const, scope: [] };
+
+		const waiting = lensView(
+			LAYOUT,
+			input({ tasks: { intent: task }, assignments: [planned], updatedAt: '2026-11-23T10:00:00.000Z' })
+		);
+
+		const working = lensView(
+			LAYOUT,
+			input({ assignments: [{ ...planned, status: 'running', startedAt: '2026-11-23T10:00:00.000Z' }] })
+		);
+
+		expect(waiting.headline.title).toBe('Reading what the change is for');
+		expect(waiting.headline.since).toBe('2026-11-23T10:00:00.000Z');
+		expect(working.headline.detail).toBe('1 reviewer at work');
+	});
+
+	test('rests on the file with the most changed lines, and on a lockfile only when nothing else changed', () => {
+		const small = { path: '.bun-version', additions: 1, deletions: 0, hunks: [] };
+		const lock = { path: 'bun.lock', additions: 900, deletions: 400, hunks: [] };
+		const code = { path: 'src/release.ts', additions: 159, deletions: 0, hunks: [] };
+
+		expect(lensView(lensLayout([small, lock, code], [], false), input({})).rest).toBe('src/release.ts');
+		expect(lensView(lensLayout([lock], [], false), input({})).rest).toBe('bun.lock');
+		expect(lensView(lensLayout([], [], false), input({})).rest).toBeNull();
+	});
 });
 
 describe('lensLayout', () => {
