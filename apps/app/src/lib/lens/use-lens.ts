@@ -89,16 +89,19 @@ function useDwelt(focus: LensTarget | null): LensTarget | null {
 
 /**
  * What the lens shows. It follows the review until the person picks a tile, a claim or a problem; then it stays on
- * that place until they ask it to follow again. Before the review reads anything it rests on the first file.
+ * that place until they ask it to follow again. Before the review reads anything it rests on the view's `rest` file.
  */
 export function useLensFollow(view: LensView): LensFollow {
 	const [picked, setPicked] = useState<LensTarget | null>(null);
 	const dwelt = useDwelt(view.focus);
-	const first = view.parts[0]?.tiles[0]?.path;
 
 	const known = useMemo(() => new Set(view.parts.flatMap((part) => part.tiles.map((tile) => tile.path))), [view.parts]);
 
-	const rest = useMemo<LensTarget | null>(() => (first ? { path: first, line: null, pinId: null } : null), [first]);
+	const rest = useMemo<LensTarget | null>(
+		() => (view.rest ? { path: view.rest, line: null, pinId: null } : null),
+		[view.rest]
+	);
+
 	const chosen = picked && known.has(picked.path) ? picked : null;
 	const followed = dwelt && known.has(dwelt.path) ? dwelt : rest;
 

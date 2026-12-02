@@ -68,6 +68,15 @@
 	min-width: 0;
 	align-items: center;
 }
+/* The quiet clock: the last thing in the line, so its changing width moves nothing. */
+.lens-status-quiet {
+	flex-shrink: 0;
+	color: var(--text-faint);
+	font-size: 12px;
+	line-height: 20px;
+	white-space: nowrap;
+	animation: lens-fade var(--dur-swap) var(--ease-out);
+}
 .lens-status-facts {
 	display: flex;
 	flex-shrink: 0;

@@ -2,7 +2,9 @@
 
 import { AnimatedNumber, FileChip, Pill, SwapText } from '@recoder/ui';
 
+import { useElapsedSeconds } from '@/lib/chat/use-elapsed';
 import type { LensCounts, LensHeadline } from '@/lib/lens/types';
+import { formatDuration } from '@/lib/shell/format';
 
 interface LensStatusProps {
 	headline: LensHeadline;
@@ -34,6 +36,21 @@ function StatusFacts({ counts }: { counts: LensCounts }) {
 	);
 }
 
+/** How long a running review may send nothing before the line says so, in seconds. */
+const QUIET_AFTER = 20;
+
+/**
+ * How long the review has sent no progress, once that is long enough to say: a model can think for minutes, and a
+ * clock that moves tells a slow answer from a page that stopped. It holds no place while the review talks.
+ */
+function StatusQuiet({ since }: { since: string | null }) {
+	const seconds = useElapsedSeconds(since, since !== null);
+
+	if (seconds === null || seconds < QUIET_AFTER) return null;
+
+	return <span className="lens-status-quiet tabular">No update for {formatDuration(seconds * 1000)}</span>;
+}
+
 /**
  * The line over the map: what the review does now, in a few words, then where it is at (a part of the change, a
  * file or a claim), then its counts. The words swap in place and the row keeps its height through every state.
@@ -48,13 +65,14 @@ export function LensStatus({ headline, counts }: LensStatusProps) {
 				</SwapText>
 				{headline.file ? (
 					<SwapText id={headline.file} className="lens-status-file" holdMs={600}>
-						<FileChip path={headline.file} />
+						<FileChip path={headline.file} tooltip={false} />
 					</SwapText>
 				) : (
 					<SwapText className="lens-status-detail" holdMs={600} titled>
 						{headline.detail ?? ''}
 					</SwapText>
 				)}
+				<StatusQuiet since={headline.since} />
 			</span>
 			<StatusFacts counts={counts} />
 		</div>

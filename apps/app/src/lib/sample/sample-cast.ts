@@ -101,7 +101,8 @@ export function castPlan(files: CastFile[]): ReviewAssignment[] {
 			title: small ? TITLES[index] : first === last ? first : `${first} to ${last}`,
 			reason: 'These files change together, so they read best side by side.',
 			status: 'running',
-			scope: own.map((file) => ({ path: file.path, hunkIds: file.hunks }))
+			scope: own.map((file) => ({ path: file.path, hunkIds: file.hunks })),
+			startedAt: now()
 		};
 	});
 }
