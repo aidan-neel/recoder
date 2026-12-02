@@ -4,12 +4,47 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openNativeSandbox } from '../../../src/agents/devin/devin-native-sandbox';
 
-const available =
-	process.platform === 'linux' &&
-	Bun.which('bwrap') !== null &&
-	Bun.spawnSync(['bwrap', '--unshare-all', '--ro-bind', '/', '/', '/usr/bin/true']).exitCode === 0;
+/** The runner must allow Bubblewrap to create another namespace from inside the outer sandbox. */
+function supportsNestedBubblewrap(): boolean {
+	const bwrap = '/usr/bin/bwrap';
 
-test.skipIf(!available)(
+	if (process.platform !== 'linux' || Bun.which(bwrap) === null) return false;
+
+	const mounts = [
+		'--ro-bind',
+		'/usr',
+		'/usr',
+		'--symlink',
+		'usr/lib',
+		'/lib',
+		'--symlink',
+		'usr/lib64',
+		'/lib64',
+		'--proc',
+		'/proc',
+		'--dev',
+		'/dev',
+		'--tmpfs',
+		'/tmp',
+		'--chdir',
+		'/'
+	];
+
+	return (
+		Bun.spawnSync([
+			bwrap,
+			'--unshare-all',
+			'--share-net',
+			...mounts,
+			bwrap,
+			'--unshare-all',
+			...mounts,
+			'/usr/bin/true'
+		]).exitCode === 0
+	);
+}
+
+test.skipIf(!supportsNestedBubblewrap())(
 	'native commands can read the head and write notes but cannot reach credentials, host services, or checkout writes',
 	async () => {
 		const root = await mkdtemp(join(tmpdir(), 'native-sandbox-test-'));
