@@ -109,11 +109,12 @@ local commits per case. Only the case's two synthetic refs and empty-discussion
 forge metadata are written. Upstream clones, source IDs, fix descriptions, and
 judge labels are not part of the model's checkout. Keep the manifest, labels,
 and reviewer captures private during benchmarking. Register each forge using
-an opaque case name. Use a fresh `RECODER_DATA_DIR`, set
-`RECODER_EVAL_BLIND=1` and `RECODER_REVIEWER_TOOLS=none`, and save
-`subagentCap: 0` in review settings. Blind mode requires a local forge
-and skips PR context and intent history. It disables Devin's web/native tools
-and native subagents; Recoder's sandboxed verification is separate.
+an opaque case name. Use a fresh `RECODER_DATA_DIR` per case and set
+`RECODER_EVAL_BLIND=1` and `RECODER_REVIEWER_TOOLS=none`. Blind mode requires a
+local forge and skips PR context and intent history. It disables Devin's
+web/native tools and native subagents. Recoder's sandboxed verification and
+follow-ups still use the saved review settings; set `subagentCap: 0` only for an
+arm that should disable Recoder follow-ups.
 
 To check what Devin actually receives as the reviewer, use
 `RECODER_DEVIN_PROMPT_DIR=<private-empty-dir>` on the server for one case and pass

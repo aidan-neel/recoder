@@ -114,8 +114,8 @@ async function runTrackedReviewPipeline(reviewId: string, signal?: AbortSignal):
 
 		const provider = repo.provider ?? detectProvider(repo.url);
 
-		if (blindEval() && (provider !== 'local' || reviewerTools() !== 'none' || effectiveSubagentCap() !== 0))
-			throw new Error('Blind eval requires a local forge, RECODER_REVIEWER_TOOLS=none, and subagentCap: 0.');
+		if (blindEval() && (provider !== 'local' || reviewerTools() !== 'none'))
+			throw new Error('Blind eval requires a local forge and RECODER_REVIEWER_TOOLS=none.');
 
 		const viewCmd = PULL_VIEW_COMMANDS[provider](review.prNumber);
 

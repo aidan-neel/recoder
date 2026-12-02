@@ -132,7 +132,15 @@ export class DevinSpend {
 				throw new Error('Denying Devin call: its reservation would exceed the $50 benchmark cap.');
 
 			signal.throwIfAborted();
-			await append(path, { type: 'start', id, stage: this.stage, model: this.model, catalogModel, reserveUsd });
+			await append(path, {
+				type: 'start',
+				id,
+				stage: this.stage,
+				model: this.model,
+				catalogModel,
+				reserveUsd,
+				run: this.env.RECODER_DEVIN_LEDGER_RUN
+			});
 		} finally {
 			await rmdir(gate);
 		}

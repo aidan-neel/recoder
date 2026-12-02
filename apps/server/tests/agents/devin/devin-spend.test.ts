@@ -17,12 +17,12 @@ afterEach(async () => {
 const signal = new AbortController().signal;
 const failed = (result: number) => result !== 0;
 
-function meter(bound: string | undefined, name = 'export') {
+function meter(bound: string | undefined, name = 'export', run?: string) {
 	const ledger = join(root, 'ledger.jsonl');
 	const exported = join(root, name);
 
 	const spend = new DevinSpend(
-		{ RECODER_DEVIN_LEDGER_PATH: ledger, RECODER_DEVIN_RESERVATION_USD: bound },
+		{ RECODER_DEVIN_LEDGER_PATH: ledger, RECODER_DEVIN_RESERVATION_USD: bound, RECODER_DEVIN_LEDGER_RUN: run },
 		'gpt-6-1-terra-high',
 		exported,
 		'verifier',
@@ -107,7 +107,7 @@ test('in-flight reservations prevent concurrent processes from admitting more th
 });
 
 test('failed and resumed attempts retain their own export deltas and costs', async () => {
-	const { spend, ledger, writeUsage } = meter('10');
+	const { spend, ledger, writeUsage } = meter('10', 'export', 'baseline/case-001');
 
 	await spend.attempt(signal, async () => (await writeUsage(100, 20, 10), 1), failed);
 	await spend.attempt(signal, async () => (await writeUsage(240, 70, 40), 0), failed);
@@ -117,6 +117,7 @@ test('failed and resumed attempts retain their own export deltas and costs', asy
 		.split('\n')
 		.map((line) => JSON.parse(line));
 
+	expect(rows[0]).toMatchObject({ type: 'start', run: 'baseline/case-001' });
 	expect(rows[1]).toMatchObject({ outcome: 'failed', tokens: { inputTokens: 100, cachedInputTokens: 20 } });
 	expect(rows[1].catalogUsd).toBeCloseTo(0.000131, 10);
 
