@@ -19,6 +19,7 @@ import {
 import { judgeModel, rescoredRecords, scoreRun, type Judge } from './benchmark-scoring';
 import { resolvePlan } from './auto-plan';
 import { parseEvalArgs, type RunOptions } from './cli';
+import { benchmarkLedger } from './benchmark-ledger';
 import { getServerIdentity, getSettings, replayReview, resolveRepo } from './client';
 import { captureTree } from './harness-tree';
 import { UNKNOWN, allowDiffFields, taskIdOf, type RunIdentity } from './identity';
@@ -178,7 +179,7 @@ async function runAll(
 	identity: RunIdentity,
 	records: ScoredRun[][],
 	replays: string[][] | null,
-	onRun: (records: ScoredRun[][]) => void
+	onRun: (records: ScoredRun[][]) => Promise<unknown>
 ): Promise<ScoredRun[][]> {
 	const offset = runOffset(options.repeat, options.runs);
 
@@ -224,7 +225,7 @@ async function runAll(
 				}
 			);
 
-			onRun(records);
+			await onRun(records);
 		}
 	};
 
@@ -380,14 +381,17 @@ async function main(): Promise<void> {
 		].join('\n')
 	);
 
-	const report = (records: ScoredRun[][]): BenchmarkReport => {
+	const report = async (records: ScoredRun[][]): Promise<BenchmarkReport> => {
+		const ledger = process.env.RECODER_DEVIN_LEDGER_PATH;
+		const ledgerRun = process.env.RECODER_DEVIN_LEDGER_RUN;
+		const usage = ledger && ledgerRun ? await benchmarkLedger(ledger, new Set([ledgerRun])) : undefined;
 		const prs = labels.map((label, index) => prResult(label, records[index]!, bases));
 		const queued = prs.map((pr, index) => labelRuns(labels[index]!, pr.runs, adjudications).queued);
 
 		if (queued.some(Boolean)) writeAdjudications(adjudicationFile, adjudications);
 
 		const summary = {
-			...benchmarkSummary(prs, chosen.name),
+			...benchmarkSummary(prs, chosen.name, usage),
 			mixedReviewer: mixedReviewer(prs.flatMap((pr) => pr.runs))
 		};
 
@@ -411,14 +415,14 @@ async function main(): Promise<void> {
 
 	const save = (current: BenchmarkReport) => writeEvalFile(`benchmark-${current.dataset}`, startedAt, current);
 
-	console.log(`Report: ${save(report(initial))}`);
+	console.log(`Report: ${save(await report(initial))}`);
 
 	const replays = plan.rescore ? labels.map(() => []) : options.replay ? replayedReviews(plan.origin!, labels) : null;
 	const balanceBefore = await balanceOrWarn(process.env);
 
-	const final = report(
-		await runAll(options, labels, repos, judge, adjudications, identity, initial, replays, (records) =>
-			save(report(records))
+	const final = await report(
+		await runAll(options, labels, repos, judge, adjudications, identity, initial, replays, async (records) =>
+			save(await report(records))
 		)
 	);
 

@@ -54,6 +54,24 @@ It is rewritten after every run.
 
 Set `RECODER_DEVIN_LEDGER_PATH` to the same absolute JSONL path on the benchmark client and review server. Keep it in a private, persistent directory, and reuse it across benchmark runs. With the ledger enabled, these benchmark model paths reject non-Devin providers. Each Devin process invocation, including retries, reserves money before starting and records its stage, result, token usage and catalog-estimated cost. Devin exports session totals; resumed invocations record the delta.
 
+Set the same `RECODER_DEVIN_LEDGER_RUN` on both processes to include that run's
+usage in `summary.rollup`. For a blind arm run against one fresh server per case,
+tag each case `<arm>/<case-id>`, save its report under
+`<arm-dir>/<case-id>/client/evals/`, and combine the reports without new calls:
+
+```sh
+bun apps/server/src/eval/benchmark-arm.ts <dataset> <set> <arm-dir> <ledger>
+```
+
+The rollup divides confirmed false findings by all published findings and
+reports unresolved separately. Only distinct adjudicated additional bugs and
+matched bug labels count toward bugs found. Labeled-bug recall includes the
+labels of failed runs as misses; selected, attempted, and scored counts are separate.
+Per-PR cost, tokens, bug yield, and mean review wall time use attempted runs.
+Catalog costs include judging and failed CLI invocations, with each subtotal
+reported separately. Cached input is a subset of input. Unknown or open ledger
+calls make cost incomplete; zero-denominator rates are null.
+
 Each invocation initially reserves $3 (override with `RECODER_DEVIN_RESERVATION_USD`), or the largest recorded invocation cost if higher. New calls are denied if settled cost plus open reservations plus the next reservation would exceed $50. An overrun is logged and raises the reservation for later calls. A missing price or unknown export usage prevents further calls; an interrupted process with no finish record keeps its reservation. An invocation is stopped after five minutes (override with `RECODER_DEVIN_ATTEMPT_TIMEOUT_MS`) or when its caller's deadline expires, whichever comes first. This admission policy cannot retroactively cap a call that overruns its reservation. The ledger estimates catalog dollars, not the fraction of a Devin subscription used.
 
 ## Dataset Layout
