@@ -44,7 +44,8 @@ export async function withRegistry<T>(
 		const url = new URL(request.url);
 
 		if (request.method !== 'GET' || url.search) return npm(request);
-		if (url.pathname.startsWith('/pypi/')) return pypiGateway(resolved, url, upstream);
+		if (url.pathname.startsWith('/pypi/'))
+			return pypiGateway(resolved, url, upstream, request.headers.get('accept') ?? '');
 		if (url.pathname.startsWith('/cargo/')) return cargoGateway(resolved, url, upstream);
 
 		return npm(request);

@@ -4,6 +4,7 @@ import { fetchBytes, mirrorResponse, publishedBy, type RegistryFetch } from './r
 const PYPI = 'https://pypi.org';
 const ARTIFACTS = 'files.pythonhosted.org';
 const FILE = /^[a-zA-Z0-9][a-zA-Z0-9_.+-]*\.(?:whl|tar\.gz|zip)$/;
+const SIMPLE_JSON = 'application/vnd.pypi.simple.v1+json';
 
 export function pythonPackageName(name: string) {
 	return name.toLowerCase().replace(/[-_.]+/g, '-');
@@ -54,7 +55,24 @@ async function pythonReleases(name: string, cutoff: number, get: RegistryFetch) 
 	);
 }
 
-export function pypiGateway(policy: RegistryEgressPolicy, url: URL, get: RegistryFetch) {
+function wantsJson(accept: string) {
+	let json = 0;
+	let html = 0;
+
+	for (const entry of accept.toLowerCase().split(',')) {
+		const [type, ...parameters] = entry.split(';').map((part) => part.trim());
+		const q = parameters.find((part) => part.startsWith('q='));
+		const weight = q ? Number(q.slice(2)) : 1;
+
+		if (!(weight > 0 && weight <= 1)) continue;
+		if (type === SIMPLE_JSON) json = Math.max(json, weight);
+		if (type === 'text/html' || type === 'application/vnd.pypi.simple.v1+html') html = Math.max(html, weight);
+	}
+
+	return json > 0 && json >= html;
+}
+
+export function pypiGateway(policy: RegistryEgressPolicy, url: URL, get: RegistryFetch, accept = '') {
 	return mirrorResponse(policy, 'pypi', url, () => {
 		const match = /^\/pypi\/(simple|files)\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\/([^/]+))?\/?$/.exec(url.pathname);
 
@@ -89,19 +107,36 @@ export function pypiGateway(policy: RegistryEgressPolicy, url: URL, get: Registr
 
 				if (!releases.length) throw new Denied('No permitted releases with publication proof');
 
+				const files = releases.map((release) => ({
+					filename: release.filename,
+					url: `${policy.origin}/pypi/files/${name}/${encodeURIComponent(release.filename)}`,
+					hashes: { sha256: release.digest },
+					'requires-python': release.requires_python ?? null,
+					yanked: !!release.yanked
+				}));
+
+				if (!wantsJson(accept)) {
+					const links = files.map((file) => {
+						const href = Bun.escapeHTML(`${file.url}#sha256=${file.hashes.sha256}`);
+
+						const requires = file['requires-python']
+							? ` data-requires-python="${Bun.escapeHTML(file['requires-python'])}"`
+							: '';
+
+						const yanked = file.yanked ? ' data-yanked=""' : '';
+
+						return `<a href="${href}"${requires}${yanked}>${Bun.escapeHTML(file.filename)}</a>`;
+					});
+
+					return {
+						contentType: 'text/html; charset=utf-8',
+						text: `<!doctype html><html><head><title>${name}</title></head><body>${links.join('\n')}</body></html>`
+					};
+				}
+
 				return {
-					contentType: 'application/vnd.pypi.simple.v1+json',
-					text: JSON.stringify({
-						meta: { 'api-version': '1.0' },
-						name,
-						files: releases.map((release) => ({
-							filename: release.filename,
-							url: `${policy.origin}/pypi/files/${name}/${encodeURIComponent(release.filename)}`,
-							hashes: { sha256: release.digest },
-							'requires-python': release.requires_python ?? null,
-							yanked: !!release.yanked
-						}))
-					})
+					contentType: SIMPLE_JSON,
+					text: JSON.stringify({ meta: { 'api-version': '1.0' }, name, files })
 				};
 			}
 		};

@@ -38,28 +38,35 @@ test('PyPI filters each file by its own upload date and denies blocked routes be
 
 	const artifact = (filename: string, time: string, host = 'files.pythonhosted.org') => ({
 		filename,
+		requires_python: '>=3.8,<4',
+		yanked: true,
 		upload_time_iso_8601: time,
 		url: `https://${host}/packages/abc/${filename}`,
 		digests: { sha256: digest }
 	});
 
-	const request = (path: string) =>
-		pypiGateway(policy, new URL(path, origin), async (url, init) => {
-			requests.push(url);
-			expect(init.redirect).toBe('error');
-			if (url.endsWith('.whl')) return new Response(new Uint8Array(bytes));
+	const request = (path: string, accept = 'application/vnd.pypi.simple.v1+json') =>
+		pypiGateway(
+			policy,
+			new URL(path, origin),
+			async (url, init) => {
+				requests.push(url);
+				expect(init.redirect).toBe('error');
+				if (url.endsWith('.whl')) return new Response(new Uint8Array(bytes));
 
-			return Response.json({
-				info: { name: 'Fixture' },
-				releases: {
-					'1.0': [
-						artifact('fixture-1.0-py3-none-any.whl', old),
-						artifact('fixture-1.0.tar.gz', late),
-						artifact('fixture-1.0.zip', old, 'github.com')
-					]
-				}
-			});
-		});
+				return Response.json({
+					info: { name: 'Fixture' },
+					releases: {
+						'1.0': [
+							artifact('fixture-1.0-py3-none-any.whl', old),
+							artifact('fixture-1.0.tar.gz', late),
+							artifact('fixture-1.0.zip', old, 'github.com')
+						]
+					}
+				});
+			},
+			accept
+		);
 
 	expect((await request('/pypi/simple/own/')).status).toBe(403);
 	expect((await request('/pypi/simple/private-marker/')).status).toBe(403);
@@ -70,6 +77,17 @@ test('PyPI filters each file by its own upload date and denies blocked routes be
 	expect(metadata.files.map(({ url }: { url: string }) => url)).toEqual([
 		`${origin}/pypi/files/fixture/fixture-1.0-py3-none-any.whl`
 	]);
+
+	const page = await request('/pypi/simple/fixture/', 'text/html, application/vnd.pypi.simple.v1+json;q=0');
+	const html = await page.text();
+
+	expect(page.headers.get('content-type')).toStartWith('text/html');
+
+	expect(html).toContain(
+		`fixture-1.0-py3-none-any.whl#sha256=${digest}" data-requires-python="&gt;=3.8,&lt;4" data-yanked=""`
+	);
+
+	expect(html).not.toContain('fixture-1.0.tar.gz');
 
 	expect((await request('/pypi/files/fixture/fixture-1.0.tar.gz')).status).toBe(403);
 	expect((await request('/pypi/files/fixture/fixture-1.0.zip')).status).toBe(403);
