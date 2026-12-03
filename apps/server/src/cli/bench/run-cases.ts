@@ -38,6 +38,10 @@ interface CaseRun {
 	onChange: (entry: BenchCase) => void;
 }
 
+export function benchReservation(capUsd: number, concurrency: number) {
+	return Math.min(3, capUsd / (concurrency + 1));
+}
+
 export async function restoreCases(directory: string, ids: string[], ledger: string): Promise<BenchCase[]> {
 	return Promise.all(
 		ids.map(async (id) => {
@@ -99,7 +103,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 		RECODER_BENCHMARK_LEDGER_PATH: ledger,
 		RECODER_BENCHMARK_LEDGER_RUN: `bench/${id}`,
 		RECODER_BENCHMARK_CAP_USD: String(config.budgetCap),
-		RECODER_BENCHMARK_RESERVATION_USD: String(Math.min(3, config.budgetCap / config.concurrency)),
+		RECODER_BENCHMARK_RESERVATION_USD: String(benchReservation(config.budgetCap, config.concurrency)),
 		RECODER_BENCHMARK_ALL_HARNESSES: '1'
 	};
 
