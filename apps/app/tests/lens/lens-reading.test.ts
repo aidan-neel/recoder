@@ -135,7 +135,7 @@ describe('readingOf', () => {
 		expect(reading.bands.get('src/a.ts')).toEqual({ start: 4, end: 9 });
 	});
 
-	test('a diff handed to a reviewer before it starts is not a read: its files are with it, and none is read', () => {
+	test('a diff handed to a reviewer is not a read: its files are with it while it works, and unread when it stops with no answer', () => {
 		const handover = ['src/a.ts', 'src/b.ts'].map((path) =>
 			call(path, { action: 'readDiff', path }, { status: 'done', exitCode: 0, startedAt: '2026-11-23T10:00:00.100Z' })
 		);
@@ -159,10 +159,18 @@ describe('readingOf', () => {
 			NONE
 		);
 
+		const stopped = readingOf(
+			progress({ toolCalls: handover, assignments: [reviewer('error', scope, '2026-11-23T10:00:00.200Z')] }),
+			STAGE.reviewing,
+			PATHS,
+			NONE
+		);
+
 		expect(queued.read.size + queued.reading.size).toBe(0);
 		expect(running.read.size).toBe(0);
 		expect([...running.reading].sort()).toEqual(['src/a.ts', 'src/b.ts']);
 		expect(running.at).toBeNull();
+		expect(stopped.read.size + stopped.reading.size).toBe(0);
 	});
 
 	test('counts every file of a finished reviewer as read, and every file once the checks begin', () => {
