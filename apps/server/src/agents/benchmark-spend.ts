@@ -6,7 +6,7 @@ import { loadPriceLookup, tokenCost, type PriceLookup } from '../models/model-pr
 
 type Env = Record<string, string | undefined>;
 
-const CAP_USD = 50;
+const DEFAULT_CAP_USD = 50;
 const judge = new AsyncLocalStorage<boolean>();
 const dollars = z.number().finite().nonnegative();
 
@@ -133,10 +133,12 @@ export class BenchmarkSpend {
 
 		if (!path) return run(signal);
 
+		const capUsd = Number(this.env.RECODER_BENCHMARK_CAP_USD ?? DEFAULT_CAP_USD);
 		const minimum = Number(this.env.RECODER_BENCHMARK_RESERVATION_USD ?? this.env.RECODER_DEVIN_RESERVATION_USD ?? 3);
 
-		if (!Number.isFinite(minimum) || minimum <= 0 || minimum > CAP_USD)
-			throw new Error('Benchmark spend reservation must be positive and no greater than $50.');
+		if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('Benchmark spend cap must be a positive amount.');
+		if (!Number.isFinite(minimum) || minimum <= 0 || minimum > capUsd)
+			throw new Error(`Benchmark spend reservation must be positive and no greater than $${capUsd}.`);
 
 		const timeoutMs = Number(
 			this.env.RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS ?? this.env.RECODER_DEVIN_ATTEMPT_TIMEOUT_MS ?? 300_000
@@ -162,8 +164,8 @@ export class BenchmarkSpend {
 				const spend = await committedSpend(path, minimum);
 
 				reserveUsd = spend.reserveUsd;
-				if (spend.committed + reserveUsd > CAP_USD)
-					throw new Error('Denying model call: its reservation would exceed the $50 benchmark cap.');
+				if (spend.committed + reserveUsd > capUsd)
+					throw new Error(`Denying model call: its reservation would exceed the $${capUsd} benchmark cap.`);
 			}
 
 			signal.throwIfAborted();

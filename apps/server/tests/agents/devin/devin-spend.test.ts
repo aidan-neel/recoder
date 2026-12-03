@@ -17,12 +17,17 @@ afterEach(async () => {
 const signal = new AbortController().signal;
 const failed = (result: number) => result !== 0;
 
-function meter(bound: string | undefined, name = 'export', run?: string) {
+function meter(bound: string | undefined, name = 'export', run?: string, cap?: string) {
 	const ledger = join(root, 'ledger.jsonl');
 	const exported = join(root, name);
 
 	const spend = new DevinSpend(
-		{ RECODER_DEVIN_LEDGER_PATH: ledger, RECODER_DEVIN_RESERVATION_USD: bound, RECODER_DEVIN_LEDGER_RUN: run },
+		{
+			RECODER_DEVIN_LEDGER_PATH: ledger,
+			RECODER_DEVIN_RESERVATION_USD: bound,
+			RECODER_DEVIN_LEDGER_RUN: run,
+			RECODER_BENCHMARK_CAP_USD: cap
+		},
 		'gpt-6-1-terra-high',
 		exported,
 		'verifier',
@@ -150,4 +155,16 @@ test('a missing export is charged its reservation without blocking affordable ca
 	await expect(
 		affordable.spend.attempt(signal, async () => (await affordable.writeUsage(100, 0, 50), 0), failed)
 	).resolves.toBe(0);
+});
+
+test('an explicit cap admits more spend without resetting earlier ledger charges', async () => {
+	const { spend } = meter('50');
+	const raised = meter('25', 'other', undefined, '75');
+
+	await spend.attempt(signal, async () => 1, failed);
+	await expect(raised.spend.attempt(signal, async () => 1, failed)).resolves.toBe(1);
+
+	await expect(raised.spend.attempt(signal, () => Promise.reject(new Error('started')), failed)).rejects.toThrow(
+		'would exceed the $75 benchmark cap'
+	);
 });
