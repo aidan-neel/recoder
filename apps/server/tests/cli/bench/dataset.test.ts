@@ -50,6 +50,7 @@ describe('dataset archives', () => {
 
 		const bytes = new Uint8Array(Buffer.concat(chunks));
 		const digest = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+
 		const download = spyOn(globalThis, 'fetch').mockImplementation(
 			Object.assign(async () => new Response(bytes), { preconnect: globalThis.fetch.preconnect })
 		);

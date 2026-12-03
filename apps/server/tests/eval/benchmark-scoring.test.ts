@@ -31,6 +31,7 @@ test('a metered judge failure settles before a second call is attempted', async 
 	};
 
 	const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+
 	const fetch = spyOn(globalThis, 'fetch').mockImplementation(
 		Object.assign(async () => Response.json({}), { preconnect: globalThis.fetch.preconnect })
 	);
