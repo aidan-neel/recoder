@@ -1,11 +1,10 @@
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { parseReviewArgs } from '../args/review-args.js';
 import { EXIT } from '../exit.js';
 import { abortOnSignal } from '../signals/abort-on-signal.js';
 import { writeStderrLine } from '../output/streams.js';
 import type { ReviewReport } from '../report/report.js';
 import { withCaseNetwork } from './case-network.js';
+import { benchReviewOptions } from './run-identity.js';
 import { readBenchState, savePrivateJson } from './run-state.js';
 import { scoreCase } from './score-case.js';
 
@@ -17,23 +16,14 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 
 	const folder = join(directory, id);
 	const reviewFile = join(folder, 'review.json');
+	const stamp = join(folder, 'review-identity.json');
 
 	const event = (step: string, findings?: number) =>
 		writeStderrLine(JSON.stringify({ benchEvent: { step, findings } }));
 
 	if (phase === 'review') {
-		const forge = pathToFileURL(join(root, 'forges', `${id}.git`)).href;
-		const args = ['--pull', `${forge}#pull/1`, '--full', '--reviewer', config.reviewer];
-
-		if (!config.execution) args.push('--no-exec');
-		if (config.reviewerEffort) args.push('--reviewer-effort', config.reviewerEffort);
-		if (config.specialist) args.push('--worker', config.specialist);
-		if (config.specialistEffort) args.push('--worker-effort', config.specialistEffort);
-
 		const { runReview } = await import('../run/run-review.js');
-		const { options } = parseReviewArgs(args, process.cwd(), 'program');
-
-		options.tuning.followReviewer = !config.specialist;
+		const options = benchReviewOptions(config, root, id);
 
 		const reviewCase = () =>
 			runReview(
@@ -69,10 +59,15 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 
 		if (review.outcome !== 'complete') throw new Error(review.error ?? review.summary);
 
+		await savePrivateJson(stamp, process.env.RECODER_BENCH_IDENTITY ?? null);
 		await savePrivateJson(reviewFile, review);
 		event('Review saved', review.findings.length);
 	} else if (phase === 'score') {
 		const result = await scoreCase(root, id, reviewFile, config, signal, () => event('Adjudicating'));
+		const file = Bun.file(stamp);
+		const identity = (await file.exists()) ? await file.json() : null;
+
+		if (identity && identity === process.env.RECODER_BENCH_IDENTITY) result.runs[0]!.identity = identity;
 
 		await savePrivateJson(join(folder, 'result.json'), result);
 	} else throw new Error('Unknown benchmark worker phase.');

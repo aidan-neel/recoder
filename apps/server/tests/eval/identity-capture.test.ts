@@ -1,13 +1,16 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModelSettings } from '@recoder/shared';
+import { captureBenchIdentity } from '../../src/cli/bench/run-identity';
+import { checkCompatibility } from '../../src/eval/identity';
 import { JUDGE_VERSION } from '../../src/eval/benchmark-judge';
 import type { Adjudications } from '../../src/eval/benchmark-labels';
 import { captureIdentity, type IdentityInput } from '../../src/eval/identity-capture';
 import type { ServerIdentity } from '../../src/eval/server-identity';
 import { sourceVersion } from '../../src/eval/source-hash';
+import { readLabels } from '../../src/eval/task-set';
 import { localForgeFixture, type LocalForgeFixture } from '../helpers/local-forge';
 
 let dataset = '';
@@ -114,6 +117,53 @@ test('tasks carry their base from the local forge, and a repo it cannot read rec
 	expect(identity.dataset.forges.local!.head).toBe(forge.squash);
 	expect(identity.dataset.forges.local!.metadata).toMatch(/^[0-9a-f]{64}$/);
 	expect(identity.dataset.forges.remote).toEqual({ head: 'unknown', metadata: 'unknown' });
+});
+
+test('local benchmark identities allow matching runs and refuse changed dataset bytes or selected cases', async () => {
+	const config = {
+		dataset: 'fixture',
+		datasetDigest: 'a'.repeat(64),
+		subset: 'custom' as const,
+		cases: ['pr-7'],
+		mode: 'native' as const,
+		execution: true,
+		reviewer: 'claude-code:sonnet',
+		judge: 'claude-code:haiku',
+		concurrency: 1,
+		budgetCap: 10
+	};
+
+	const local = join(dataset, 'local-only');
+
+	mkdirSync(join(local, 'labels'), { recursive: true });
+	copyFileSync(join(dataset, 'labels', 'pr-7.json'), join(local, 'labels', 'pr-7.json'));
+
+	const labels = readLabels(local);
+
+	const describe = async (name: string, options = config) => {
+		const identity = await captureBenchIdentity(
+			options,
+			local,
+			labels,
+			new AbortController().signal,
+			async () => server
+		);
+
+		return { name, identity: { ...identity, runs: { [identity.hash]: 1 } } };
+	};
+
+	const original = await describe('original');
+	const repeated = await describe('repeat');
+	const changed = await describe('changed', { ...config, datasetDigest: 'b'.repeat(64) });
+
+	expect(original.identity.models.orchestrator.model).toBe('sonnet');
+	expect(original.identity.judge.model).toBe('haiku');
+	expect(original.identity.tasks).toEqual([{ taskId: `pr-7@${forge.pull7Head}`, base: forge.squash }]);
+	expect(checkCompatibility(original, repeated, 'compare', []).compatible).toBe(true);
+
+	expect(checkCompatibility(original, changed, 'compare', []).refused.map(({ field }) => field)).toContain(
+		'dataset.labels'
+	);
 });
 
 test('unset second and verifier models follow the review model and its effort; the judge records its seed', async () => {

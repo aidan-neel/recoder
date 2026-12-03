@@ -46,7 +46,7 @@ export interface IdentityInput {
 	/** The name of the task set `tasks` came from. */
 	taskSet: string;
 	adjudications: Adjudications;
-	settings: ModelSettings;
+	settings: ModelSettings | { resolvedModels: RunIdentity['models']; limits: RunIdentity['limits']['settings'] };
 	judge: JudgeModel;
 	/** What `GET /health/identity` answered; null from a server older than the route, which answers 404. */
 	server: ServerIdentity | null;
@@ -264,20 +264,23 @@ export async function captureIdentity(input: IdentityInput): Promise<RunIdentity
 	const { settings, judge } = input;
 	const server = serverParts(input.server);
 	const harness = sourceVersion();
+	const resolved = 'resolvedModels' in settings;
 
 	return withHash({
 		dataset: await datasetIdentity(input.dataset, input.adjudications, forge),
 		code: { harness, server: server.code },
-		models: stageModels(settings),
+		models: resolved ? settings.resolvedModels : stageModels(settings),
 		judge: judgeIdentity(judge),
 		flags: server.flags,
 		limits: {
-			settings: {
-				subagentCap: settings.subagentCap,
-				tokenBudget: settings.tokenBudget,
-				reportLowSeverity: settings.reportLowSeverity,
-				...settings.limits
-			},
+			settings: resolved
+				? settings.limits
+				: {
+						subagentCap: settings.subagentCap,
+						tokenBudget: settings.tokenBudget,
+						reportLowSeverity: settings.reportLowSeverity,
+						...settings.limits
+					},
 			policy: server.policy
 		},
 		caches: { ...server.caches, 'benchmark-judge': `v${JUDGE_VERSION}` },

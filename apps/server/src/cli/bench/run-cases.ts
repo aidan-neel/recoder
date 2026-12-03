@@ -5,8 +5,9 @@ import type { PrResult } from '../../eval/benchmark-report.js';
 import type { RegistryEgressEvent } from '../../sandbox/registry-egress.js';
 import type { ReportFinding, ReviewReport } from '../report/report.js';
 import { selfCommand } from '../self-command.js';
+import { benchWorkerFlags } from './run-identity.js';
 import type { BenchConfig } from './run-state.js';
-import { benchExecution, readCaseResult } from './run-state.js';
+import { readCaseResult } from './run-state.js';
 
 export interface BenchCase {
 	id: string;
@@ -37,6 +38,7 @@ interface CaseRun {
 	config: BenchConfig;
 	control: RunControl;
 	ledger: string;
+	identity: string;
 	onChange: (entry: BenchCase) => void;
 }
 
@@ -118,17 +120,13 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 
 	const env = {
 		...process.env,
-		RECODER_EVAL_BLIND: '1',
-		RECODER_EXEC: benchExecution(config.execution) ? 'on' : 'off',
-		RECODER_REVIEWER_TOOLS: 'none',
-		RECODER_REVIEWER_MODE: config.mode === 'current' ? 'current' : 'native',
-		RECODER_NATIVE_REVIEW_VARIANT: config.mode === 'current' || config.mode === 'native' ? 'compact' : config.mode,
+		...benchWorkerFlags(config),
+		RECODER_BENCH_IDENTITY: run.identity,
 		RECODER_WORKDIR: join(folder, 'work'),
 		RECODER_BENCHMARK_LEDGER_PATH: ledger,
 		RECODER_BENCHMARK_LEDGER_RUN: `bench/${id}`,
 		RECODER_BENCHMARK_CAP_USD: String(config.budgetCap),
-		RECODER_BENCHMARK_RESERVATION_USD: String(benchReservation(config.budgetCap, config.concurrency)),
-		RECODER_BENCHMARK_ALL_HARNESSES: '1'
+		RECODER_BENCHMARK_RESERVATION_USD: String(benchReservation(config.budgetCap, config.concurrency))
 	};
 
 	const child = Bun.spawn([...selfCommand(Bun.main), '--bench-worker', phase, directory, run.dataset, id], {

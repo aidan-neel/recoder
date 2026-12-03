@@ -5,6 +5,7 @@ import { readClaudeCodeLimits } from '../../agents/claude-code/limits.js';
 import { readCodexLimits } from '../../agents/codex/limits.js';
 import { benchmarkLedger, subscriptionSnapshots } from '../../eval/benchmark-ledger.js';
 import { readReport, type BenchmarkReport } from '../../eval/benchmark-report.js';
+import { runIdentities } from '../../eval/benchmark-reuse.js';
 import { benchmarkSummary } from '../../eval/benchmark-score.js';
 import { compareReports } from '../../eval/compare.js';
 import { readLabels } from '../../eval/task-set.js';
@@ -16,6 +17,7 @@ import type { Terminal } from '../terminal/terminal.js';
 import type { BenchRunArgs } from './bench-run-args.js';
 import type { SubscriptionMeter } from './dashboard-view.js';
 import { restoreCases, runCases, type RunControl } from './run-cases.js';
+import { captureBenchIdentity } from './run-identity.js';
 import { benchCaseResult } from './run-results.js';
 import { setupRun } from './run-setup.js';
 import { createBenchState, readBenchState, savePrivateJson, type BenchConfig } from './run-state.js';
@@ -49,6 +51,7 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 
 		const controller = new AbortController();
 		const signal = AbortSignal.any([abortOnSignal(), controller.signal]);
+		const identity = await captureBenchIdentity(config, dataset.path, labels, signal);
 		const control: RunControl = { signal, paused: false, draining: false };
 		const subscriptions = watchSubscriptions(config, ledger, () => entries.filter((entry) => entry.result).length);
 		const resume = `recoder bench run --resume ${JSON.stringify(directory)}`;
@@ -82,6 +85,7 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 					config,
 					control,
 					ledger,
+					identity: identity.hash,
 					onChange: (entry) => {
 						shown.update(entry);
 						subscriptions.update();
@@ -122,6 +126,7 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 			},
 			startedAt: state.startedAt,
 			finishedAt: new Date().toISOString(),
+			identity: { ...identity, runs: runIdentities(prs.flatMap((pr) => pr.runs)) },
 			prs,
 			summary: { ...summary, subscriptionSnapshots: snapshots }
 		};

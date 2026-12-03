@@ -1,0 +1,131 @@
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { judgeModel } from '../../eval/benchmark-scoring.js';
+import { captureIdentity } from '../../eval/identity-capture.js';
+import { withHash, UNKNOWN, type StageModel } from '../../eval/identity.js';
+import { serverIdentity } from '../../eval/server-identity.js';
+import { fileVersion } from '../../eval/source-hash.js';
+import type { PrLabel } from '../../eval/task-set.js';
+import { configForOrchestrator, configForSubagent, configForVerifier, type ModelConfig } from '../../models/models.js';
+import {
+	effectiveReportLowSeverity,
+	effectiveReviewEnv,
+	effectiveSubagentCap,
+	effectiveTokenBudget
+} from '../../review/session/review-settings.js';
+import { parseReviewArgs } from '../args/review-args.js';
+import { bootHeadless } from '../run/boot.js';
+import { MODEL_LOOKUP_LIMIT_MS } from '../run/model-choices.js';
+import { withRunScope } from '../run/run-scope.js';
+import { openRunSignal } from '../run/run-signal.js';
+import { isCompiledBinary } from '../self-command.js';
+import type { BenchConfig } from './run-state.js';
+import { benchExecution } from './run-state.js';
+
+export function benchReviewOptions(config: BenchConfig, root: string, id: string) {
+	const forge = pathToFileURL(join(root, 'forges', `${id}.git`)).href;
+	const args = ['--pull', `${forge}#pull/1`, '--full', '--reviewer', config.reviewer];
+
+	if (!config.execution) args.push('--no-exec');
+	if (config.reviewerEffort) args.push('--reviewer-effort', config.reviewerEffort);
+	if (config.specialist) args.push('--worker', config.specialist);
+	if (config.specialistEffort) args.push('--worker-effort', config.specialistEffort);
+
+	const { options } = parseReviewArgs(args, process.cwd(), 'program');
+
+	options.tuning.followReviewer = !config.specialist;
+
+	return options;
+}
+
+export function benchWorkerFlags(config: BenchConfig) {
+	return {
+		RECODER_EVAL_BLIND: '1',
+		RECODER_EXEC: benchExecution(config.execution) ? 'on' : 'off',
+		RECODER_REVIEWER_TOOLS: 'none',
+		RECODER_REVIEWER_MODE: config.mode === 'current' ? 'current' : 'native',
+		RECODER_NATIVE_REVIEW_VARIANT: config.mode === 'current' || config.mode === 'native' ? 'compact' : config.mode,
+		RECODER_BENCHMARK_ALL_HARNESSES: '1'
+	};
+}
+
+function stage({ model, provider, reasoningEffort, runtime, contextWindow }: ModelConfig): StageModel {
+	return {
+		model,
+		provider: provider ?? 'openai-compatible',
+		effort: reasoningEffort ?? 'default',
+		sampling: runtime ?? 'default',
+		contextSize: contextWindow
+	};
+}
+
+export async function captureBenchIdentity(
+	config: BenchConfig,
+	root: string,
+	labels: PrLabel[],
+	signal: AbortSignal,
+	readServer = serverIdentity
+) {
+	const { tuning, timeoutMs } = benchReviewOptions(config, root, config.cases[0]!);
+
+	bootHeadless();
+
+	const judge = judgeModel(config.judge, config.judgeEffort, signal).model;
+
+	return withRunScope(tuning, { stop: openRunSignal(signal, timeoutMs), limitMs: MODEL_LOOKUP_LIMIT_MS }, async () => {
+		const server = await readServer();
+		const selected = new Set(config.cases);
+		const { maxFiles, maxDiffChars, maxFileChars } = effectiveReviewEnv();
+
+		const binary = isCompiledBinary() ? fileVersion(process.execPath) : undefined;
+
+		const captured = await captureIdentity({
+			dataset: root,
+			tasks: labels.filter(({ id }) => selected.has(id)),
+			taskSet: config.subset,
+			adjudications: {},
+			settings: {
+				resolvedModels: {
+					orchestrator: stage(configForOrchestrator()),
+					specialist: stage(configForSubagent()),
+					verifier: stage(configForVerifier())
+				},
+				limits: {
+					maxFiles,
+					maxDiffChars,
+					maxFileChars,
+					subagentCap: effectiveSubagentCap(),
+					tokenBudget: effectiveTokenBudget(),
+					reportLowSeverity: effectiveReportLowSeverity(),
+					benchmarkBudgetUsd: config.budgetCap
+				}
+			},
+			judge,
+			server: {
+				...server,
+				flags: { ...server.flags, ...benchWorkerFlags(config), benchmarkNetwork: String(!!config.network) }
+			},
+			execution: {
+				mode: config.subset === 'full' ? 'full' : 'partial',
+				auto: false,
+				concurrency: config.concurrency,
+				timeoutMs: timeoutMs ?? server.policy.analysisDeadlineMs ?? 0,
+				runsPerPr: 1,
+				baselineCache: false
+			}
+		});
+
+		const { hash: _hash, version: _version, ...fields } = captured;
+
+		return withHash({
+			...fields,
+			code: binary ? { server: binary, harness: binary } : captured.code,
+			caches: binary
+				? Object.fromEntries(
+						Object.entries(captured.caches).map(([key, value]) => [key, value === UNKNOWN ? binary : value])
+					)
+				: captured.caches,
+			dataset: { ...captured.dataset, labels: config.datasetDigest }
+		});
+	});
+}
