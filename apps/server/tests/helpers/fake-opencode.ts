@@ -26,6 +26,9 @@ import { fakeBin } from './fake-bin';
 const SCRIPT = `#!/usr/bin/env bun
 const [cmd] = process.argv.slice(2);
 if (cmd === '--version') { console.log('1.2.3'); process.exit(0); }
+if (process.env.FAKE_OPENCODE_START_LOG) {
+	await (await import('node:fs/promises')).appendFile(process.env.FAKE_OPENCODE_START_LOG, 'started\\n');
+}
 const calls = [];
 const streams = new Set();
 const encoder = new TextEncoder();

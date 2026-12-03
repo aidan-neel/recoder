@@ -17,6 +17,7 @@ import type { ModelConfig } from '../../models/models';
 import { LlmError, UsageLimitError } from '../../models/llm/errors';
 import { withFieldFallback } from '../../models/llm/request-fields';
 import { outOfUsage } from '../../models/out-of-usage';
+import { withUsageResources } from '../../models/usage-resources';
 import type { ChatOptions } from '../../models/llm/types';
 import type { AgentAdapter, AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
 import { childEnv } from '../cli-process';
@@ -255,17 +256,19 @@ export class OpenCodeAgent implements AgentAdapter {
 			const reply = await meter.attempt(
 				opts.signal ?? new AbortController().signal,
 				(signal) =>
-					openCodeChat(
-						{ server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
-						{
-							...opts,
-							model: `${provider}/${model}`,
-							reasoningEffort,
-							signal,
-							onUsage(value) {
-								usage = value;
+					withUsageResources(randomUUID(), () =>
+						openCodeChat(
+							{ server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
+							{
+								...opts,
+								model: `${provider}/${model}`,
+								reasoningEffort,
+								signal,
+								onUsage(value) {
+									usage = value;
+								}
 							}
-						}
+						)
 					),
 				() => false
 			);

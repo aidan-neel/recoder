@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenCodeAgent } from '../../../src/agents/opencode/opencode';
 import { benchmarkLedger } from '../../../src/eval/benchmark-ledger';
 import { benchmarkRollup } from '../../../src/eval/benchmark-rollup';
+import { withUsageResources } from '../../../src/models/usage-resources';
 import { fakeOpenCode } from '../../helpers/fake-opencode';
 
 test('OpenCode routes vLLM benchmark calls to the registered endpoint and records tokens without a price', async () => {
@@ -92,6 +93,35 @@ test('OpenCode routes vLLM benchmark calls to the registered endpoint and record
 			input: 22,
 			output: 10
 		});
+	} finally {
+		await endpoint.stop(true);
+		await rm(directory, { recursive: true, force: true });
+	}
+});
+
+test('vLLM deletes its cache session before stopping OpenCode even inside an outer review', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'opencode-vllm-lifecycle-'));
+	const starts = join(directory, 'starts.log');
+	const endpoint = Bun.serve({
+		hostname: '127.0.0.1',
+		port: 0,
+		fetch: () =>
+			Response.json({
+				choices: [{ message: { content: 'ok' } }],
+				usage: { prompt_tokens: 1, completion_tokens: 1 }
+			})
+	});
+
+	try {
+		const agent = new OpenCodeAgent({ ...(await fakeOpenCode()), FAKE_OPENCODE_START_LOG: starts });
+
+		await withUsageResources('outer-vllm-review', () =>
+			agent.completeVllm({ baseUrl: endpoint.url.origin, apiKey: '', model: 'test', contextWindow: 32768 }, 'reviewer', {
+				messages: [{ role: 'user', content: 'review' }]
+			})
+		);
+
+		expect(await readFile(starts, 'utf8')).toBe('started\n');
 	} finally {
 		await endpoint.stop(true);
 		await rm(directory, { recursive: true, force: true });
