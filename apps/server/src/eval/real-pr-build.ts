@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { copyTrees, git } from './real-pr-git';
 import { readRealPrManifest, type RealPrCase } from './real-pr-manifest';
+import { sourceHeadDate } from './real-pr-dates';
 import type { PrLabel, TaskSet } from './task-set';
 
 const author = { name: 'Benchmark', email: 'benchmark@example.invalid' };
@@ -104,8 +105,10 @@ export async function buildRealPrDataset(manifestPath: string, sources: string, 
 	for (const dir of ['forges', 'labels', 'sets']) await mkdir(join(root, dir));
 
 	for (const entry of manifest.cases) {
-		const label = await buildCase(root, join(sources, entry.source.repo), entry);
+		const source = join(sources, entry.source.repo);
+		const label = await buildCase(root, source, entry);
 
+		entry.headCommittedAt = sourceHeadDate(source, entry.source.head);
 		await writeJson(join(root, 'labels', `${entry.id}.json`), label);
 	}
 
