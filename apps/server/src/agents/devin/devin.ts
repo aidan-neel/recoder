@@ -3,17 +3,20 @@ import { join } from 'node:path';
 import type { AgentStatus, ModelEntry } from '@recoder/shared';
 import { LlmError } from '../../models/llm/errors';
 import type { ChatOptions } from '../../models/llm/types';
-import { callDeadline, emptyDirectory, findCli, removeScratchDir, scratchDir, stopOnShutdown } from '../cli-process';
+import { loadPriceLookup } from '../../models/model-prices';
+import { callDeadline, emptyDirectory, removeScratchDir, scratchDir, stopOnShutdown } from '../cli-process';
 import { promptText, systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, streamCli } from '../cli-stream';
 import { SessionCliAgent } from '../session-run';
-import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
-import { parseDevinModels } from './devin-models';
+import type { AgentAdapter, AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
+import { listsFreeDevinModel, parseDevinModels } from './devin-models';
 import { DEVIN_LOGIN, exitError, readExport, tokenUsage } from './devin-output';
-import { devinDataHome, devinEnv, removeToolFreeHome, toolFreeHome } from './devin-process';
+import { devinDataHome, devinEnv, findDevin, removeToolFreeHome, toolFreeHome } from './devin-process';
 import { DevinRun, DEVIN_PRINT_ARGS } from './devin-run';
 import { withDevinRetries } from './devin-retry';
 import { retainDevinExport } from './devin-artifacts';
+import { devinCatalogModel, DevinSpend } from './devin-spend';
+import { nativeDevinReview } from './devin-native-review';
 
 const INSTALL = 'curl -fsSL https://cli.devin.ai/install.sh | bash';
 
@@ -38,6 +41,20 @@ const TOOL_RETRIES = 2;
  * in its environment and under a config that denies every tool, and reads what the CLI prints and exports.
  */
 export class DevinAgent extends SessionCliAgent {
+	readonly nativeReview: NonNullable<AgentAdapter['nativeReview']> = (call, parse) =>
+		nativeDevinReview(this.env, call, parse, async () => {
+			const price = await loadPriceLookup();
+			const path = this.find();
+
+			if (!path || price(devinCatalogModel(call.model))) return price;
+
+			const listed = await this.output(path, ['models', 'list'], MODELS_TIMEOUT_MS, call.signal);
+
+			return listsFreeDevinModel(listed.stdout, call.model)
+				? (id) => (id === call.model ? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } : price(id))
+				: price;
+		});
+
 	readonly id = 'devin';
 	readonly stepGranularity = 'prompt' as const;
 	readonly name = 'Devin';
@@ -103,6 +120,7 @@ export class DevinAgent extends SessionCliAgent {
 		const promptFile = join(scratch, 'prompt.md');
 		const exportFile = join(scratch, 'export.json');
 		const cwd = await emptyDirectory('devin-empty');
+		const spend = new DevinSpend(this.env, opts.model, exportFile);
 		let session: string | undefined;
 
 		try {
@@ -135,7 +153,13 @@ export class DevinAgent extends SessionCliAgent {
 					let reply: { text: string } | { error: unknown };
 
 					try {
-						reply = { text: await this.run(path, args, { cwd, env }, deadline.signal, onToken) };
+						reply = {
+							text: await spend.attempt(
+								deadline.signal,
+								(signal) => this.run(path, args, { cwd, env }, signal, onToken),
+								(text) => !text.trim()
+							)
+						};
 					} catch (error) {
 						reply = { error };
 					}
@@ -177,7 +201,7 @@ export class DevinAgent extends SessionCliAgent {
 	}
 
 	protected find(): string | null {
-		return findCli({ pin: 'RECODER_DEVIN_BIN', command: 'devin', installed: ['.local', 'bin', 'devin'] }, this.env);
+		return findDevin(this.env);
 	}
 
 	protected childEnv(): Record<string, string> {

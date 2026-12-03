@@ -112,6 +112,7 @@ export interface CodexCall {
 	/** The CLI's own catalog with no model offered sub-agents (`catalogWithoutSubagents`), in place of the one it reads. */
 	catalogFile: string;
 	lease: ToolLease | null;
+	native?: boolean;
 }
 
 /** One `-c key=value` override. The value is TOML: a JSON string is a valid TOML basic string. */
@@ -137,8 +138,22 @@ function serverArgs(lease: ToolLease | null): string[] {
 
 /** The flags every `codex exec` call takes, new or resumed: print mode, the call config, the model and Recoder's server. */
 export function callArgs(call: CodexCall): string[] {
-	const config = Object.entries(CALL_CONFIG).flatMap(([key, value]) => override(key, value));
-	const features = DISABLED_FEATURES.flatMap((feature) => ['--disable', feature]);
+	const settings = call.native
+		? {
+				...CALL_CONFIG,
+				sandbox_mode: 'workspace-write',
+				'sandbox_workspace_write.network_access': false,
+				allow_login_shell: false,
+				'features.code_mode_host': false
+			}
+		: CALL_CONFIG;
+
+	const config = Object.entries(settings).flatMap(([key, value]) => override(key, value));
+
+	const features = DISABLED_FEATURES.filter(
+		(feature) => !call.native || !['shell_tool', 'unified_exec'].includes(feature)
+	).flatMap((feature) => ['--disable', feature]);
+
 	const effort = call.reasoningEffort ? override('model_reasoning_effort', call.reasoningEffort) : [];
 
 	return [

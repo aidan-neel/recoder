@@ -8,11 +8,11 @@ import type { EvalFinding } from './metrics';
  * What one published finding is. The judge decides planted and duplicate; a
  * human decides the rest, once, in the dataset's adjudication file.
  */
-export const FINDING_CLASSES = ['planted', 'additional', 'false', 'unresolved', 'duplicate'] as const;
+export const FINDING_CLASSES = ['planted', 'additional', 'false', 'not-a-bug', 'unresolved', 'duplicate'] as const;
 
 export type FindingClass = (typeof FINDING_CLASSES)[number];
 
-export type ClassCounts = Record<FindingClass, number>;
+export type ClassCounts = Record<Exclude<FindingClass, 'not-a-bug'>, number> & Partial<Record<'not-a-bug', number>>;
 
 /** How a finding was verified, in three coarse groups; `unproven` covers the rest. */
 export const EVIDENCE_GROUPS = ['runtime', 'static', 'policy', 'unproven'] as const;
@@ -121,6 +121,7 @@ export interface LabeledFindings {
 	keys: string[];
 	classes: FindingClass[];
 	evidence: EvidenceGroup[];
+	adjudicatedBugGroups?: Record<number, number>;
 }
 
 /** A run's shown findings, and its hidden candidates when they were judged. */
@@ -257,14 +258,18 @@ export function queueUnresolved(
 export function countClasses(classes: readonly FindingClass[]): ClassCounts {
 	const counts = emptyCounts();
 
-	for (const kind of classes) counts[kind]++;
+	for (const kind of classes) counts[kind] = (counts[kind] ?? 0) + 1;
 
 	return counts;
 }
 
 /** Adds `more` into `into`. */
 function addCounts(into: ClassCounts, more: ClassCounts): void {
-	for (const kind of FINDING_CLASSES) into[kind] += more[kind];
+	for (const kind of FINDING_CLASSES) {
+		const count = more[kind];
+
+		if (count) into[kind] = (into[kind] ?? 0) + count;
+	}
 }
 
 /** Precision as an interval, because an unresolved finding is neither right nor wrong yet. */
@@ -285,7 +290,7 @@ export interface PrecisionBounds {
  */
 export function precisionBounds(counts: ClassCounts): PrecisionBounds | null {
 	const tp = counts.planted + counts.additional;
-	const total = FINDING_CLASSES.reduce((sum, kind) => sum + counts[kind], 0);
+	const total = FINDING_CLASSES.reduce((sum, kind) => sum + (counts[kind] ?? 0), 0);
 
 	if (!total) return null;
 

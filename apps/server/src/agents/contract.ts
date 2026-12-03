@@ -16,7 +16,7 @@ import type { ChatOptions } from '../models/llm/types';
  *
  * Tool boundary: an adapter never lets its CLI use its own shell, file, edit or network tools. The only way a
  * run reaches the repository is {@link AgentRunOptions.runTool}, served to the CLI over MCP by
- * `tools/mcp-host.ts`, which passes each call to Recoder's gate (permitted reads, sandboxed runs).
+ * `tools/mcp-host.ts`, which passes each call to Recoder's gate. The optional isolated native review is separate.
  */
 export interface AgentAdapter {
 	/** Prompt-only adapters cannot enforce a per-inference tool allowance. */
@@ -36,6 +36,8 @@ export interface AgentAdapter {
 	 * agent that cannot read them is refused before it starts, never sent without them.
 	 */
 	readonly readsImages: boolean;
+	/** Runs an isolated review with the CLI's own tools, without Recoder MCP or delegation. */
+	nativeReview?<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T>;
 	/** Installed, version, sign-in state. Cached until `refresh`. */
 	detect(refresh?: boolean): Promise<AgentStatus>;
 	/** The status `recoder doctor` reports, found without starting anything that outlives the check. */
@@ -77,6 +79,17 @@ export interface AgentAdapter {
 	describeFailure(err: LlmError, fallback: string, source: string | undefined): ModelFailure;
 	/** Kills every process the adapter started and deletes its scratch files; synchronous, for exit. */
 	stop(): void;
+}
+
+export interface NativeReviewCall {
+	model: string;
+	reasoningEffort?: ReasoningEffort;
+	checkout: string;
+	headSha: string;
+	prompt: string;
+	diff: string;
+	signal: AbortSignal;
+	outputLimit?: number;
 }
 
 /** A concurrency cap of its own: the env var that sets it, and the cap when that is unset. */

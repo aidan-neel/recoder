@@ -15,6 +15,7 @@
  */
 
 import { z } from 'zod';
+import { env } from '../env.js';
 import {
 	DEFAULT_CONTEXT_WINDOW,
 	REASONING_EFFORTS,
@@ -124,8 +125,15 @@ export class ProviderSwitchedOffError extends ModelConfigError {
 /** Which stage pick is being resolved. */
 type StageRole = 'orchestrator' | 'subagent' | 'verifier';
 
+function reviewResolvers(): readonly [() => ModelConfig, ...(() => ModelConfig)[]] {
+	if (env.RECODER_REVIEWER_MODE === 'current') return [configForOrchestrator, configForSubagent, configForVerifier];
+	if (env.RECODER_NATIVE_REVIEW_VARIANT === 'scoped-specialist') return [configForOrchestrator, configForSubagent];
+
+	return [configForOrchestrator];
+}
+
 /**
- * True when every configured pick resolves (registry or legacy env trio). A pick on a provider switched off in
+ * True when every pick used by the reviewer resolves. A pick on a provider switched off in
  * Settings still counts: it stays set, and a run on it fails saying where to switch the provider back on.
  */
 export function isReviewConfigured(): boolean {
@@ -139,7 +147,7 @@ export function isReviewRunnable(): boolean {
 
 /** What resolving each stage pick throws, or null for a pick that resolves. */
 function stagePickErrors(): unknown[] {
-	return [configForOrchestrator, configForSubagent, configForVerifier].map((configFor) => {
+	return reviewResolvers().map((configFor) => {
 		try {
 			configFor();
 
@@ -203,11 +211,16 @@ export function configForVerifier(): ModelConfig {
 }
 
 /**
- * Every stage's model, in stage order: Review, worker, verifier. Code that must cover each model a review can call
+ * The active stage models in order: Review, then worker and verifier when used. Code that must cover each model a review can call
  * (sign-in checks, doctor) reads this list, so a new stage cannot be missed in one copy.
  */
-export function stageConfigs(): readonly [review: ModelConfig, worker: ModelConfig, verifier: ModelConfig] {
-	return [configForOrchestrator(), configForSubagent(), configForVerifier()];
+export function stageConfigs(): readonly [review: ModelConfig, ...other: ModelConfig[]] {
+	const [review, worker, verifier] = reviewResolvers();
+
+	if (worker && verifier) return [review(), worker(), verifier()];
+	if (worker) return [review(), worker()];
+
+	return [review()];
 }
 
 /**

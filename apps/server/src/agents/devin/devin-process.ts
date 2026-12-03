@@ -3,9 +3,15 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { cliEnv } from '../cli-process';
+import { blindEval } from '../../env';
+import { cliEnv, findCli } from '../cli-process';
+import { disabledDevinTools } from './devin-tools';
 
 type Env = Record<string, string | undefined>;
+
+export function findDevin(env: Env): string | null {
+	return findCli({ pin: 'RECODER_DEVIN_BIN', command: 'devin', installed: ['.local', 'bin', 'devin'] }, env);
+}
 
 /**
  * Variables the CLI must not inherit from the server: the server's own settings and keys, `DEVIN_*` overrides of
@@ -62,7 +68,11 @@ const IMPORT_SOURCES = ['cursor', 'windsurf', 'claude', 'opencode', 'zed', 'copi
  * own file and only runs the CLI under this one, in another `XDG_CONFIG_HOME`, so the user's hooks, MCP servers,
  * rules and skills never load, and no other tool's config is imported.
  */
-async function callConfig(env: Env, permissions: { allow?: string[]; deny: string[] }, tools = {}): Promise<string> {
+export async function callConfig(
+	env: Env,
+	permissions: { allow?: string[]; deny: string[] },
+	tools = {}
+): Promise<string> {
 	const user = await userConfig(env);
 	const orgId = user.devin?.org_id;
 
@@ -90,7 +100,7 @@ async function userConfig(env: Env): Promise<z.infer<typeof userConfigSchema>> {
 
 /** A config with every tool denied, so a call sees only the prompt Recoder sends. */
 function toolFreeConfig(env: Env): Promise<string> {
-	return callConfig(env, { deny: DENIED_TOOLS });
+	return callConfig(env, { deny: DENIED_TOOLS }, blindEval(env) ? disabledDevinTools() : {});
 }
 
 /**

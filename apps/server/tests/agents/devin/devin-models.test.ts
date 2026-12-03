@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseDevinModels } from '../../../src/agents/devin/devin-models';
+import { listsFreeDevinModel, parseDevinModels } from '../../../src/agents/devin/devin-models';
 
 test('fractional context windows remain discoverable alongside integer K and M windows', () => {
 	const output = [
@@ -15,4 +15,15 @@ test('fractional context windows remain discoverable alongside integer K and M w
 		['swe-2-high', 262000],
 		['other', 1000000]
 	]);
+});
+
+test('the spend meter recognizes only standalone models marked free by Devin', () => {
+	const catalog = [
+		'  swe-2-flash-max  SWE-2 Flash Max  [262K context, Free]',
+		'  fusion  Fusion  [1M context, $1 / 1M Input · Sidekick: Free]'
+	].join('\n');
+
+	expect(listsFreeDevinModel(catalog, 'swe-2-flash-max')).toBe(true);
+	expect(listsFreeDevinModel(catalog, 'fusion')).toBe(false);
+	expect(listsFreeDevinModel(catalog, 'swe-2-flash')).toBe(false);
 });

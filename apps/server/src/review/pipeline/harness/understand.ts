@@ -23,21 +23,23 @@ export const INSTRUCTION_PATHS = [
 ];
 
 /** The first stage: narrow the inventory to what the developer asked for, then gather guidance and guidelines. */
-export async function understandChanges(run: ReviewRun): Promise<void> {
+export async function understandChanges(run: ReviewRun, native = false): Promise<void> {
 	const { inventory, evidence, events, task } = run;
 	const signal = run.controller.signal;
 
 	events?.onStage?.('understand');
 	task('inventory', 'Understand changes', 'running', 'Building the change inventory', { kind: 'inventory' });
 
-	await applyInstructions(run);
+	if (!native) await applyInstructions(run);
 
 	run.coverage.seed(inventory);
 	if (evidence.revision) announceGuidance(events);
 
 	const repo = await loadRepoGuidelines(evidence, signal, events?.onTool);
 
-	await loadGuidance(inventory, evidence, repo?.content, signal, events?.onTool);
+	await loadInstructionFiles(inventory, evidence, repo?.content, signal, events?.onTool);
+	if (!native && evidence.revision)
+		inventory.relatedPaths = await findRelatedPaths(inventory, evidence, signal, events?.onTool);
 
 	const guidelines = composeGuidelines({ global: readGlobalGuidelines().content, repo });
 
@@ -148,20 +150,6 @@ async function loadRepoGuidelines(
 	}
 }
 
-/** Reads the target revision's instruction files the repo guidelines allow and finds paths related to the changed sources. */
-async function loadGuidance(
-	inventory: ReviewInventory,
-	evidence: EvidenceStore,
-	repoGuidelines: string | undefined,
-	signal: AbortSignal,
-	onTool?: HarnessEvents['onTool']
-): Promise<void> {
-	if (!evidence.revision) return;
-
-	await loadInstructionFiles(inventory, evidence, repoGuidelines, signal, onTool);
-	inventory.relatedPaths = await findRelatedPaths(inventory, evidence, signal, onTool);
-}
-
 /** The first 80 lines of each instruction file on the target revision that the repo guidelines allow (`instructionFilesFor`). */
 async function loadInstructionFiles(
 	inventory: ReviewInventory,
@@ -170,6 +158,8 @@ async function loadInstructionFiles(
 	signal: AbortSignal,
 	onTool?: HarnessEvents['onTool']
 ): Promise<void> {
+	if (!evidence.revision) return;
+
 	const paths = await evidence.existingFiles('target', instructionFilesFor(repoGuidelines, INSTRUCTION_PATHS), signal);
 
 	const reads = paths.map((path) => ({

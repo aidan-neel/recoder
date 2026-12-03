@@ -22,6 +22,19 @@ The server reads the environment variables below. All are optional. An unset var
 
 **RECODER_VERIFIER_SESSION_FIXES**: On by default. Set to `0` to restore legacy per-step quotas and fuzzy proof sharing. Opaque CLIs (currently Devin) receive session allowances: four operations per configured tool turn, across prompts and retries, instead of per-inference quotas the adapter cannot observe. Explicit operation caps still apply; deadline, role and sandbox gates remain. Exhaustion forces answer-only finalization, never refutation. Verification reuse and verified consolidation require identical explicit claims (or exact title/body when absent), preferring duplicate reports over losing a proved claim. Set this to `0` with MCP-only routing still on to reproduce Iteration-3 E; set both flags to `0` for legacy routing too.
 
+## Reviewer mode
+
+**RECODER_REVIEWER_MODE**: `native` by default. Uses the Review model's CLI for
+one isolated, whole-PR review session. Requires Linux, nested Bubblewrap
+namespaces and a native-capable CLI (currently Devin, Codex or Claude Code).
+Set `current` explicitly for the previous pipeline, including with an
+OpenAI-compatible endpoint, another CLI, or a container without Bubblewrap.
+There is no automatic fallback.
+
+**RECODER_NATIVE_REVIEW_VARIANT**: `compact` by default. `full`, `scoped` and
+`scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
+`RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
+
 ## Model fallback
 
 Saved model settings win. These variables are the fallback, read by `effectiveReviewEnv` in `apps/server/src/review/session/review-settings.ts`.

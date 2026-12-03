@@ -8,6 +8,11 @@ const DEFAULT_CONTEXT_WINDOW = 200_000;
 
 const LINE = /^\s{2}([a-z0-9][\w.-]*)\s{2,}(.+?)\s{2,}\[(\d+(?:\.\d+)?)([KM])? context\b/i;
 
+/** A standalone free model, not a paid fusion model with an included sidekick. */
+export function listsFreeDevinModel(output: string, model: string): boolean {
+	return output.split('\n').some((line) => LINE.exec(line)?.[1] === model && /context, Free\]\s*$/.test(line));
+}
+
 /** `262K` → 262000, `1M` → 1000000, a bare count as it is. */
 function contextWindow(count: string, unit: string | undefined): number {
 	const size = Number(count);

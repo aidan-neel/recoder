@@ -32,6 +32,8 @@ import { cutUnits, retryFailedUnits } from './unit-stage.js';
 import { drainVerification, finishVerification, startVerification } from './verification.js';
 import { withReviewAgentSlots } from '../agent-loop/agent-slots.js';
 import { startDiffGuide } from '../guide/stage.js';
+import { env } from '../../../env.js';
+import { runNativeReview } from './native-review.js';
 
 /**
  * Custom review harness. Reviewers never change the pull request:
@@ -74,9 +76,12 @@ export async function runAdaptiveReview(
 		if (reviewNow() >= run.deadlineAt) run.controller.abort();
 	}, 1_000);
 
-	await openWorkspace(run);
-
 	try {
+		if (input.signal?.aborted) run.controller.abort();
+		if (env.RECODER_REVIEWER_MODE === 'native') return await runNativeReview(run);
+
+		await openWorkspace(run);
+
 		return await withReviewAgentSlots(() => runStages(run));
 	} catch (err) {
 		const wasAborted = run.controller.signal.aborted;

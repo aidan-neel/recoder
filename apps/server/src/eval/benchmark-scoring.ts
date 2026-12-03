@@ -1,4 +1,5 @@
 import { chatCompletion } from '../models/llm';
+import { withBenchmarkJudge } from '../agents/benchmark-spend';
 import { findingTier, type Finding, type ReasoningEffort } from '@recoder/shared';
 import { configForModel, configForOrchestrator, configForSubagent } from '../models/models';
 import type { CandidateOutcome } from '../review/pipeline/candidate-outcome';
@@ -52,21 +53,23 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined):
 				: configForModel(choice, effort);
 
 	const chat: JudgeChat = (system, user) =>
-		chatCompletion({
-			provider: config.provider,
-			baseUrl: config.baseUrl,
-			apiKey: config.apiKey,
-			model: config.model,
-			reasoningEffort: config.reasoningEffort,
-			messages: [
-				{ role: 'system', content: system },
-				{ role: 'user', content: user }
-			],
-			jsonMode: true,
-			temperature: 0,
-			seed: JUDGE_SEED,
-			timeoutMs: JUDGE_TIMEOUT_MS
-		});
+		withBenchmarkJudge(() =>
+			chatCompletion({
+				provider: config.provider,
+				baseUrl: config.baseUrl,
+				apiKey: config.apiKey,
+				model: config.model,
+				reasoningEffort: config.reasoningEffort,
+				messages: [
+					{ role: 'system', content: system },
+					{ role: 'user', content: user }
+				],
+				jsonMode: true,
+				temperature: 0,
+				seed: JUDGE_SEED,
+				timeoutMs: JUDGE_TIMEOUT_MS
+			})
+		);
 
 	return {
 		chat,

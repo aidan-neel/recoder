@@ -1,0 +1,120 @@
+import { agentById } from '../../../agents/registry.js';
+import { env } from '../../../env.js';
+import { extractJsonValue } from '../../../models/json-extract.js';
+import { configForOrchestrator } from '../../../models/models.js';
+import { reviewPausePoint } from '../../session/review-control.js';
+import { LENSES } from '../lenses/lenses.js';
+import { parseReviewerOutput, salvageReviewerOutput } from '../reviewer.js';
+import type { ReviewUnit } from '../units.js';
+import { assignCoverage } from './assignments.js';
+import { consolidate } from './consolidation.js';
+import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
+import { nativePatch, nativePrompt } from './native-prompt.js';
+import { checkNativeSandbox, NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
+import { runScopedNativeReview } from './native-scoped-review.js';
+import { completeReview } from './summary.js';
+import { applyUnitResult } from './unit-result.js';
+import { understandChanges } from './understand.js';
+
+export async function runNativeReview(run: ReviewRun) {
+	const variant = env.RECODER_NATIVE_REVIEW_VARIANT;
+
+	if (variant === 'scoped' || variant === 'scoped-specialist')
+		return runScopedNativeReview(run, variant === 'scoped-specialist');
+
+	const { input, events } = run;
+	const config = configForOrchestrator();
+	const revision = input.revision;
+	const signal = run.controller.signal;
+	const compact = variant !== 'full';
+
+	const agent = agentById(config.provider);
+
+	if (!agent?.nativeReview) {
+		const reason = agent
+			? `Native review is not supported by ${agent.name}.`
+			: 'Native review requires a supported reviewer CLI model.';
+
+		throw new Error(`${reason} ${NATIVE_REVIEW_FALLBACK}`);
+	}
+
+	if (!revision)
+		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
+
+	await checkNativeSandbox(signal);
+
+	run.execReason = 'Repository commands are limited to an isolated read-only checkout.';
+	await understandChanges(run, true);
+
+	const patch = nativePatch(run.inventory);
+
+	if (!patch.files.length) return completeReview(run, consolidate(run));
+
+	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
+
+	const unit: ReviewUnit = {
+		id: 'native',
+		title: 'Native review',
+		reason: 'The reviewer CLI examines the changed hunks and checks its findings.',
+		scope: patch.files.map((file) => ({ path: file.path, hunkIds: file.hunks.map((hunk) => hunk.id) })),
+		lenses
+	};
+
+	run.candidates = [];
+	run.units = [unit];
+
+	run.assignments = [
+		{ ...unit, role: 'reviewer', status: 'running', model: config.model, startedAt: new Date().toISOString() }
+	];
+
+	assignCoverage(run.coverage, unit);
+	publishUnits(run, 1);
+	publishCoverage(run);
+	events?.onStage?.('reviewing');
+	await reviewPausePoint(signal);
+	run.budget.spend();
+	publishBudget(run);
+
+	const output = await agent.nativeReview(
+		{
+			model: config.model,
+			reasoningEffort: config.reasoningEffort,
+			checkout: revision.checkoutPath,
+			headSha: revision.headSha,
+			prompt: nativePrompt(run, patch, lenses, compact),
+			diff: patch.diff,
+			signal,
+			outputLimit: compact ? 4096 : undefined
+		},
+		(text) => {
+			const raw = extractJsonValue(text);
+			const parsed = parseReviewerOutput(raw) ?? salvageReviewerOutput(raw);
+
+			if (!parsed) throw new Error(`${agent.name} did not return a valid native review result.`);
+
+			return parsed;
+		}
+	);
+
+	applyUnitResult(
+		unit,
+		run.assignments,
+		{ ...poolContext(run), subagentRequests: 0, onFinished: undefined },
+		config.model,
+		output,
+		[]
+	);
+
+	for (const candidate of run.candidates) {
+		if (candidate.valid)
+			candidate.verification = {
+				status: 'unverified',
+				outcome: 'not-run',
+				reason: 'Not verified: the native reviewer self-checked it without an independent verifier.'
+			};
+	}
+
+	publishCoverage(run);
+
+	return completeReview(run, consolidate(run));
+}

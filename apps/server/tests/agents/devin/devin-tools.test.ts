@@ -19,7 +19,7 @@ const response = await fetch(server.url, {method:'POST', body:JSON.stringify({js
 console.log(JSON.stringify({refusal, result: await response.json(), hidden:config.disabled_tools}));
 `;
 
-async function open(stage: 'verifier' | 'reviewer', flag?: string, tools = ['read_file', 'run']) {
+async function open(stage: 'verifier' | 'reviewer', flag?: string, tools = ['read_file', 'run'], blind = false) {
 	const env = await fakeDevin({
 		FAKE_DEVIN_MODE: stage === 'verifier' && flag !== '0' && tools.length ? 'blockedtool' : 'reply',
 		BLOCKED_TOOL_CALL: BLOCKED_CALL
@@ -27,6 +27,8 @@ async function open(stage: 'verifier' | 'reviewer', flag?: string, tools = ['rea
 
 	if (flag !== undefined) env.RECODER_DEVIN_MCP_ONLY = flag;
 	else delete env.RECODER_DEVIN_MCP_ONLY;
+
+	if (blind) env.RECODER_EVAL_BLIND = '1';
 
 	const { run } = await openCollectingRun(new DevinAgent(env), {
 		model: 'swe-2-flash-medium',
@@ -36,6 +38,10 @@ async function open(stage: 'verifier' | 'reviewer', flag?: string, tools = ['rea
 	});
 
 	return { run, log: env.FAKE_DEVIN_LOG! };
+}
+
+async function readRunConfig(log: string) {
+	return JSON.parse((await readFile(log, 'utf8')).split('\nconfig: ')[1]);
 }
 
 test('default verifier routing corrects a stale builtin and continues through its leased MCP tools', async () => {
@@ -51,6 +57,26 @@ test('default verifier routing corrects a stale builtin and continues through it
 		expect(result.result.result.content[0].text).toBe('ok');
 		expect(result.hidden).toContain('exec');
 		expect(result.hidden).not.toContain('mcp_call_tool');
+	} finally {
+		await run.close();
+	}
+});
+
+test('blind review hides Devin lookup and subagent tools even without a tool lease', async () => {
+	const { run, log } = await open('reviewer', '0', [], true);
+
+	try {
+		expect((await run.prompt('Answer.', { tools: false, timeoutMs: 10_000 })).error).toBeUndefined();
+
+		const config = await readRunConfig(log);
+
+		expect(config.subagents_enabled).toBe(false);
+
+		expect(config.disabled_tools).toEqual(
+			expect.arrayContaining(['read', 'exec', 'webfetch', 'web_search', 'run_subagent'])
+		);
+
+		expect(config.permissions.deny).toContain('mcp__*');
 	} finally {
 		await run.close();
 	}
@@ -82,7 +108,7 @@ test('opted-out, non-verifier and toolless sessions retain their existing permis
 		try {
 			expect((await run.prompt('Answer.', { tools: false, timeoutMs: 10_000 })).error).toBeUndefined();
 
-			const config = JSON.parse((await readFile(log, 'utf8')).split('\nconfig: ')[1]);
+			const config = await readRunConfig(log);
 
 			expect(config.disabled_tools).toBeUndefined();
 			expect(config.hooks).toBeUndefined();

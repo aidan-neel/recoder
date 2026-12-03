@@ -1,4 +1,5 @@
 import { commitTime } from '../../../evidence/git.js';
+import { blindEval } from '../../../env.js';
 import { relatedReviewSources } from '../../../forge/context/related-reviews.js';
 import { makeSource, sortSources } from '../../../forge/context/sources.js';
 import { distillIntent } from '../intent/distill.js';
@@ -80,6 +81,12 @@ export async function intentStage(run: ReviewRun): Promise<void> {
 	const { task, input } = run;
 	const signal = run.controller.signal;
 	const startedAt = Date.now();
+
+	if (blindEval()) {
+		task(TASK.id, TASK.label, 'skipped', 'Blind eval excludes forge and review history', { kind: 'planning' });
+
+		return;
+	}
 
 	if (input.lenses && !run.units.length) {
 		task(TASK.id, TASK.label, 'skipped', 'No reviewer reads this change', { kind: 'planning' });

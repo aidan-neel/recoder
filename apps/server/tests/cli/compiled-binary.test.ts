@@ -77,6 +77,7 @@ test('the compiled binary reviews a change with every file it reads at run time 
 		cwd: folder,
 		env: {
 			...childEnvironment(data),
+			RECODER_REVIEWER_MODE: 'current',
 			RECODER_REVIEW_BASE_URL: `http://127.0.0.1:${stub.port}/v1`,
 			RECODER_REVIEW_MODEL: 'stub'
 		},

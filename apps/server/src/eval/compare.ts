@@ -2,9 +2,11 @@ import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { identityLine, readReport, type BenchmarkReport } from './benchmark-report';
 import { mergeNotes } from './benchmark-merge';
+import { benchmarkRollup } from './benchmark-rollup';
 import { stageTotals, type StageTotals } from './benchmark-stages';
 import { allowDiffFields, checkCompatibility, compatibilityLines, EXPERIMENT } from './identity';
 import { mergeProblems } from './identity-merge';
+import { subscriptionUsage } from './subscription-usage';
 
 const USAGE =
 	'Usage: bun run --filter @recoder/server eval:compare -- <reportA.json> <reportB.json> [--allow-diff field,field]';
@@ -40,6 +42,87 @@ function stageTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 		'Planted defects by codebase: candidate/verified/published of planted',
 		`  ${'codebase'.padEnd(14)} ${'A'.padEnd(18)} B`,
 		...keys.map((key) => `  ${key.padEnd(14)} ${stageCell(left.get(key)).padEnd(18)} ${stageCell(right.get(key))}`)
+	];
+}
+
+function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
+	const rows = (report: BenchmarkReport): [string, number | null | undefined][] => {
+		const rollup = benchmarkRollup(report.prs, report.summary.rollup?.usage);
+		const { usage } = rollup;
+
+		return [
+			['Selected PRs', rollup.selectedPrs],
+			['Attempted PR runs', rollup.attemptedPrRuns],
+			['Scored PR runs', rollup.scoredPrRuns],
+			['Published findings', rollup.published],
+			['Confirmed false', rollup.falseFindings],
+			['Not a bug', rollup.notABug],
+			['Unresolved findings', rollup.unresolved],
+			['False positives (%)', rollup.falsePositivePercent],
+			['Confirmed bugs', rollup.confirmedBugs],
+			['Confirmed bugs / PR', rollup.bugsPerPr],
+			['Labeled bugs', rollup.labeledBugs],
+			['Labeled bug recall (%)', rollup.labeledBugRecall === null ? null : rollup.labeledBugRecall * 100],
+			['Review wall ms / PR', rollup.wallMsPerPr],
+			['Accounted spend ($)', usage?.all.catalogUsd],
+			['Measured spend ($)', usage?.measuredUsd],
+			['Judge spend ($)', usage?.judge.catalogUsd],
+			['Failed-attempt spend ($)', usage?.failedAttempts.catalogUsd],
+			['Reservation charges ($)', usage?.reservationChargesUsd],
+			['Unknown calls', usage?.unknownCalls],
+			['Open calls', usage?.openCalls],
+			['Measured $ / PR', usage?.measuredUsdPerPr],
+			['Measured $ / bug', usage?.measuredUsdPerBug],
+			['Accounted $ / PR', usage?.perPr.usd],
+			['Accounted $ / bug', usage?.perBug.usd],
+			['Input tokens / PR', usage?.perPr.input],
+			['Cached input tokens / PR', usage?.perPr.cached],
+			['Output tokens / PR', usage?.perPr.output],
+			['Input tokens / bug', usage?.perBug.input],
+			['Cached input tokens / bug', usage?.perBug.cached],
+			['Output tokens / bug', usage?.perBug.output]
+		];
+	};
+
+	const left = rows(a);
+	const right = rows(b);
+
+	const subscriptions = [a, b].flatMap((report, index) => {
+		const rollup = benchmarkRollup(report.prs);
+
+		return subscriptionUsage(
+			report.summary.subscriptionSnapshots ?? [],
+			rollup.attemptedPrRuns,
+			rollup.confirmedBugs
+		).map((window) => ({ arm: index ? 'B' : 'A', ...window }));
+	});
+
+	const cell = (value: number | null | undefined) =>
+		value?.toLocaleString('en-US', { maximumFractionDigits: 6 }) ?? '-';
+
+	return [
+		'',
+		'Benchmark rollup (cost includes reservation charges; token counts are known usage only)',
+		`  ${'Metric'.padEnd(27)} ${'A'.padStart(16)} ${'B'.padStart(16)}`,
+		...left.map(
+			([label, value], index) =>
+				`  ${label.padEnd(27)} ${cell(value).padStart(16)} ${cell(right[index]?.[1]).padStart(16)}`
+		),
+		...subscriptions.map(
+			({
+				arm,
+				label,
+				startPercent,
+				endPercent,
+				startResetsAt,
+				endResetsAt,
+				reset,
+				armPercentagePoints,
+				percentagePointsPerPr,
+				percentagePointsPerBug
+			}) =>
+				`  ${arm} ${label}: ${startPercent}% → ${endPercent}% (reset ${startResetsAt ?? '?'} → ${endResetsAt ?? '?'}); ${reset ? 'window changed; totals unavailable' : `${cell(armPercentagePoints)} pp/arm · ${cell(percentagePointsPerPr)} pp/PR · ${cell(percentagePointsPerBug)} pp/bug`}`
+		)
 	];
 }
 
@@ -157,6 +240,7 @@ function main(): number {
 		console.warn('\nWarning: identity not recorded, so these counts may come from different experiments.');
 
 	console.log(stageTable(a!.report, b!.report).join('\n'));
+	console.log(rollupTable(a!.report, b!.report).join('\n'));
 
 	return 0;
 }

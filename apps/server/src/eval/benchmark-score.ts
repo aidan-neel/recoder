@@ -1,7 +1,9 @@
 import { summarizeLabels, type LabelSummary, type LabeledRun } from './benchmark-labels';
+import { benchmarkRollup, type BenchmarkUsage } from './benchmark-rollup';
 import { sumLows, type LowTotals } from './benchmark-lows';
 import type { BenchmarkReport, PrResult } from './benchmark-report';
 import { stageTotals, type DefectStage, type StageTotals } from './benchmark-stages';
+import type { subscriptionSnapshots } from './benchmark-ledger';
 
 /** A planted defect, as the dataset's label file describes it. */
 export interface LabeledDefect {
@@ -93,6 +95,7 @@ export interface PrRuns {
 }
 
 export interface BenchmarkSummary {
+	subscriptionSnapshots?: Awaited<ReturnType<typeof subscriptionSnapshots>>;
 	overall: Totals;
 	byCodebase: Record<string, Totals>;
 	byKind: Record<string, Totals>;
@@ -106,6 +109,8 @@ export interface BenchmarkSummary {
 	lows?: LowTotals;
 	/** The five finding classes, their precision bounds' inputs and control-PR noise. */
 	labels: LabelSummary;
+	/** Per-review quality and latency; catalog usage is included when the spend ledger is tagged. */
+	rollup?: ReturnType<typeof benchmarkRollup>;
 	/**
 	 * Runs whose review did not pass (failed, cancelled or timed out), which no
 	 * total counts; absent from reports older than counting them.
@@ -200,9 +205,14 @@ function hiddenTotals(runs: readonly HiddenRun[]): HiddenTotals {
 export const recall = (totals: Totals) => (totals.planted ? totals.found / totals.planted : 0);
 
 /** A report's totals over its PRs, under the task set they came from. */
-export function benchmarkSummary(prs: readonly PrResult[], taskSet: string | undefined): BenchmarkReport['summary'] {
+export function benchmarkSummary(
+	prs: readonly PrResult[],
+	taskSet: string | undefined,
+	usage?: BenchmarkUsage
+): BenchmarkReport['summary'] {
 	return {
 		taskSet,
+		rollup: benchmarkRollup(prs, usage),
 		failedRuns: prs.flatMap((pr) => pr.runs).filter((run) => run.outcome !== 'passed').length,
 		...summarize(
 			prs.map((pr) => ({

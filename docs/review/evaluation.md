@@ -50,6 +50,44 @@ A reuse refuses a report of another repeat (`checkRepeat`). Pass the `--repeat` 
 The report is saved to `evals/benchmark-<dataset>-<startedAt>.json` under the harness's data directory (`writeEvalFile` in `apps/server/src/eval/report.ts`).
 It is rewritten after every run.
 
+### Benchmark spend ledger
+
+Set `RECODER_BENCHMARK_LEDGER_PATH` to the same absolute JSONL path on the benchmark client and review server. Keep it in a private, persistent directory, and reuse it across benchmark runs. Each metered invocation records its harness, stage, result, token usage and catalog-estimated cost. Devin exports session totals; resumed invocations record the delta. Native Codex and Claude Code reviews use their CLI's token exports and do not debit the Devin cap. The original `RECODER_DEVIN_LEDGER_*` settings remain aliases.
+
+Set the same `RECODER_BENCHMARK_LEDGER_RUN` on both processes to include that run's
+usage in `summary.rollup`. For a blind arm run against one fresh server per case,
+tag each case `<arm>/<case-id>`, save its report under
+`<arm-dir>/<case-id>/client/evals/`, and combine the reports without new calls:
+
+```sh
+bun apps/server/src/eval/benchmark-arm.ts <dataset> <set> <arm-dir> <ledger>
+```
+
+The rollup divides confirmed false findings by all published findings and
+reports unresolved separately. Only distinct adjudicated additional bugs and
+matched bug labels count toward bugs found. Labeled-bug recall includes the
+labels of failed runs as misses; selected, attempted, and scored counts are separate.
+Per-PR cost, tokens, bug yield, and mean review wall time use attempted runs.
+Catalog costs include judging and failed CLI invocations, with each subtotal
+reported separately. Cached input is a subset of input. Unknown or open ledger
+calls make cost incomplete; zero-denominator rates are null.
+
+Each Devin invocation initially reserves $3 (override with `RECODER_BENCHMARK_RESERVATION_USD`), or the largest recorded Devin invocation cost if higher. New Devin calls are denied if settled cost plus open reservations plus the next reservation would exceed the cap ($50 by default; override with `RECODER_BENCHMARK_CAP_USD` on every process using the ledger). An overrun is logged and raises the reservation for later calls. A missing model price prevents Devin admission. A completed invocation without usable exported usage is logged with no actual cost and charged its full reservation; a process with no finish record retains an open reservation. An invocation is stopped after five minutes (override with `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS`) or when its caller's deadline expires, whichever comes first. This admission policy cannot retroactively cap a call that overruns its reservation. Catalog estimates are not subscription charges.
+
+For Codex and Claude Code, tag subscription snapshots with the arm name (without
+`/<case-id>`). Snapshot at zero, after the final case, and about every ten cases:
+
+```sh
+bun run --filter @recoder/server eval:subscription -- codex 0
+bun run --filter @recoder/server eval:subscription -- claude-code 0 --probe
+```
+
+Each snapshot records the reported usage windows and reset times. Claude's
+`--probe` makes a metered, no-tools call and reads its CLI rate-limit events;
+without it, the command reads the usage endpoint. Not every account exposes every
+window. Arm comparisons show percentage-point deltas per arm, PR and bug only
+for windows with comparable endpoints; a window reset is not zero usage.
+
 ## Dataset Layout
 
 A dataset is a directory:
@@ -75,7 +113,111 @@ Nothing registers a PR. The benchmark starts each review with `POST /api/reviews
 It matches a tracked repo by id, by name, by URL (ignoring `.git` and a trailing slash), or by a URL ending in `/<query>`.
 No match throws and lists the tracked repos.
 
+### Building a blind real-PR dataset
+
+The builder takes a versioned JSON manifest and upstream Git clones arranged as
+`<source-clones>/<owner>/<repo>`. Each case carries an opaque `id` and
+`source: { repo, base, head, pull? }` for the **bug-introducing change**, not the
+fix. For a bug case, also record the merged fix as
+`fix: { pull, base, head, mergedAt }`, the judge's `defects` on the introduction's
+head-side line numbers, and distinctive `leakMarkers` taken from the future fix.
+Controls instead have `kind: "control"`, an upstream pull number, and no defects.
+The top level is `{ version: 1, name, selectedAt, cases }`.
+
+```sh
+bun run --filter @recoder/server eval:real-pr blame <source-clone> <fix-sha>
+bun run --filter @recoder/server eval:real-pr build <manifest.json> <source-clones> <new-dataset-dir>
+bun run --filter @recoder/server eval:real-pr audit <dataset-dir> <case-id>
+```
+
+Blame is a candidate generator for lines replaced or removed by a fix. Verify
+that the blamed change introduced the labeled behavior; skip ambiguous cases
+and bugs that depend on other changes. Use full first-parent base/head SHAs,
+including the first parent of the merged fix. Choose clean controls by reading
+the diff, not by assuming every merged PR is clean. Do not include security fixes.
+
+The builder copies only the base and head trees and creates two deterministic
+local commits per case. Only the case's two synthetic refs and empty-discussion
+forge metadata are written. Upstream clones, source IDs, fix descriptions, and
+judge labels are not part of the model's checkout. Keep the manifest, labels,
+and reviewer captures private during benchmarking. Register each forge using
+an opaque case name. Use a fresh `RECODER_DATA_DIR` per case and set
+`RECODER_EVAL_BLIND=1` and `RECODER_REVIEWER_TOOLS=none`. Blind mode requires a
+local forge and skips PR context and intent history. It disables Devin's
+web/native tools and native subagents. Recoder's sandboxed verification and
+follow-ups still use the saved review settings; set `subagentCap: 0` only for an
+arm that should disable Recoder follow-ups.
+
+To check what the reviewer actually receives, use
+`RECODER_BENCHMARK_PROMPT_DIR=<private-empty-dir>` on the server for one case and pass
+that directory as the last argument to `eval:real-pr audit`. The audit dumps
+reviewer prompts, patch, snapshot inventory, and synthetic metadata, while
+checking for private markers in snapshots and prompts and rejecting unexpected
+Git objects, refs, or remotes. It does not guarantee that a public change was
+absent from the model's training data. Run it per case, not on a prompt directory
+shared with other cases.
+
+### Native reviewer and isolation probe
+
+In the Bubblewrap prototype, a minimal home could authenticate the CLI and
+list models. The Terra-high print session stopped during startup:
+`Failed to save org_id: Failed to rename temp file into place`. The CLI tried
+to persist its selected organization to a read-only config mount. It did not
+export usage. The ledger now charges its full $3 reservation. That session
+never ran the isolation checks.
+
+With a writable throwaway HOME, a Terra-high session ran the checks through its
+native exec tool. It read the head fixture, but `curl https://github.com`
+failed to resolve the host (exit 6), the private benchmark directory was absent
+(exit 2), and writing the head failed with a read-only filesystem error (exit
+1). Writing `/notes/notes.txt` succeeded (exit 0). These are tool observations
+in the exported session, not assertions from the model alone. This CLI build
+did not expose a dedicated local read tool in the probe; use its native shell
+for bounded file reads and searches.
+
+The default is tuned whole-PR native review. It needs Linux with working
+nested Bubblewrap namespaces and an authenticated Devin, Codex or Claude Code
+Review model. It uses one CLI session with no Recoder MCP, Specialist passes
+or independent verification; self-checked findings are marked unverified.
+If the harness or runtime is unsupported, the review fails explicitly. Set
+`RECODER_REVIEWER_MODE=current` to run the previous pipeline (including for the
+saved Current benchmark arm).
+
+The default native variant, `compact`, uses a 12,000-character hunk preview, a
+4 KiB output cap per shell command, and targeted reads. Unshown hunks remain
+available in `/diff`. Set `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the
+earlier noncompact whole-PR arm.
+
+For scoped experiments, use `RECODER_NATIVE_REVIEW_VARIANT=scoped` or
+`scoped-specialist`. Both group small changes and split larger files at hunk
+boundaries into at most four risk-ordered assignments. The Review model gives
+each assignment a focus and checks the resulting candidates before publication.
+The same-model variant uses the Review pick for each assignment;
+`scoped-specialist` uses the existing Specialist model and effort settings
+(`specialistModelId` and `specialistEffort`). The Specialist can select a different
+native-capable harness, e.g. Review `devin:gpt-6-1-terra-high` and Specialist
+`codex:gpt-6.1-terra` at `high` effort. An unset Specialist follows the Review
+pick. Each call is a separate isolated CLI session with no Recoder MCP or CLI
+delegation. The worker's `/diff` contains only its assigned hunks.
+
 ### Adjudications
+
+For a real-PR dataset built by `eval:real-pr`, adjudicate the unresolved
+published findings in one or more scored reports:
+
+```sh
+bun run --filter @recoder/server eval:adjudicate -- \
+  --dataset /private/dataset --sources /private/source-clones \
+  --out /private/adjudicated /private/current.json /private/native.json
+```
+
+The Terra-high judge sees bounded base and head excerpts, the reviewed diff,
+private labels and the private fix diff. The reviewers do not see these
+verdicts or fix data. Output reports are new files; the command does not edit
+the source reports or the dataset's human adjudications. It saves judge
+reasons per case under `verdicts/` and reuses completed cases on retry. Use the
+same shared spend ledger with a separate run tag for adjudication so these
+calls count against the experiment budget, not either reviewer's operating cost.
 
 The adjudications file has two kinds of entries:
 

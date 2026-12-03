@@ -9,6 +9,8 @@ import {
 } from '@recoder/shared';
 import { imageRefusal } from '../agents/registry';
 import { reviewImageUploads } from '../attachments/image-store';
+import { blindEval, reviewerTools } from '../env';
+import { emptyContext } from '../forge/context/gather';
 import {
 	closeReviewControl,
 	openReviewControl,
@@ -111,6 +113,10 @@ async function runTrackedReviewPipeline(reviewId: string, signal?: AbortSignal):
 		});
 
 		const provider = repo.provider ?? detectProvider(repo.url);
+
+		if (blindEval() && (provider !== 'local' || reviewerTools() !== 'none'))
+			throw new Error('Blind eval requires a local forge and RECODER_REVIEWER_TOOLS=none.');
+
 		const viewCmd = PULL_VIEW_COMMANDS[provider](review.prNumber);
 
 		emitReviewEvent(reviewId, {
@@ -126,7 +132,11 @@ async function runTrackedReviewPipeline(reviewId: string, signal?: AbortSignal):
 
 		baseRef = pr.base;
 		prBody = pr.body ?? '';
-		prContext = contextWithin(repo, review.prNumber, provider, analysis.signal);
+
+		prContext = blindEval()
+			? Promise.resolve(emptyContext())
+			: contextWithin(repo, review.prNumber, provider, analysis.signal);
+
 		await reviewDiffs.set(reviewId, diff);
 
 		review = await touch(reviewId, {
@@ -289,7 +299,7 @@ function cancelReason(signal: AbortSignal): string {
 	return signal.reason instanceof Error ? signal.reason.message : REVIEW_CANCELLED;
 }
 
-/** Every stage always runs, so an agent CLI that is signed out fails now, not after a long checkout. */
+/** Check only the CLIs the selected reviewer mode will use, before checkout. */
 async function assertAgentsSignedIn(): Promise<void> {
 	const signedOut = await signedOutAgent(stageConfigs());
 

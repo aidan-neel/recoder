@@ -79,6 +79,19 @@ test('an effort the model does not offer falls back to the model default', () =>
 	expect(configForOrchestrator().reasoningEffort).toBe('medium');
 });
 
+test('a CLI Specialist can use a different harness and effort from the locked Review pick', () => {
+	setReviewOverrides({
+		orchestratorModelId: 'devin:gpt-6-1-terra-high',
+		specialistModelId: 'codex:gpt-6.1-terra',
+		specialistEffort: 'high'
+	});
+
+	withLockedModels(() => {
+		expect(configForOrchestrator()).toMatchObject({ provider: 'devin', model: 'gpt-6-1-terra-high' });
+		expect(configForSubagent()).toMatchObject({ provider: 'codex', model: 'gpt-6.1-terra', reasoningEffort: 'high' });
+	});
+});
+
 test('a saved entry carries its reported context window, the user’s set window over it, else the default', () => {
 	const base = {
 		label: 'Sol',

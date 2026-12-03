@@ -43,13 +43,14 @@ export async function checkReviewModel(): Promise<DoctorCheck> {
 
 	if (unlisted) return unlisted;
 
-	const verifierNote = verifier.model === review.model ? '' : `; verifier model ${verifier.model}`;
+	const workerNote = worker ? `; worker model ${worker.model}` : '';
+	const verifierNote = verifier && verifier.model !== review.model ? `; verifier model ${verifier.model}` : '';
 
-	return passedCheck('review-model', `Review model ${review.model}; worker model ${worker.model}${verifierNote}.`);
+	return passedCheck('review-model', `Review model ${review.model}${workerNote}${verifierNote}.`);
 }
 
 /** Each stage's model, or the error of one on a provider switched off in Settings, which the check reports. */
-function stageModels(): readonly ModelConfig[] | ProviderSwitchedOffError {
+function stageModels(): ReturnType<typeof stageConfigs> | ProviderSwitchedOffError {
 	try {
 		return stageConfigs();
 	} catch (error) {

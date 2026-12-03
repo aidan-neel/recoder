@@ -32,6 +32,8 @@ const reviewerToolsSchema = z.preprocess(
 	z.enum(REVIEWER_TOOLS).optional()
 );
 
+const reviewerModeSchema = z.enum(['current', 'native']).default('native');
+
 /** An OAuth application's client id: public, so only its shape is checked. Blank means the forge is not set up. */
 const oauthClientIdSchema = z.preprocess(
 	(value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
@@ -93,6 +95,9 @@ const envSchema = z.object({
 	RECODER_COMMAND_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
 	RECODER_REVIEW_VARIANT: reviewVariantSchema,
 	RECODER_REVIEWER_TOOLS: reviewerToolsSchema,
+	RECODER_REVIEWER_MODE: reviewerModeSchema,
+	RECODER_NATIVE_REVIEW_VARIANT: z.enum(['compact', 'full', 'scoped', 'scoped-specialist']).default('compact'),
+	RECODER_EVAL_BLIND: z.enum(['0', '1']).optional(),
 	RECODER_GITHUB_CLIENT_ID: oauthClientIdSchema,
 	RECODER_GITLAB_CLIENT_ID: oauthClientIdSchema,
 	RECODER_GITHUB_CLIENT_SECRET: oauthClientSecretSchema,
@@ -108,6 +113,16 @@ const envSchema = z.object({
 export type Env = z.infer<typeof envSchema>;
 
 export const env: Env = envSchema.parse(process.env);
+
+/** Agent adapters may run with an environment other than the server's. */
+export function reviewerMode(environment: Record<string, string | undefined> = process.env) {
+	return reviewerModeSchema.parse(environment.RECODER_REVIEWER_MODE);
+}
+
+/** Blind benchmarks use only the sanitized local review snapshot, not forge or review history. */
+export function blindEval(environment: Record<string, string | undefined> = process.env): boolean {
+	return environment.RECODER_EVAL_BLIND === '1';
+}
 
 /** Binaries the command runner may execute (argv only, never a shell). */
 export const allowedCommands: Set<string> = new Set(

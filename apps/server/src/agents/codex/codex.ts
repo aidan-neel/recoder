@@ -9,11 +9,19 @@ import { promptText, systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, LineSplitter, streamCli } from '../cli-stream';
 import { writeImageFiles } from '../image-files';
 import { SessionCliAgent } from '../session-run';
-import type { AgentEvent, AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
+import type {
+	AgentEvent,
+	AgentModelSettings,
+	AgentRun,
+	AgentRunOptions,
+	AgentSetup,
+	NativeReviewCall
+} from '../contract';
 import { catalogWithoutSubagents, codexEffort, parseCodexModels } from './codex-models';
 import { CODEX_LOGIN, CodexReader } from './codex-output';
 import { CODEX_CLI, callArgs, codexEnv, codexHome } from './codex-process';
 import { CodexRun, imageArgs } from './codex-run';
+import { nativeCodexReview } from './codex-native-review';
 
 const INSTALL = 'npm install -g @openai/codex';
 
@@ -78,6 +86,12 @@ export class CodexAgent extends SessionCliAgent {
 	/** The picked effort when the model offers it, else the model's default. */
 	modelSettings(model: string, requested: ReasoningEffort | undefined): AgentModelSettings {
 		return { reasoningEffort: codexEffort(this.listed.get(model), requested) };
+	}
+
+	async nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		const path = this.requirePath();
+
+		return nativeCodexReview(this.env, path, await this.subagentFreeCatalog(path), call, parse);
 	}
 
 	/** A run in which Codex is the agent, with Recoder's tools over MCP. See {@link CodexRun}. */
