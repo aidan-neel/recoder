@@ -32,6 +32,8 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 		const { runReview } = await import('../run/run-review.js');
 		const { options } = parseReviewArgs(args, process.cwd(), 'program');
 
+		options.tuning.followReviewer = !config.specialist;
+
 		const review: ReviewReport = await runReview(
 			options,
 			(progress) => {
