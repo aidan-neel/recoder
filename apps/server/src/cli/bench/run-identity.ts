@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { agentById } from '../../agents/registry.js';
 import { judgeModel } from '../../eval/benchmark-scoring.js';
 import { captureIdentity } from '../../eval/identity-capture.js';
 import { withHash, UNKNOWN, type StageModel } from '../../eval/identity.js';
@@ -56,12 +57,23 @@ function stage({ model, provider, reasoningEffort, runtime, contextWindow }: Mod
 	};
 }
 
+async function agentVersion(provider: string): Promise<string | undefined> {
+	const agent = agentById(provider);
+
+	if (!agent) return undefined;
+
+	const status = await agent.quickStatus();
+
+	return status.installed ? (status.version ?? UNKNOWN) : 'not installed';
+}
+
 export async function captureBenchIdentity(
 	config: BenchConfig,
 	root: string,
 	labels: PrLabel[],
 	signal: AbortSignal,
-	readServer = serverIdentity
+	readServer = serverIdentity,
+	readAgent = agentVersion
 ) {
 	const { tuning, timeoutMs } = benchReviewOptions(config, root, config.cases[0]!);
 
@@ -74,6 +86,22 @@ export async function captureBenchIdentity(
 		const selected = new Set(config.cases);
 		const { maxFiles, maxDiffChars, maxFileChars } = effectiveReviewEnv();
 
+		const models = {
+			orchestrator: stage(configForOrchestrator()),
+			specialist: stage(configForSubagent()),
+			verifier: stage(configForVerifier())
+		};
+
+		const providers = new Set([...Object.values(models).map(({ provider }) => provider), judge.provider]);
+
+		const versions = await Promise.all(
+			[...providers].map(async (provider) => [provider, await readAgent(provider)] as const)
+		);
+
+		const agents = Object.fromEntries(
+			versions.filter((entry): entry is readonly [string, string] => entry[1] !== undefined)
+		);
+
 		const binary = isCompiledBinary() ? fileVersion(process.execPath) : undefined;
 
 		const captured = await captureIdentity({
@@ -82,11 +110,7 @@ export async function captureBenchIdentity(
 			taskSet: config.subset,
 			adjudications: {},
 			settings: {
-				resolvedModels: {
-					orchestrator: stage(configForOrchestrator()),
-					specialist: stage(configForSubagent()),
-					verifier: stage(configForVerifier())
-				},
+				resolvedModels: models,
 				limits: {
 					maxFiles,
 					maxDiffChars,
@@ -117,6 +141,7 @@ export async function captureBenchIdentity(
 		return withHash({
 			...fields,
 			code: binary ? { server: binary, harness: binary } : captured.code,
+			tools: { ...captured.tools, agents },
 			caches: binary
 				? Object.fromEntries(
 						Object.entries(captured.caches).map(([key, value]) => [key, value === UNKNOWN ? binary : value])

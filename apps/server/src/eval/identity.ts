@@ -94,7 +94,7 @@ export interface RunIdentity {
 	};
 	/** Each cache namespace with the version of its format: the server's, and the harness's `benchmark-judge`. */
 	caches: Record<string, string>;
-	tools: { bun: string; node: string; opencode: string };
+	tools: { bun: string; node: string; opencode: string; agents?: Record<string, string> };
 	tasks: TaskIdentity[];
 	/** The task set `tasks` came from: `full`, `only` for `--only`, or a `--set` name (`holdout` for the labels marked holdout); absent from identities older than recording it. */
 	taskSet?: string;
