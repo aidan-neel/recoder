@@ -153,8 +153,10 @@ bun run recoder bench run --dataset real-pr-curated --only case-001 \
 ```
 
 In interactive benchmark setup, choose **vLLM via OpenCode** for the reviewer or judge. To use an
-independent judge, pass its model ID instead. OpenCode sees the numbered diff but has no tools for
-this route. With execution enabled, Recoder can independently replay eligible non-security checks
+independent judge, pass its model ID instead. OpenCode has no tools on this route. Recoder sends
+the highest-priority hunks that fit the model's context window and lists omissions in the report.
+The per-model context setting overrides the window returned by vLLM (`max_model_len`); if neither
+is set, Recoder uses its default context window. With execution enabled, Recoder can independently replay eligible non-security checks
 in the isolated sandbox; shell commands do not get the model endpoint credentials. Reports record
 endpoint and model identity and token counts. Full dollar rates are unavailable for runs with unpriced
 vLLM calls; the cap still applies to metered paid calls.

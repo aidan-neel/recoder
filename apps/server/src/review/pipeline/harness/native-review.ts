@@ -15,7 +15,7 @@ import type { ReviewUnit } from '../units.js';
 import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
-import { nativePatch, nativePrompt } from './native-prompt.js';
+import { nativePatch, nativePrompt, vllmNativePrompt } from './native-prompt.js';
 import { checkNativeSandbox, NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { nativeRepros, verifyNativeRepro } from './native-verification.js';
@@ -92,6 +92,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	if (!patch.files.length) return completeReview(run, consolidate(run));
 
 	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
+	const vllm = config.vllm ? vllmNativePrompt(run, patch, lenses, execution, config.contextWindow) : null;
+
+	if (vllm?.omission) events?.onLog?.(vllm.omission);
 
 	const unit: ReviewUnit = {
 		id: 'native',
@@ -99,7 +102,16 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		reason: config.vllm
 			? 'OpenCode reviews the supplied numbered diff with tools disabled.'
 			: 'The reviewer CLI examines the changed hunks and checks its findings.',
-		scope: patch.files.map((file) => ({ path: file.path, hunkIds: file.hunks.map((hunk) => hunk.id) })),
+		scope: patch.files.flatMap((file) => {
+			const hunkIds = file.hunks.flatMap(({ id }) => {
+				if (!vllm || vllm.included.has(id)) return [id];
+				run.coverage.exclude(id, file.path, 'omitted to fit the vLLM context window');
+
+				return [];
+			});
+
+			return hunkIds.length || !vllm ? [{ path: file.path, hunkIds }] : [];
+		}),
 		lenses
 	};
 
@@ -124,7 +136,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			reasoningEffort: config.reasoningEffort,
 			checkout: revision.checkoutPath,
 			headSha: revision.headSha,
-			prompt: nativePrompt(run, patch, lenses, compact, undefined, execution, !config.vllm),
+			prompt: vllm?.prompt ?? nativePrompt(run, patch, lenses, compact, undefined, execution),
 			diff: patch.diff,
 			signal,
 			outputLimit: compact ? 4096 : undefined,
@@ -203,5 +215,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 	publishCoverage(run);
 
-	return completeReview(run, consolidate(run));
+	const result = completeReview(run, consolidate(run));
+
+	return vllm?.omission ? { ...result, summary: `${result.summary} ${vllm.omission}` } : result;
 }

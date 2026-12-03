@@ -6,6 +6,10 @@ const GPT_OSS = /gpt-oss/i;
 
 const GPT_OSS_EFFORTS: ReasoningEffort[] = ['low', 'medium', 'high'];
 
+export function vllmOutputTokens(contextWindow: number): number {
+	return Math.max(1, Math.min(8192, Math.floor(contextWindow / 4)));
+}
+
 export function vllmEndpointIdentity(baseUrl: string) {
 	const { origin, pathname } = new URL(baseUrl);
 

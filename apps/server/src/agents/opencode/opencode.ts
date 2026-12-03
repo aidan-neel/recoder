@@ -19,6 +19,7 @@ import { withFieldFallback } from '../../models/llm/request-fields';
 import { outOfUsage } from '../../models/out-of-usage';
 import { withUsageResources } from '../../models/usage-resources';
 import type { ChatOptions } from '../../models/llm/types';
+import { vllmOutputTokens } from '../../models/vllm/vllm-models';
 import type { AgentAdapter, AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
 import { childEnv } from '../cli-process';
 import { openCodeDataDir } from './opencode-credentials';
@@ -239,7 +240,7 @@ export class OpenCodeAgent implements AgentAdapter {
 						models: {
 							[model]: {
 								name: model,
-								...(contextWindow && { limit: { context: contextWindow, output: Math.min(8192, contextWindow) } }),
+								limit: { context: contextWindow, output: vllmOutputTokens(contextWindow) },
 								...(reasoningEffort && { variants: { [reasoningEffort]: { reasoningEffort } } })
 							}
 						}

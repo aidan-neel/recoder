@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { nativePatch } from '../../../../src/review/pipeline/harness/native-prompt';
+import { nativePatch, vllmNativePrompt } from '../../../../src/review/pipeline/harness/native-prompt';
 import { nativeScopes } from '../../../../src/review/pipeline/harness/native-scopes';
 import { buildInventory } from '../../../../src/review/pipeline/inventory';
 
@@ -31,4 +31,25 @@ test('small files share a native scope and a large file splits without losing th
 	expect(scopes.flatMap((scope) => nativePatch(inventory, scope).hunks.map(({ id }) => id))).toEqual(
 		patch.hunks.map(({ id }) => id)
 	);
+});
+
+test('vLLM keeps higher-risk hunks and reports what did not fit the model context', () => {
+	const inventory = buildInventory([file('README.md', [3500]), file('src/transactions.ts', [3500])].join('\n') + '\n');
+	const patch = nativePatch(inventory);
+	const contextWindow = 8192;
+
+	const { included, omission, prompt } = vllmNativePrompt(
+		{ inventory, input: { instructions: 'é'.repeat(5000) }, dismissals: [] },
+		patch,
+		[],
+		false,
+		contextWindow
+	);
+
+	expect([...included]).toEqual([patch.hunks[0]!.id]);
+	expect(prompt).toContain(patch.hunks[0]!.text);
+	expect(prompt).not.toContain(patch.hunks[1]!.text);
+	expect(omission).toBeTruthy();
+	expect(prompt).toContain(omission!);
+	expect(Buffer.byteLength(prompt)).toBeLessThan(contextWindow - 2048);
 });

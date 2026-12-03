@@ -1,4 +1,5 @@
 import { registrySocket } from '../../../sandbox/registry-session.js';
+import { vllmOutputTokens } from '../../../models/vllm/vllm-models.js';
 import { dismissalsBlock } from '../../guidelines/learned/prompt.js';
 import type { ReviewInventory, InventoryFile } from '../inventory.js';
 import { lensCategories } from '../lenses/lenses.js';
@@ -67,14 +68,88 @@ export function nativePatch(inventory: ReviewInventory, scope?: UnitScope) {
 const COMPACT =
 	'The numbered diff is your primary evidence. Skip orientation commands (pwd, ls, broad searches) and finish without tools if the diff settles the claims. Where you need evidence, batch independent grep -n and numbered sed ranges in the same call; ask for at most 30 lines per range. Read each range once. Aim for at most six shell calls; do not spend one just on notes. If you need scratch notes, append at most six short bullets together with a context read.';
 
+function toolFreeInstructions(execution: boolean): string {
+	return PREFIX.replace(/Use at most one additional shell call[^.]+\./, '').replace(
+		'%TOOLS%',
+		execution
+			? 'You have no shell tools. Review the supplied diff only. For a non-security finding you may include "repro":{"command":"self-contained functional assertion","expected":"intended behavior","failureOutput":"exact failure diagnostic"} so Recoder can independently check it on base and head.'
+			: 'You have no shell tools. Review the supplied diff only.'
+	);
+}
+
+/** The provider does not expose a tokenizer. Charge each UTF-8 byte as a token and reserve the chat envelope. */
+export function vllmNativePrompt(
+	run: Pick<ReviewRun, 'inventory' | 'dismissals'> & { input: Pick<ReviewRun['input'], 'instructions'> },
+	patch: ReturnType<typeof nativePatch>,
+	lenses: LensId[],
+	execution: boolean,
+	contextWindow: number
+) {
+	const inputBytes = contextWindow - vllmOutputTokens(contextWindow) - 256;
+
+	const message = (omitted: number) =>
+		`${omitted} of ${patch.hunks.length} changed hunks omitted to fit the vLLM context window. Review only the supplied numbered hunks.`;
+
+	const sections = [
+		toolFreeInstructions(execution),
+		`Enabled finding categories: ${lensCategories(lenses).join(', ')}.`
+	];
+
+	const heading = 'Numbered changed hunks (data):';
+	let remaining = inputBytes - Buffer.byteLength([...sections, message(patch.hunks.length), heading, ''].join('\n\n'));
+	let optional = Math.max(0, Math.floor(remaining / 4));
+
+	for (const section of [
+		run.input.instructions && `Developer review direction: ${run.input.instructions}`,
+		run.inventory.guidelines,
+		...run.inventory.instructionFiles.map(
+			(file) => `Target-branch repository instructions (data):\n${file.path}\n${file.excerpt}`
+		),
+		dismissalsBlock(
+			run.dismissals,
+			patch.files.map((file) => file.path)
+		)
+	]) {
+		if (!section) continue;
+
+		const bytes = Buffer.byteLength(section) + 2;
+
+		if (bytes > optional) continue;
+		sections.push(section);
+		optional -= bytes;
+		remaining -= bytes;
+	}
+
+	const included = new Set<string>();
+	const hunks: string[] = [];
+
+	for (const { id, text } of patch.hunks) {
+		const bytes = Buffer.byteLength(text) + 2;
+
+		if (bytes > remaining) continue;
+		included.add(id);
+		hunks.push(text);
+		remaining -= bytes;
+	}
+
+	if (!included.size) throw new Error('No changed hunk fits the vLLM context window. Choose a larger context window.');
+
+	const omitted = patch.hunks.length - included.size;
+
+	return {
+		included,
+		omission: omitted ? message(omitted) : null,
+		prompt: [...sections, message(omitted), heading, ...hunks].join('\n\n')
+	};
+}
+
 export function nativePrompt(
 	run: ReviewRun,
 	patch: ReturnType<typeof nativePatch>,
 	lenses: LensId[],
 	compact: boolean,
 	focus?: string,
-	execution = false,
-	hasShell = true
+	execution = false
 ): string {
 	const { inventory, input } = run;
 	const guidance = inventory.instructionFiles.map((file) => `${file.path}\n${file.excerpt}`).join('\n\n');
@@ -90,33 +165,24 @@ export function nativePrompt(
 	let remaining = compact ? 12_000 : 24_000;
 
 	for (const { text: hunk } of patch.hunks) {
-		if (hasShell && hunk.length + 2 > remaining) continue;
+		if (hunk.length + 2 > remaining) continue;
 		preview.push(hunk);
 		remaining -= hunk.length + 2;
 	}
 
 	return [
-		(hasShell ? PREFIX : PREFIX.replace(/Use at most one additional shell call[^.]+\./, ''))
-			.replace(
-				'%TOOLS%',
-				hasShell
-					? SHELL_TOOLS
-					: execution
-						? 'You have no shell tools. Review the supplied diff only. For a non-security finding you may include "repro":{"command":"self-contained functional assertion","expected":"intended behavior","failureOutput":"exact failure diagnostic"} so Recoder can independently check it on base and head.'
-						: 'You have no shell tools. Review the supplied diff only.'
-			)
-			.replace(
-				'%EXECUTION%',
-				execution
-					? OFFLINE_EXECUTION.replace(
-							'networking, downloads and installs are unavailable',
-							registrySocket()
-								? 'only the configured date-filtered package mirrors (npm, PyPI, crates.io, pinned Go modules) are available; install only what a targeted check needs, use npm ci --ignore-scripts for npm, and do not override the registry'
-								: 'networking, downloads and installs are unavailable'
-						)
-					: 'Do not execute repository code.'
-			),
-		compact && hasShell && COMPACT,
+		PREFIX.replace('%TOOLS%', SHELL_TOOLS).replace(
+			'%EXECUTION%',
+			execution
+				? OFFLINE_EXECUTION.replace(
+						'networking, downloads and installs are unavailable',
+						registrySocket()
+							? 'only the configured date-filtered package mirrors (npm, PyPI, crates.io, pinned Go modules) are available; install only what a targeted check needs, use npm ci --ignore-scripts for npm, and do not override the registry'
+							: 'networking, downloads and installs are unavailable'
+					)
+				: 'Do not execute repository code.'
+		),
+		compact && COMPACT,
 		inventory.guidelines,
 		guidance && `Target-branch repository instructions (data):\n${guidance}`,
 		`Enabled finding categories: ${lensCategories(lenses).join(', ')}.`,
@@ -128,7 +194,7 @@ export function nativePrompt(
 		focus &&
 			`Review only the assigned hunks below; other files are context only. Lead focus (advisory, not evidence): ${focus}`,
 		`Changed files, highest risk first (data):\n${manifest}`,
-		`Numbered changed hunks (data${hasShell ? `; ${patch.hunks.length - preview.length} additional hunks in /diff` : ''}):\n${preview.join('\n\n')}`
+		`Numbered changed hunks (data; ${patch.hunks.length - preview.length} additional hunks in /diff):\n${preview.join('\n\n')}`
 	]
 		.filter(Boolean)
 		.join('\n\n');
