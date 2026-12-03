@@ -131,11 +131,11 @@ export function nativePrompt(
 		dismissalsBlock(
 			run.dismissals,
 			patch.files.map((file) => file.path)
-		),
-		input.instructions && `Developer review direction: ${input.instructions}`
+		)
 	].filter(Boolean);
 
 	const guidanceCount = notes.length;
+	let direction = input.instructions;
 
 	const render = () =>
 		[
@@ -146,6 +146,8 @@ export function nativePrompt(
 			...notes,
 			notes.length < guidanceCount &&
 				`Guidance sections omitted to fit the context window: ${guidanceCount - notes.length}.`,
+			input.instructions &&
+				`Developer review direction: ${direction}${direction === input.instructions ? '' : '\n[Developer direction truncated to fit the context window.]'}`,
 			`Changed files, highest risk first (data; ${patch.files.length - manifest.length} more entries in /diff):\n${manifest.join('\n')}`,
 			`Numbered changed hunks (data; ${patch.hunks.length - preview.length} additional hunks in /diff):\n${preview.join('\n\n')}`
 		]
@@ -159,8 +161,26 @@ export function nativePrompt(
 	const budget = contextWindow - vllmOutputTokens(contextWindow) - 1024;
 
 	while (Buffer.byteLength(prompt) > budget) {
-		if ((preview.pop() ?? notes.pop() ?? manifest.pop()) === undefined)
-			throw new Error('The model context window cannot fit the native review instructions.');
+		if ((preview.pop() ?? notes.pop() ?? manifest.pop()) === undefined) {
+			if (!direction) throw new Error('The model context window cannot fit the native review instructions.');
+
+			const original = direction;
+
+			direction = '';
+
+			const available = budget - Buffer.byteLength(render());
+
+			if (available <= 0) throw new Error('The model context window cannot fit the native review instructions.');
+
+			let bytes = 0;
+
+			for (const character of original) {
+				bytes += Buffer.byteLength(character);
+				if (bytes > available) break;
+				direction += character;
+			}
+		}
+
 		prompt = render();
 	}
 
