@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,20 @@ import { benchmarkRollup } from '../../../src/eval/benchmark-rollup';
 import { withUsageResources } from '../../../src/models/usage-resources';
 import { checkNativeSandbox } from '../../../src/review/pipeline/harness/native-sandbox';
 import { fakeOpenCode } from '../../helpers/fake-opencode';
+
+const originalFetch = globalThis.fetch;
+
+beforeEach(() => {
+	globalThis.fetch = Object.assign(
+		(...args: Parameters<typeof fetch>) =>
+			String(args[0]) === 'https://models.dev/api.json' ? Promise.resolve(Response.json({})) : originalFetch(...args),
+		{ preconnect: originalFetch.preconnect }
+	);
+});
+
+afterEach(() => {
+	globalThis.fetch = originalFetch;
+});
 
 const sandboxAvailable = await checkNativeSandbox(new AbortController().signal).then(
 	() => true,

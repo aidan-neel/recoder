@@ -83,7 +83,7 @@ export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): 
 
 		const cost = row.catalogUsd ?? start.reserveUsd;
 
-		if (start.harness === 'vllm' || (start.harness === 'opencode' && start.reserveUsd === 0 && row.catalogUsd === null))
+		if (start.reserveUsd === 0 && row.catalogUsd === null && (start.harness === 'vllm' || start.harness === 'opencode'))
 			result.unpricedCalls = (result.unpricedCalls ?? 0) + 1;
 		if (row.tokens === null || row.catalogUsd === null) result.unknownCalls++;
 		if (row.catalogUsd === null) result.reservationChargesUsd += cost;

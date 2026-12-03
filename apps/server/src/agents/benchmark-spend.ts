@@ -137,8 +137,8 @@ export class BenchmarkSpend {
 		if (!path) return run(signal);
 
 		const { catalogModel } = this;
-		const unpriced = this.harness === 'vllm' || this.selfHosted;
-		const price = unpriced ? undefined : (await this.loadPrices())(catalogModel);
+		const price = (await this.loadPrices())(catalogModel);
+		const unpriced = !price && (this.harness === 'vllm' || this.selfHosted);
 		const capUsd = Number(this.env.RECODER_BENCHMARK_CAP_USD ?? DEFAULT_CAP_USD);
 		const minimum = Number(this.env.RECODER_BENCHMARK_RESERVATION_USD ?? this.env.RECODER_DEVIN_RESERVATION_USD ?? 3);
 
