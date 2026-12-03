@@ -33,12 +33,18 @@ test('small files share a native scope and a large file splits without losing th
 	);
 });
 
-test('vLLM keeps a hunk that only fits without optional guidance', () => {
+function constrainedVllm(extraBytes: number) {
 	const inventory = buildInventory(file('src/index.ts', [3500]) + '\n');
 	const patch = nativePatch(inventory);
-	const run = { inventory, input: { instructions: undefined }, dismissals: [] };
+	const run = { inventory, input: {}, dismissals: [] };
 	const unbounded = vllmNativePrompt(run, patch, [], false, 32768);
-	const contextWindow = 4 * Math.ceil((Buffer.byteLength(unbounded.prompt) + 256 + 120) / 3);
+	const contextWindow = 4 * Math.ceil((Buffer.byteLength(unbounded.prompt) + 256 + extraBytes) / 3);
+
+	return { inventory, patch, run, contextWindow };
+}
+
+test('vLLM keeps a hunk that only fits without optional guidance', () => {
+	const { inventory, patch, run, contextWindow } = constrainedVllm(120);
 
 	inventory.guidelines = 'Optional guideline. '.repeat(20);
 
@@ -51,11 +57,7 @@ test('vLLM keeps a hunk that only fits without optional guidance', () => {
 });
 
 test('vLLM fits the omission notice inside the input budget', () => {
-	const inventory = buildInventory(file('src/index.ts', [3500]) + '\n');
-	const patch = nativePatch(inventory);
-	const run = { inventory, input: {}, dismissals: [] };
-	const unbounded = vllmNativePrompt(run, patch, [], false, 32768);
-	const contextWindow = 4 * Math.ceil((Buffer.byteLength(unbounded.prompt) + 256 + 120) / 3);
+	const { inventory, patch, run, contextWindow } = constrainedVllm(120);
 
 	inventory.guidelines = 'a'.repeat(100);
 	inventory.instructionFiles.push({ path: 'AGENTS.md', excerpt: 'b'.repeat(500), truncated: false });
@@ -63,6 +65,18 @@ test('vLLM fits the omission notice inside the input budget', () => {
 	const { omission, prompt } = vllmNativePrompt(run, patch, [], false, contextWindow);
 
 	expect(omission).not.toBeNull();
+	expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual((contextWindow / 4) * 3 - 256);
+});
+
+test('vLLM keeps a lone hunk that fits with the actual notice for oversized guidance', () => {
+	const { inventory, patch, run, contextWindow } = constrainedVllm(70);
+
+	inventory.guidelines = 'a'.repeat(500);
+
+	const { omission, prompt } = vllmNativePrompt(run, patch, [], false, contextWindow);
+
+	expect(prompt).toContain(patch.hunks[0]!.text);
+	expect(omission).toContain('guidance sections: 1');
 	expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual((contextWindow / 4) * 3 - 256);
 });
 

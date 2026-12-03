@@ -132,15 +132,6 @@ export function vllmNativePrompt(
 	const blockBytes = (block: string) => Buffer.byteLength(block) + 2;
 	let remaining = inputBytes - Buffer.byteLength([...sections, heading].join('\n\n'));
 
-	const fullBytes = [...patch.hunks.map(({ text }) => text), ...moves.map(({ text }) => text), ...guidance].reduce(
-		(total, text) => total + blockBytes(text),
-		0
-	);
-
-	const maxOmission = contextOmission(patch.hunks.length, moves.length, guidance.length);
-
-	if (fullBytes > remaining && maxOmission) remaining -= blockBytes(maxOmission);
-
 	const take = <T>(items: T[], render: (item: T) => string) =>
 		items.filter((item) => {
 			const bytes = blockBytes(render(item));
@@ -154,16 +145,27 @@ export function vllmNativePrompt(
 	const hunks = take(patch.hunks, ({ text }) => text);
 	const fileChanges = take(moves, ({ text }) => text);
 
-	if (!hunks.length && !fileChanges.length)
-		throw new Error('No change fits the vLLM context window. Choose a larger context window.');
-
 	const notes = take(guidance, (note) => note);
 
-	const omission = contextOmission(
-		patch.hunks.length - hunks.length,
-		moves.length - fileChanges.length,
-		guidance.length - notes.length
-	);
+	const omissionForSelection = () =>
+		contextOmission(
+			patch.hunks.length - hunks.length,
+			moves.length - fileChanges.length,
+			guidance.length - notes.length
+		);
+
+	let omission = omissionForSelection();
+
+	while (omission && blockBytes(omission) > remaining) {
+		const dropped = notes.pop() ?? fileChanges.pop()?.text ?? hunks.pop()?.text;
+
+		if (dropped === undefined) break;
+		remaining += blockBytes(dropped);
+		omission = omissionForSelection();
+	}
+
+	if (!hunks.length && !fileChanges.length)
+		throw new Error('No change fits the vLLM context window. Choose a larger context window.');
 
 	return {
 		included: new Set(hunks.map(({ id }) => id)),
