@@ -42,9 +42,32 @@ test('vLLM keeps a hunk that only fits without optional guidance', () => {
 
 	inventory.guidelines = 'Optional guideline. '.repeat(20);
 
-	const { included } = vllmNativePrompt(run, patch, [], false, contextWindow);
+	const { included, omission, prompt } = vllmNativePrompt(run, patch, [], false, contextWindow);
 
 	expect([...included]).toEqual([patch.hunks[0]!.id]);
+	expect(omission).toContain('1 guidance sections');
+	expect(prompt).toContain(omission!);
+	expect(prompt).not.toContain(inventory.guidelines);
+});
+
+test('vLLM keeps all guidance that fits after the hunks even above the former fixed quota', () => {
+	const inventory = buildInventory(file('src/index.ts', [40]) + '\n');
+	const patch = nativePatch(inventory);
+	const instructions = 'Follow the project contract. '.repeat(85);
+
+	inventory.instructionFiles.push({ path: 'AGENTS.md', excerpt: 'Use the documented fallback.', truncated: false });
+
+	const { omission, prompt } = vllmNativePrompt(
+		{ inventory, input: { instructions }, dismissals: [] },
+		patch,
+		[],
+		false,
+		8192
+	);
+
+	expect(omission).toBeNull();
+	expect(prompt).toContain(instructions);
+	expect(prompt).toContain(inventory.instructionFiles[0]!.excerpt);
 });
 
 test('vLLM keeps higher-risk hunks and reports what did not fit the model context', () => {

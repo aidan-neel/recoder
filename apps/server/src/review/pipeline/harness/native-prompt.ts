@@ -77,7 +77,7 @@ function toolFreeInstructions(execution: boolean): string {
 	);
 }
 
-/** The provider does not expose a tokenizer. Charge each UTF-8 byte as a token and reserve the chat envelope. */
+/** Charge each UTF-8 byte as a token; reserve space for the chat envelope and any omission notice. */
 export function vllmNativePrompt(
 	run: Pick<ReviewRun, 'inventory' | 'dismissals'> & { input: Pick<ReviewRun['input'], 'instructions'> },
 	patch: ReturnType<typeof nativePatch>,
@@ -87,17 +87,39 @@ export function vllmNativePrompt(
 ) {
 	const inputBytes = contextWindow - vllmOutputTokens(contextWindow) - 256;
 
-	const message = (omitted: number) =>
-		`${omitted} of ${patch.hunks.length} changed hunks omitted to fit the vLLM context window. Review only the supplied numbered hunks.`;
-
 	const sections = [
 		toolFreeInstructions(execution),
-		`Enabled finding categories: ${lensCategories(lenses).join(', ')}.`
+		`Enabled finding categories: ${lensCategories(lenses).join(', ')}. Review only the supplied numbered hunks.`
 	];
 
 	const heading = 'Numbered changed hunks (data):';
-	let remaining = inputBytes - Buffer.byteLength([...sections, message(patch.hunks.length), heading, ''].join('\n\n'));
-	let optional = Math.max(0, Math.floor(remaining / 4));
+
+	const guidance = [
+		run.input.instructions && `Developer review direction: ${run.input.instructions}`,
+		run.inventory.guidelines,
+		...run.inventory.instructionFiles.map(
+			(file) => `Target-branch repository instructions (data):\n${file.path}\n${file.excerpt}`
+		),
+		dismissalsBlock(
+			run.dismissals,
+			patch.files.map((file) => file.path)
+		)
+	].filter((section): section is string => Boolean(section));
+
+	const join = (notes: string[], hunks: string[]) => [...sections, ...notes, heading, ...hunks].join('\n\n');
+	const complete = join(
+		guidance,
+		patch.hunks.map(({ text }) => text)
+	);
+
+	if (patch.hunks.length && Buffer.byteLength(complete) <= inputBytes) {
+		return { included: new Set(patch.hunks.map(({ id }) => id)), omission: null, prompt: complete };
+	}
+
+	const message = (hunks: number, notes: number) =>
+		`Omitted to fit the vLLM context window: ${hunks} changed hunks, ${notes} guidance sections.`;
+
+	let remaining = inputBytes - Buffer.byteLength(join([], []));
 	const included = new Set<string>();
 	const hunks: string[] = [];
 
@@ -112,34 +134,19 @@ export function vllmNativePrompt(
 
 	if (!included.size) throw new Error('No changed hunk fits the vLLM context window. Choose a larger context window.');
 
-	for (const section of [
-		run.input.instructions && `Developer review direction: ${run.input.instructions}`,
-		run.inventory.guidelines,
-		...run.inventory.instructionFiles.map(
-			(file) => `Target-branch repository instructions (data):\n${file.path}\n${file.excerpt}`
-		),
-		dismissalsBlock(
-			run.dismissals,
-			patch.files.map((file) => file.path)
-		)
-	]) {
-		if (!section) continue;
+	const notes: string[] = [];
 
+	for (const section of guidance) {
 		const bytes = Buffer.byteLength(section) + 2;
 
-		if (bytes > optional || bytes > remaining) continue;
-		sections.push(section);
-		optional -= bytes;
+		if (bytes > remaining) continue;
+		notes.push(section);
 		remaining -= bytes;
 	}
 
-	const omitted = patch.hunks.length - included.size;
+	const omission = message(patch.hunks.length - included.size, guidance.length - notes.length);
 
-	return {
-		included,
-		omission: omitted ? message(omitted) : null,
-		prompt: [...sections, message(omitted), heading, ...hunks].join('\n\n')
-	};
+	return { included, omission, prompt: join([...notes, omission], hunks) };
 }
 
 export function nativePrompt(
