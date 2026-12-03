@@ -4,7 +4,7 @@ import { privateCaseMarkers } from '../../eval/real-pr-audit.js';
 import { git } from '../../eval/real-pr-git.js';
 import { readRealPrManifest, type RealPrCase } from '../../eval/real-pr-manifest.js';
 import { withRegistry } from '../../sandbox/registry-session.js';
-import type { RegistryEgressEvent } from '../../sandbox/registry-egress.js';
+import type { RegistryEgressEvent, RegistryEgressPolicy } from '../../sandbox/registry-egress.js';
 import { goPackageBase } from '../../sandbox/registry-go.js';
 import { pythonPackageName } from '../../sandbox/registry-pypi.js';
 import { auditRegistryArchive, auditToolchainArchive } from './registry-archive-audit.js';
@@ -148,7 +148,8 @@ export async function withCaseNetwork<T>(
 	id: string,
 	folder: string,
 	onEvent: (event: RegistryEgressEvent) => void,
-	run: () => Promise<T>
+	run: () => Promise<T>,
+	detectLookup?: RegistryEgressPolicy['detectLookup']
 ): Promise<T> {
 	const { cases } = await readRealPrManifest(join(dataset, 'manifest.json'));
 	const entry = cases.find((item) => item.id === id);
@@ -169,6 +170,7 @@ export async function withCaseNetwork<T>(
 			...packages,
 			...(unreadable && { denyReason: 'Cannot identify reviewed packages: unreadable package.json' }),
 			auditMetadata: audit,
+			detectLookup,
 			async auditArtifact({ bytes, format, registry }) {
 				if (registry === 'toolchain') {
 					const overlap = Math.max(...privateCaseMarkers(entry).map((marker) => marker.length));

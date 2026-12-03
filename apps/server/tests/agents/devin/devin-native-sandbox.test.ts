@@ -233,8 +233,12 @@ test.skipIf(!supportsNestedBubblewrap() || !Bun.which('/usr/bin/socat') || !Bun.
 		const root = await mkdtemp(join(tmpdir(), 'registry-replay-test-'));
 		const service = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('outside') });
 		const urls: string[] = [];
+		const deniedLookups: string[] = [];
+		const blind = process.env.RECODER_EVAL_BLIND;
 
 		try {
+			process.env.RECODER_EVAL_BLIND = '1';
+
 			const git = gitFixture(root);
 
 			git('init');
@@ -250,8 +254,11 @@ test.skipIf(!supportsNestedBubblewrap() || !Bun.which('/usr/bin/socat') || !Bun.
 					cutoff: '2025-01-02T00:00:00Z',
 					reviewedPackages: [],
 					auditMetadata() {},
+					detectLookup: (target) => (target.includes('github.com') ? 'upstream-repository' : undefined),
 					async auditArtifact() {},
-					async log() {}
+					async log(event) {
+						if (event.lookup) deniedLookups.push(event.lookup);
+					}
 				},
 				() =>
 					runNativeCheck(
@@ -266,6 +273,8 @@ test.skipIf(!supportsNestedBubblewrap() || !Bun.which('/usr/bin/socat') || !Bun.
 							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}cargo/-/cargo-1.0.0.tgz"',
 							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}pypi/-/pypi-1.0.0.tgz"',
 							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}../forges/issues"',
+							'curl -sS -o /dev/null -w "%{http_code}" http://github.com/example/project',
+							'if curl -fsS https://github.com/example/project 2>/dev/null; then exit 43; fi',
 							`if curl -fSs http://127.0.0.1:${service.port}/ 2>/dev/null; then exit 42; fi`
 						].join('\n'),
 						signal
@@ -277,7 +286,8 @@ test.skipIf(!supportsNestedBubblewrap() || !Bun.which('/usr/bin/socat') || !Bun.
 				}
 			);
 
-			expect(result).toEqual({ code: 0, stdout: '403403200403403403', stderr: '' });
+			expect(result).toEqual({ code: 0, stdout: '403403200403403403403', stderr: '' });
+			expect(deniedLookups).toHaveLength(2);
 
 			expect(urls).toEqual([
 				'https://registry.npmjs.org/fixture',
@@ -286,6 +296,8 @@ test.skipIf(!supportsNestedBubblewrap() || !Bun.which('/usr/bin/socat') || !Bun.
 				'https://registry.npmjs.org/pypi'
 			]);
 		} finally {
+			if (blind === undefined) delete process.env.RECODER_EVAL_BLIND;
+			else process.env.RECODER_EVAL_BLIND = blind;
 			await service.stop(true);
 			await rm(root, { recursive: true, force: true });
 		}

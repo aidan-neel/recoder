@@ -49,6 +49,13 @@ test('lookup detection recognizes Git clone remotes with a .git suffix', () => {
 	expect(lookup('git clone git@github.com:example/charts.git-tools', 'command')).toBeUndefined();
 });
 
+test('egress classification detects forge authorities without mistaking URL path text for an authority', () => {
+	expect(lookup('api.github.com:443', 'egress')).toBe('upstream-repository');
+	expect(lookup('http://127.0.0.1:18765/', 'egress', 'raw.githubusercontent.com')).toBe('upstream-repository');
+	expect(lookup('http://127.0.0.1:18765/github.com/example/charts', 'egress')).toBeUndefined();
+	expect(lookup('http://github.com.example.test/example/charts', 'egress')).toBeUndefined();
+});
+
 test('native observation scans access requests but not shell output, file reads or assistant findings', () => {
 	const command = 'curl https://github.com/example/charts';
 	const hits: unknown[] = [];

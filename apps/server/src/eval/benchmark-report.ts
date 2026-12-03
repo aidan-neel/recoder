@@ -48,10 +48,7 @@ export type ScoredRun = RunRecord & {
 	identity?: string;
 	/** The judge that scored this run, which a resume keeps; `not recorded` as with `identity`. */
 	judge?: JudgeModel | typeof NOT_RECORDED;
-	/**
-	 * The models the run's review ran on, from its stored metrics; a resume keeps it and a replay reads it again.
-	 * Absent from reports older than recording it and when the server could not serve the metrics.
-	 */
+	/** Models from stored review metrics; resume retains them and replay reads them again. */
 	reviewer?: RunReviewer;
 	score: PrScore | null;
 	hiddenScore?: PrScore | null;
@@ -65,12 +62,14 @@ export type ScoredRun = RunRecord & {
 	labeled?: LabeledRun;
 	judgeError?: string;
 	lookup?: 'private-marker' | 'upstream-repository' | 'pull-number';
+	suspectedLookup?: ScoredRun['lookup'];
 };
 
 /** The model that matched findings to defects. Scores from different judges don't compare. */
 export interface JudgeModel {
 	model: string;
 	provider: string;
+	endpoint?: string;
 	effort: string | null;
 }
 

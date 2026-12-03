@@ -43,6 +43,8 @@ export function lookupDetector(entry: RealPrCase) {
 		'i'
 	);
 
+	const forge = /^(?:[\w-]+\.)*(?:github\.com|githubusercontent\.com|gitlab\.com|bitbucket\.org)\.?(?::\d+)?$/i;
+
 	const numbers = [entry.source.pull, entry.kind === 'bug' ? entry.fix.pull : undefined].filter(
 		(number) => number !== undefined
 	);
@@ -63,12 +65,15 @@ export function lookupDetector(entry: RealPrCase) {
 			.toLowerCase();
 
 		if (markers.some((marker) => text.includes(marker))) return 'private-marker' as const;
-		if (upstream.test(text) || (source !== 'egress' && text.split(/[^\w./-]+/).includes(repo)))
+		if (source !== 'egress' && (upstream.test(text) || text.split(/[^\w./-]+/).includes(repo)))
 			return 'upstream-repository' as const;
 		if (pull?.test(text)) return 'pull-number' as const;
 	};
 
-	return (raw: string, source: 'web' | 'command' | 'egress') => {
+	return (raw: string, source: 'web' | 'command' | 'egress', authority?: string) => {
+		if (source === 'egress' && [authority ?? '', URL.parse(raw)?.host ?? '', raw].some((host) => forge.test(host)))
+			return match(raw, source) ?? 'upstream-repository';
+
 		for (const request of source === 'command' ? accessArguments(raw) : [raw]) {
 			const hit = match(request, source);
 

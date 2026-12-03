@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NativeReviewCall } from '../../../agents/contract';
 import { observeReviewer } from '../../../agents/reviewer-observation.js';
+import { blindEval } from '../../../env.js';
 import {
+	benchmarkProxyEnv,
 	nativeNpmRegistry,
 	nativeRegistryListener,
 	nativeRegistryRelay,
@@ -96,7 +98,9 @@ function commandShell(
 					'--ro-bind',
 					nativeRegistrySocket,
 					nativeRegistrySocket,
-					...Object.entries(registryClientEnv).flatMap(([key, value]) => ['--setenv', key, value])
+					...Object.entries(blindEval() ? { ...registryClientEnv, ...benchmarkProxyEnv } : registryClientEnv).flatMap(
+						([key, value]) => ['--setenv', key, value]
+					)
 				]
 			: []),
 		'--chdir',

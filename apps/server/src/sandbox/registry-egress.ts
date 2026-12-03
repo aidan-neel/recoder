@@ -19,6 +19,7 @@ type Artifact = {
 };
 
 export interface RegistryEgressEvent {
+	lookup?: 'private-marker' | 'upstream-repository' | 'pull-number';
 	registry?: RegistryFamily;
 	package?: string;
 	version?: string;
@@ -36,6 +37,7 @@ export interface RegistryEgressPolicy {
 	denyReason?: string;
 	origin: string;
 	auditMetadata(text: string): void;
+	detectLookup?(target: string, authority: string): RegistryEgressEvent['lookup'];
 	auditArtifact(artifact: Artifact): Promise<void>;
 	log(event: RegistryEgressEvent): Promise<void>;
 }

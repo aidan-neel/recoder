@@ -29,9 +29,10 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 		const options = benchReviewOptions(config, root, id);
 		const detect = await caseLookupDetector(root, id);
 		let lookup: LookupReason | undefined;
+		let suspectedLookup: LookupReason | undefined;
 
-		const inspect = (...args: Parameters<typeof detect>) => {
-			lookup ??= detect(...args);
+		const inspect = (text: string, source: 'command' | 'web') => {
+			if (source === 'command') suspectedLookup ??= detect(text, source);
 		};
 
 		const reviewCase = () =>
@@ -64,24 +65,33 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 					id,
 					folder,
 					(network) => {
-						if (network.reason === 'Audit rejected request metadata') lookup ??= 'private-marker';
-						inspect(JSON.stringify(network), 'egress');
+						lookup ??= network.lookup;
 						writeStderrLine(JSON.stringify({ benchEvent: { network } }));
 					},
-					reviewCase
+					reviewCase,
+					(target, authority) => detect(target, 'egress', authority)
 				)
 			: await reviewCase();
 
 		if (review.outcome !== 'complete' && !lookup) throw new Error(review.error ?? review.summary);
 
-		await savePrivateJson(lookupFile, lookup ?? null);
+		await savePrivateJson(lookupFile, { lookup, suspectedLookup });
 		await savePrivateJson(stamp, process.env.RECODER_BENCH_IDENTITY ?? null);
 		await savePrivateJson(reviewFile, review);
 		event('Review saved', review.findings.length);
 	} else if (phase === 'score') {
 		const fileLookup = Bun.file(lookupFile);
-		const lookup = (await fileLookup.exists()) ? ((await fileLookup.json()) as LookupReason | null) : null;
+
+		const recorded: LookupReason | { lookup?: LookupReason; suspectedLookup?: LookupReason } | null =
+			(await fileLookup.exists()) ? await fileLookup.json() : null;
+
+		const lookup = typeof recorded === 'object' ? (recorded?.lookup ?? null) : null;
 		const result = await scoreCase(root, id, reviewFile, config, signal, () => event('Adjudicating'), lookup);
+
+		const suspectedLookup = typeof recorded === 'string' ? recorded : recorded?.suspectedLookup;
+
+		if (suspectedLookup) result.runs[0]!.suspectedLookup = suspectedLookup;
+
 		const file = Bun.file(stamp);
 		const identity = (await file.exists()) ? await file.json() : null;
 

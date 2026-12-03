@@ -119,6 +119,9 @@ a matching Go Index event by the cutoff; if the bounded lookup cannot prove avai
 Go uses existing `go.sum` checksums when present; direct repository access, automatic toolchain downloads, unpinned version
 discovery, and the public checksum database are not exposed. Other registries and the general web remain unavailable. Read each case's `egress.ndjson` for decisions
 and archive digests; the dashboard shows counts and recent decisions.
+An upstream or private lookup recorded by the proxy disqualifies the case without removing its cost.
+Matching shell command text is only reported as `suspectedLookup` and does not change the score.
+Direct network connections and DNS are blocked; clients that bypass the proxy leave no proxy record.
 Inside the execution shell, download an explicitly pinned toolchain archive from
 `${RECODER_TOOLCHAIN_MIRROR}<go|node|python|rust>/<version>.tar.gz`. The fixed catalog contains selected
 Linux x86-64 Go, Node, and standalone Rust distributions and Python source archives. It rejects unknown

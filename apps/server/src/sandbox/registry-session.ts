@@ -23,6 +23,14 @@ export const registryClientEnv = {
 	GOPROXY: `${origin}${GO_ROUTE}`,
 	RECODER_TOOLCHAIN_MIRROR: `${origin}${TOOLCHAIN_ROUTE}`
 };
+export const benchmarkProxyEnv = {
+	http_proxy: origin,
+	https_proxy: origin,
+	HTTP_PROXY: origin,
+	HTTPS_PROXY: origin,
+	no_proxy: '127.0.0.1,localhost',
+	NO_PROXY: '127.0.0.1,localhost'
+};
 export const registryCargoConfig = `[source.crates-io]\nreplace-with = "recoder"\n[source.recoder]\nregistry = "sparse+${origin}${CARGO_ROUTE}index/"\n`;
 export const nativeRegistrySocket = '/run/recoder-registry.sock';
 export const nativeRegistryRelay = '/usr/bin/socat';
@@ -44,8 +52,23 @@ export async function withRegistry<T>(
 	const npm = npmRegistryGateway(resolved, get);
 	const upstream = get ?? fetch;
 
-	const handler = (request: Request) => {
-		const url = new URL(request.url);
+	const handler = async (request: Request) => {
+		const host = request.headers.get('host') ?? '';
+		const lookup = policy.detectLookup?.(request.url, host);
+
+		if (lookup) {
+			await policy.log({ request: 'unsupported', allowed: false, lookup, reason: 'Upstream or private lookup denied' });
+
+			return new Response('Lookup denied', { status: 403 });
+		}
+
+		const url = URL.parse(request.url);
+
+		if (request.method === 'CONNECT' || url?.origin !== origin || (host && host !== url.host)) {
+			await policy.log({ request: 'unsupported', allowed: false, reason: 'External destination denied' });
+
+			return new Response('External destination denied', { status: 403 });
+		}
 
 		if (request.method !== 'GET' || url.search) return npm(request);
 		if (url.pathname.startsWith(PYPI_ROUTE))
