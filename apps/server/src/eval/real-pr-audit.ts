@@ -23,7 +23,7 @@ function checkHistory(repo: string) {
 	return { base, head, refs };
 }
 
-/** Dump the forge evidence plus the exact Recoder reviewer prompts, recorded before Devin starts. */
+/** Dump the forge evidence plus the exact Recoder reviewer prompts, recorded before the harness starts. */
 export async function auditRealPrCase(dataset: string, id: string, prompts?: string) {
 	const manifest = await readRealPrManifest(join(dataset, 'manifest.json'));
 	const entry = manifest.cases.find((candidate) => candidate.id === id);

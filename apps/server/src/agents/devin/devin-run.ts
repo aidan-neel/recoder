@@ -12,7 +12,8 @@ import { exitError, readExport, tokenUsage, type DevinExport } from './devin-out
 import { devinEnv, runConfig } from './devin-process';
 import { withDevinRetries } from './devin-retry';
 import { DevinSpend } from './devin-spend';
-import { retainDevinExport, retainReviewerPrompt } from './devin-artifacts';
+import { retainReviewerPrompt } from '../reviewer-artifacts';
+import { retainDevinExport } from './devin-artifacts';
 import { disabledDevinTools, mcpOnlyTools } from './devin-tools';
 
 type Env = Record<string, string | undefined>;
@@ -115,7 +116,7 @@ export class DevinRun extends SessionRun<RunFiles> {
 					await writeFile(this.files.prompt, prompt, { mode: 0o600 });
 
 					if (this.options.stage === 'reviewer' && blindEval(this.host.env))
-						await retainReviewerPrompt(prompt, this.host.env);
+						await retainReviewerPrompt(prompt, this.host.env, 'devin');
 
 					this.options.onEvent({ type: 'step-start' });
 					await rm(this.files.export, { force: true });

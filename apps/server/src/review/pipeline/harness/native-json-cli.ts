@@ -2,6 +2,7 @@ import type { TokenUsage } from '@recoder/shared';
 import { BenchmarkSpend } from '../../../agents/benchmark-spend';
 import { CLI_OUTPUT_CAP_BYTES, LineSplitter, streamCli, type CliExit } from '../../../agents/cli-stream';
 import type { NativeReviewCall } from '../../../agents/contract';
+import { retainReviewerPrompt } from '../../../agents/reviewer-artifacts';
 import { trackTokenCall, withTokenStage } from '../../../models/metrics';
 import type { openNativeSandbox } from './native-sandbox';
 
@@ -26,6 +27,8 @@ export async function runNativeJsonCli<T>(
 	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, session.harness));
 
 	try {
+		await retainReviewerPrompt(call.prompt + (session.stdin ? `\n\n${session.stdin}` : ''), env, session.harness);
+
 		const result = await meter.attempt(
 			call.signal,
 			async (signal) => {

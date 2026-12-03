@@ -148,8 +148,8 @@ web/native tools and native subagents. Recoder's sandboxed verification and
 follow-ups still use the saved review settings; set `subagentCap: 0` only for an
 arm that should disable Recoder follow-ups.
 
-To check what Devin actually receives as the reviewer, use
-`RECODER_DEVIN_PROMPT_DIR=<private-empty-dir>` on the server for one case and pass
+To check what the reviewer actually receives, use
+`RECODER_BENCHMARK_PROMPT_DIR=<private-empty-dir>` on the server for one case and pass
 that directory as the last argument to `eval:real-pr audit`. The audit dumps
 reviewer prompts, patch, snapshot inventory, and synthetic metadata, while
 checking for private markers in snapshots and prompts and rejecting unexpected
@@ -189,9 +189,12 @@ For scoped experiments, use `RECODER_NATIVE_REVIEW_VARIANT=scoped` or
 boundaries into at most four risk-ordered assignments. The Review model gives
 each assignment a focus and checks the resulting candidates before publication.
 The same-model variant uses the Review pick for each assignment;
-`scoped-specialist` uses the existing Specialist pick (which follows Review
-when unset). Each call is a separate isolated CLI session with no Recoder MCP
-or CLI delegation. The worker's `/diff` contains only its assigned hunks.
+`scoped-specialist` uses the existing Specialist model and effort settings
+(`specialistModelId` and `specialistEffort`). The Specialist can select a different
+native-capable harness, e.g. Review `devin:gpt-6-1-terra-high` and Specialist
+`codex:gpt-6.1-terra` at `high` effort. An unset Specialist follows the Review
+pick. Each call is a separate isolated CLI session with no Recoder MCP or CLI
+delegation. The worker's `/diff` contains only its assigned hunks.
 
 ### Adjudications
 

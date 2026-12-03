@@ -5,7 +5,8 @@ import type { PriceLookup } from '../../models/model-prices';
 import { openNativeSandbox } from '../../review/pipeline/harness/native-sandbox';
 import { CLI_OUTPUT_CAP_BYTES, streamCli } from '../cli-stream';
 import type { NativeReviewCall } from '../contract';
-import { retainDevinExport, retainReviewerPrompt } from './devin-artifacts';
+import { retainReviewerPrompt } from '../reviewer-artifacts';
+import { retainDevinExport } from './devin-artifacts';
 import { exitError, readExport, tokenUsage } from './devin-output';
 import { callConfig, devinDataHome, findDevin } from './devin-process';
 import { DevinSpend } from './devin-spend';
@@ -96,7 +97,7 @@ export async function nativeDevinReview<T>(
 	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, 'devin'));
 
 	try {
-		await retainReviewerPrompt(call.prompt, env);
+		await retainReviewerPrompt(call.prompt, env, 'devin');
 
 		const result = await spend.attempt(
 			call.signal,
