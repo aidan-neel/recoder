@@ -24,6 +24,7 @@ const configSchema = z.object({
 	datasetDigest: z.string().regex(/^[a-f0-9]{64}$/),
 	mode: z.enum(['native', 'scoped', 'scoped-specialist', 'current']),
 	execution: z.boolean().default(false),
+	network: z.boolean().optional(),
 	reviewer: model,
 	reviewerEffort: effort,
 	specialist: model.optional(),

@@ -2,6 +2,7 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { benchmarkLedger } from '../../eval/benchmark-ledger.js';
 import type { PrResult } from '../../eval/benchmark-report.js';
+import type { RegistryEgressEvent } from '../../sandbox/registry-egress.js';
 import type { ReportFinding, ReviewReport } from '../report/report.js';
 import { selfCommand } from '../self-command.js';
 import type { BenchConfig } from './run-state.js';
@@ -21,6 +22,7 @@ export interface BenchCase {
 	cost?: number;
 	events: string[];
 	result?: PrResult;
+	network?: { allowed: number; denied: number; recent: string[] };
 }
 
 export interface RunControl {
@@ -65,9 +67,31 @@ export async function restoreCases(directory: string, ids: string[], ledger: str
 
 			await refreshUsage(entry, ledger);
 
+			const egress = await readFile(join(directory, id, 'egress.ndjson'), 'utf8').catch(
+				(error: NodeJS.ErrnoException) => {
+					if (error.code === 'ENOENT') return '';
+					throw error;
+				}
+			);
+
+			for (const line of egress.trimEnd().split('\n').filter(Boolean)) recordNetwork(entry, JSON.parse(line));
+
 			return entry;
 		})
 	);
+}
+
+function recordNetwork(entry: BenchCase, event: RegistryEgressEvent) {
+	const network = (entry.network ??= { allowed: 0, denied: 0, recent: [] });
+	const status = event.allowed ? 'allowed' : 'denied';
+	const name = [event.package, event.version].filter(Boolean).join('@');
+
+	network[status]++;
+
+	network.recent = [
+		...network.recent.slice(-2),
+		cleanBenchText(`${status} · ${name || event.request} · ${event.reason}`)
+	];
 }
 
 async function refreshUsage(entry: BenchCase, ledger: string) {
@@ -120,11 +144,18 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 	let pending = '';
 
 	const log = async (line: string) => {
-		let event: { step: string; findings?: number } | undefined;
+		let event: { step?: string; findings?: number; network?: RegistryEgressEvent } | undefined;
 
 		try {
 			event = JSON.parse(line).benchEvent;
 		} catch {}
+
+		if (event?.network) {
+			recordNetwork(entry, event.network);
+			run.onChange(entry);
+
+			return;
+		}
 
 		const text = cleanBenchText(event?.step ?? line);
 

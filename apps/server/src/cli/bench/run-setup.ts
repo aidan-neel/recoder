@@ -159,6 +159,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 					{ value: true, label: 'Offline functional tests and verification' },
 					{ value: false, label: 'Read-only review' }
 				]))),
+		network: args.network,
 		reviewer,
 		reviewerEffort: args.reviewerEffort,
 		specialist,
@@ -185,6 +186,9 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 
 	const config = { ...requested, execution: benchExecution(requested.execution) };
 
+	if (config.network && !config.execution)
+		throw usageError('--network requires whole-PR native execution and is not available with RECODER_EXEC=off.');
+
 	for (const [role, model, native] of [
 		['Reviewer', config.reviewer, mode !== 'current'],
 		['Specialist', config.specialist, mode === 'scoped-specialist'],
@@ -210,7 +214,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 		const cases = config.cases.length;
 
 		writeStderrLine(
-			`  ${cases} cases · ${config.concurrency} at once · ${mode} · ${config.execution ? 'offline execution' : 'read-only'}`
+			`  ${cases} cases · ${config.concurrency} at once · ${mode} · ${config.network ? 'npm registry execution' : config.execution ? 'offline execution' : 'read-only'}`
 		);
 
 		writeStderrLine(

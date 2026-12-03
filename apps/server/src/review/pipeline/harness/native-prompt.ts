@@ -1,3 +1,4 @@
+import { registrySocket } from '../../../sandbox/registry-session.js';
 import { dismissalsBlock } from '../../guidelines/learned/prompt.js';
 import type { ReviewInventory, InventoryFile } from '../inventory.js';
 import { lensCategories } from '../lenses/lenses.js';
@@ -91,7 +92,17 @@ export function nativePrompt(
 	}
 
 	return [
-		PREFIX.replace('%EXECUTION%', execution ? OFFLINE_EXECUTION : 'Do not execute repository code.'),
+		PREFIX.replace(
+			'%EXECUTION%',
+			execution
+				? OFFLINE_EXECUTION.replace(
+						'networking, downloads and installs are unavailable',
+						registrySocket()
+							? 'only the configured date-filtered npm mirror is available; use npm ci --ignore-scripts only if needed and do not override the registry'
+							: 'networking, downloads and installs are unavailable'
+					)
+				: 'Do not execute repository code.'
+		),
 		compact && COMPACT,
 		inventory.guidelines,
 		guidance && `Target-branch repository instructions (data):\n${guidance}`,

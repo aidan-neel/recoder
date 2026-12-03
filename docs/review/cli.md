@@ -111,6 +111,10 @@ recoder bench run --resume /path/to/run-directory --yes
 ```
 
 Whole-PR native runs default to offline functional tests and verification; pass `--no-exec` for the read-only baseline. Case details show the verification steps.
+Pass `--network` for the experimental npm mirror on Linux with `socat`. It requires the original head date in the private
+manifest, denies the reviewed packages on both snapshots, and verifies downloaded archive integrity and private leak markers
+before serving a file. Other registries and the general web remain unavailable. Read each case's `egress.ndjson` for decisions
+and archive digests; the dashboard shows counts and recent decisions.
 The CLI shows the run directory in dashboard help and the `report.json` path when it stops. With `-p`, the final result includes the full summary, `report`, `complete`, and a `resume` command if any cases remain. Add `--compare /path/to/previous/report.json` for a compact comparison or `--verbose` for the full rollup. Keep the dataset and run directories private; reports contain judge labels.
 
 ## MCP server

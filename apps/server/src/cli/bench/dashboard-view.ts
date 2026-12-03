@@ -119,7 +119,14 @@ function row(surface: Surface, values: string[], columns: number[]) {
 		.join(' ');
 }
 
-function detailLines(surface: Surface, entry: BenchCase, now: number, height: number, expanded: boolean) {
+function detailLines(
+	surface: Surface,
+	entry: BenchCase,
+	now: number,
+	height: number,
+	expanded: boolean,
+	network?: boolean
+) {
 	const { paint, glyphs } = surface;
 	const phases = ['Understand', 'Review', 'Verify', 'Judge', 'Adjudicate'];
 
@@ -168,7 +175,16 @@ function detailLines(surface: Surface, entry: BenchCase, now: number, height: nu
 			? [paint.muted(`+ ${findings.length - shown.length} findings`)]
 			: []),
 		...(detailed ? [''] : []),
-		paint.strong('Network') + '  ' + paint.muted('Network off'),
+		paint.strong('Network') +
+			'  ' +
+			paint.muted(
+				entry.network
+					? `${entry.network.allowed} allowed · ${entry.network.denied} denied`
+					: network
+						? 'No registry requests yet'
+						: 'Network off'
+			),
+		...(detailed ? (entry.network?.recent ?? []).map((request) => paint.muted(request)) : []),
 		...(detailed ? [''] : []),
 		paint.strong('Activity · tools & commands')
 	];
@@ -280,7 +296,7 @@ export function dashboardView(opts: DashboardOptions) {
 			badge(config.mode),
 			badge(config.reviewer),
 			badge(config.execution ? 'Exec on' : 'Exec off', config.execution ? paint.pillOn : paint.pillOff),
-			badge('Network off', paint.pillOff)
+			config.network ? badge('Network npm', paint.pillOn) : badge('Network off', paint.pillOff)
 		].join(' '),
 		'',
 		...meterGrid(surface, [
@@ -317,7 +333,7 @@ export function dashboardView(opts: DashboardOptions) {
 			width,
 			entry
 				? [
-						...detailLines(surface, entry, now, height - (detail ? 3 : 2), detail),
+						...detailLines(surface, entry, now, height - (detail ? 3 : 2), detail, config.network),
 						...(detail ? [paint.muted(directory)] : [])
 					]
 				: [],

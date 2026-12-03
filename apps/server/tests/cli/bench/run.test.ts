@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseBenchRunArgs } from '../../../src/cli/bench/bench-run-args';
@@ -114,6 +114,16 @@ test('restores completed cases and queues cases without a saved result', async (
 
 	await mkdir(completed);
 
+	await writeFile(
+		join(completed, 'egress.ndjson'),
+		[
+			{ request: 'metadata', allowed: true, package: 'dep', reason: 'Filtered by publication date' },
+			{ request: 'artifact', allowed: false, package: 'dep', reason: 'Artifact leak audit failed' }
+		]
+			.map((event) => JSON.stringify(event))
+			.join('\n') + '\n'
+	);
+
 	await savePrivateJson(join(completed, 'result.json'), {
 		id: 'case-001',
 		runs: [{ score: { matched: [] }, findings: [] }]
@@ -124,7 +134,7 @@ test('restores completed cases and queues cases without a saved result', async (
 	expect(restored).toEqual(state);
 
 	expect(await restoreCases(directory, restored.config.cases, join(directory, 'usage.ndjson'))).toMatchObject([
-		{ id: 'case-001', status: 'done', findings: 0 },
+		{ id: 'case-001', status: 'done', findings: 0, network: { allowed: 1, denied: 1 } },
 		{ id: 'case-002', status: 'queued' }
 	]);
 });

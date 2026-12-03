@@ -145,6 +145,7 @@ const COMMAND_HELP: Record<Exclude<HelpTopic, 'main'>, CommandHelp> = {
 					],
 					['--concurrency <n> --budget-cap <usd>', 'Set parallel cases and the spend reservation cap'],
 					['--no-exec', 'Use the read-only native reviewer instead of offline functional tests'],
+					['--network', 'Allow only audited, date-filtered npm registry traffic during native execution'],
 					['--verbose', 'Include the full benchmark rollup in the final results'],
 					['--yes --compare <report.json>', 'Skip prompts and compare with a previous report']
 				]

@@ -1,7 +1,17 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { git, snapshotsContain } from './real-pr-git';
-import { readRealPrManifest } from './real-pr-manifest';
+import { readRealPrManifest, type RealPrCase } from './real-pr-manifest';
+
+export function privateCaseMarkers(entry: RealPrCase) {
+	return [
+		entry.source.base,
+		entry.source.head,
+		...(entry.kind === 'bug'
+			? [`github.com/${entry.source.repo}/pull/${entry.fix.pull}`, entry.fix.base, entry.fix.head, ...entry.leakMarkers]
+			: [])
+	];
+}
 
 function checkHistory(repo: string) {
 	const base = git(repo, ['rev-parse', 'refs/heads/main']);
@@ -51,13 +61,7 @@ export async function auditRealPrCase(dataset: string, id: string, prompts?: str
 	const dump = { case: id, history, metadata, trees, patch, messages, reviewerPrompts };
 	const exposed = [JSON.stringify(metadata), patch, messages, ...trees, ...reviewerPrompts].join('\n').toLowerCase();
 
-	const markers = [
-		entry.source.base,
-		entry.source.head,
-		...(entry.kind === 'bug'
-			? [`github.com/${entry.source.repo}/pull/${entry.fix.pull}`, entry.fix.base, entry.fix.head, ...entry.leakMarkers]
-			: [])
-	];
+	const markers = privateCaseMarkers(entry);
 
 	if (
 		markers.some((marker) => exposed.includes(marker.toLowerCase())) ||

@@ -2,6 +2,13 @@ import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NativeReviewCall } from '../../../agents/contract';
+import {
+	nativeNpmRegistry,
+	nativeRegistryListener,
+	nativeRegistryRelay,
+	nativeRegistrySocket,
+	registrySocket
+} from '../../../sandbox/registry-session.js';
 import { processOutput } from '../../../util/process.js';
 
 const BWRAP = '/usr/bin/bwrap';
@@ -52,11 +59,12 @@ function commandShell(
 	outputLimit: number | undefined,
 	cliBlocksNetwork: boolean | undefined,
 	execution: boolean,
-	toolchain: boolean
+	toolchain: boolean,
+	registry: boolean
 ): string {
 	const args = [
 		'--unshare-all',
-		...(cliBlocksNetwork ? ['--share-net'] : []),
+		...(cliBlocksNetwork && !registry ? ['--share-net'] : []),
 		'--die-with-parent',
 		'--clearenv',
 		...SYSTEM,
@@ -80,19 +88,55 @@ function commandShell(
 		'PATH',
 		toolchain ? '/tools/bin:/usr/bin:/bin' : '/usr/bin:/bin',
 		...(execution ? Object.entries(OFFLINE_ENV).flatMap(([key, value]) => ['--setenv', key, value]) : []),
+		...(registry
+			? [
+					'--ro-bind',
+					nativeRegistrySocket,
+					nativeRegistrySocket,
+					'--setenv',
+					'NPM_CONFIG_OFFLINE',
+					'false',
+					'--setenv',
+					'NPM_CONFIG_REGISTRY',
+					nativeNpmRegistry
+				]
+			: []),
 		'--chdir',
 		'/head',
 		'/bin/bash'
 	];
 
-	const bounded = outputLimit
-		? ` -c 'set -o pipefail; /bin/bash "$@" 2>&1 | { head -c ${outputLimit}; if [ "$(wc -c)" -gt 0 ]; then printf "\\n[output truncated; narrow the query]\\n"; fi; }' bash`
-		: '';
+	const wrap =
+		registry || outputLimit
+			? ' -c ' +
+				shellWord(
+					[
+						...(registry
+							? [
+									`${nativeRegistryRelay} ${nativeRegistryListener} UNIX-CONNECT:${nativeRegistrySocket} &`,
+									'relay=$!; trap \'kill "$relay" 2>/dev/null || :\' EXIT',
+									'for ((attempt=0; attempt<100; attempt++)); do',
+									`  if (:</dev/tcp/127.0.0.1/${new URL(nativeNpmRegistry).port}) 2>/dev/null; then break; fi`,
+									'  if ! kill -0 "$relay" 2>/dev/null; then exit 1; fi',
+									'  sleep 0.01',
+									'done',
+									'if ((attempt == 100)); then echo "Registry relay failed to start" >&2; exit 1; fi'
+								]
+							: []),
+						outputLimit
+							? `set -o pipefail; /bin/bash "$@" 2>&1 | { head -c ${outputLimit}; if [ "$(wc -c)" -gt 0 ]; then printf "\\n[output truncated; narrow the query]\\n"; fi; }`
+							: '/bin/bash "$@"'
+					].join('\n')
+				) +
+				' bash'
+			: '';
 
 	const timeout = execution ? '/usr/bin/timeout --kill-after=1s 20s ' : '';
 
-	return `#!/usr/bin/dash\nexec ${timeout}${BWRAP} ${args.join(' ')}${bounded} "$@"\n`;
+	return `#!/usr/bin/dash\nexec ${timeout}${BWRAP} ${args.join(' ')}${wrap} "$@"\n`;
 }
+
+const shellWord = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 const OFFLINE_ENV = {
 	GOTOOLCHAIN: 'local',
@@ -187,6 +231,7 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 		const sandboxHome = `/home/${options.name}`;
 		const executable = `/runtime/${options.name}`;
 		const execution = call.execution === true;
+		const registry = execution ? registrySocket() : undefined;
 		const toolchain = execution && process.env.RECODER_NATIVE_TOOLCHAIN_DIR;
 
 		await Promise.all([head, home, notes, output].map((path) => mkdir(path, { mode: 0o700 })));
@@ -200,7 +245,8 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 					call.outputLimit ?? (execution ? 4096 : undefined),
 					options.cliBlocksNetwork,
 					execution,
-					!!toolchain
+					!!toolchain,
+					!!registry
 				),
 				{ mode: 0o700 }
 			),
@@ -217,6 +263,7 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 			'--share-net',
 			'--die-with-parent',
 			...SYSTEM,
+			...(registry ? ['--ro-bind', registry, nativeRegistrySocket] : []),
 			...(toolchain ? ['--ro-bind', await realpath(toolchain), '/tools'] : []),
 			'--ro-bind',
 			'/etc/ssl',

@@ -3,6 +3,7 @@ import { agentById } from '../../../agents/registry.js';
 import { env } from '../../../env.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import { configForOrchestrator } from '../../../models/models.js';
+import { registrySocket } from '../../../sandbox/registry-session.js';
 import { reviewPausePoint } from '../../session/review-control.js';
 import { LENSES } from '../lenses/lenses.js';
 import { publishHeldBack } from '../consolidate.js';
@@ -50,7 +51,10 @@ export async function runNativeReview(run: ReviewRun) {
 	run.execReason = execution ? null : 'Repository commands are limited to an isolated read-only checkout.';
 
 	events?.onLog?.(
-		run.execReason ?? 'Targeted functional tests can run offline in a writable sandbox copy of the head.'
+		run.execReason ??
+			(registrySocket()
+				? 'Targeted functional tests can use the date-filtered npm mirror in the writable sandbox.'
+				: 'Targeted functional tests can run offline in a writable sandbox copy of the head.')
 	);
 
 	await understandChanges(run, true);

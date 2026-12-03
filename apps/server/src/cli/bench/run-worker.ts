@@ -5,6 +5,7 @@ import { EXIT } from '../exit.js';
 import { abortOnSignal } from '../signals/abort-on-signal.js';
 import { writeStderrLine } from '../output/streams.js';
 import type { ReviewReport } from '../report/report.js';
+import { withCaseNetwork } from './case-network.js';
 import { readBenchState, savePrivateJson } from './run-state.js';
 import { scoreCase } from './score-case.js';
 
@@ -34,26 +35,37 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 
 		options.tuning.followReviewer = !config.specialist;
 
-		const review: ReviewReport = await runReview(
-			options,
-			(progress) => {
-				switch (progress.type) {
-					case 'stage':
-						event(progress.stage);
-						break;
-					case 'log':
-						event(progress.message);
-						break;
-					case 'assignment':
-						event(progress.assignment.currentOperation ?? progress.assignment.title);
-						break;
-					case 'candidates':
-						event('Candidates reported', progress.count);
-						break;
-				}
-			},
-			signal
-		);
+		const reviewCase = () =>
+			runReview(
+				options,
+				(progress) => {
+					switch (progress.type) {
+						case 'stage':
+							event(progress.stage);
+							break;
+						case 'log':
+							event(progress.message);
+							break;
+						case 'assignment':
+							event(progress.assignment.currentOperation ?? progress.assignment.title);
+							break;
+						case 'candidates':
+							event('Candidates reported', progress.count);
+							break;
+					}
+				},
+				signal
+			);
+
+		const review: ReviewReport = config.network
+			? await withCaseNetwork(
+					root,
+					id,
+					folder,
+					(network) => writeStderrLine(JSON.stringify({ benchEvent: { network } })),
+					reviewCase
+				)
+			: await reviewCase();
 
 		if (review.outcome !== 'complete') throw new Error(review.error ?? review.summary);
 

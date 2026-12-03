@@ -6,6 +6,7 @@ import { ClaudeCodeAgent } from '../../../src/agents/claude-code/claude-code';
 import { CodexAgent } from '../../../src/agents/codex/codex';
 import { openDevinNativeSandbox } from '../../../src/agents/devin/devin-native-review';
 import { openNativeSandbox, runNativeCheck } from '../../../src/review/pipeline/harness/native-sandbox';
+import { withRegistry } from '../../../src/sandbox/registry-session';
 import { clearAllCaches } from '../../../src/util/ttl-cache';
 
 /** The runner must allow Bubblewrap to create another namespace from inside the outer sandbox. */
@@ -221,6 +222,60 @@ test.skipIf(!supportsNestedBubblewrap())(
 			expect(await runNativeCheck(root, base, command, signal)).toEqual({ code: 0, stdout: '', stderr: '' });
 			expect(await Bun.file(join(root, 'input')).text()).toBe('head');
 		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}
+);
+
+test.skipIf(!supportsNestedBubblewrap() || !Bun.which('/usr/bin/socat') || !Bun.which('/usr/bin/curl'))(
+	'functional execution can reach only the isolated registry relay, not host TCP services',
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), 'registry-replay-test-'));
+		const service = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('outside') });
+		const urls: string[] = [];
+
+		try {
+			const git = gitFixture(root);
+
+			git('init');
+			await writeFile(join(root, 'input'), 'fixture');
+			git('add', 'input');
+			git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture');
+
+			const sha = git('rev-parse', 'HEAD');
+			const signal = AbortSignal.timeout(10_000);
+
+			const result = await withRegistry(
+				{
+					cutoff: '2025-01-02T00:00:00Z',
+					reviewedPackages: [],
+					auditMetadata() {},
+					async auditArtifact() {},
+					async log() {}
+				},
+				() =>
+					runNativeCheck(
+						root,
+						sha,
+						[
+							'set -e',
+							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}fixture"',
+							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}../forges/issues"',
+							`if curl -fSs http://127.0.0.1:${service.port}/ 2>/dev/null; then exit 42; fi`
+						].join('\n'),
+						signal
+					),
+				async (url) => {
+					urls.push(url);
+
+					return Response.json({ name: 'fixture', time: {}, versions: {} });
+				}
+			);
+
+			expect(result).toEqual({ code: 0, stdout: '403403', stderr: '' });
+			expect(urls).toEqual(['https://registry.npmjs.org/fixture']);
+		} finally {
+			await service.stop(true);
 			await rm(root, { recursive: true, force: true });
 		}
 	}
