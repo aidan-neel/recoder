@@ -40,6 +40,7 @@ interface CaseRun {
 	control: RunControl;
 	ledger: string;
 	identity: string;
+	prices: string;
 	onChange: (entry: BenchCase) => void;
 }
 
@@ -134,7 +135,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 	const child = Bun.spawn([...selfCommand(Bun.main), '--bench-worker', phase, directory, run.dataset, id], {
 		cwd: folder,
 		env,
-		stdin: 'ignore',
+		stdin: new Blob([run.prices]),
 		stdout: 'ignore',
 		stderr: 'pipe',
 		signal: control.signal

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ModelCost } from '@recoder/shared';
 import { modelsDevCatalog, modelsDevCost } from './model-providers';
 
@@ -40,6 +41,10 @@ function normalizeModelId(id: string): string {
  * input and an output price is left out.
  */
 export function priceLookupFrom(body: unknown): PriceLookup {
+	return lookupIn(priceIndexFrom(body));
+}
+
+function priceIndexFrom(body: unknown): Map<string, ModelCost> {
 	const providers = body && typeof body === 'object' ? Object.entries(body as Record<string, unknown>) : [];
 
 	const rank = (id: string) => {
@@ -61,32 +66,55 @@ export function priceLookupFrom(body: unknown): PriceLookup {
 		}
 	}
 
+	return prices;
+}
+
+function lookupIn(prices: ReadonlyMap<string, ModelCost>): PriceLookup {
 	return (model) => prices.get(normalizeModelId(model)) ?? null;
 }
 
-/** The catalog object changes when its cache refreshes, so the derived index lives exactly as long as its source. */
-const priceIndexes = new WeakMap<object, PriceLookup>();
+const priceIndexes = new WeakMap<object, { prices: Map<string, ModelCost>; lookup: PriceLookup }>();
+const benchmarkLookup = new AsyncLocalStorage<PriceLookup>();
+let benchmarkSnapshot: Promise<string> | undefined;
+
+/** One price index for every worker started by this benchmark process, including on an offline host. */
+export function benchmarkPriceSnapshot(): Promise<string> {
+	return (benchmarkSnapshot ??= loadPriceIndex().then((index) => JSON.stringify(index ? [...index.prices] : [])));
+}
+
+/** Use the controller's catalog snapshot without fetching, even when the snapshot has no prices. */
+export function withBenchmarkPrices<T>(snapshot: string, run: () => T): T {
+	const prices = new Map<string, ModelCost>(JSON.parse(snapshot));
+
+	return benchmarkLookup.run(lookupIn(prices), run);
+}
 
 /**
  * The prices from models.dev, cached for an hour with the hosted catalogs. When models.dev cannot be reached every
  * model is unpriced, so a report shows its token counts with no cost instead of failing.
  */
 export async function loadPriceLookup(): Promise<PriceLookup> {
+	return benchmarkLookup.getStore() ?? (await loadPriceIndex())?.lookup ?? (() => null);
+}
+
+async function loadPriceIndex() {
 	try {
 		const catalog = await modelsDevCatalog();
 		const object = catalog && typeof catalog === 'object' ? catalog : {};
-		let lookup = priceIndexes.get(object);
+		let index = priceIndexes.get(object);
 
-		if (!lookup) {
-			lookup = priceLookupFrom(catalog);
-			priceIndexes.set(object, lookup);
+		if (!index) {
+			const prices = priceIndexFrom(catalog);
+
+			index = { prices, lookup: lookupIn(prices) };
+			priceIndexes.set(object, index);
 		}
 
-		return lookup;
+		return index;
 	} catch (error) {
 		console.warn('[usage] could not load model prices', error instanceof Error ? error.message : error);
 
-		return () => null;
+		return null;
 	}
 }
 

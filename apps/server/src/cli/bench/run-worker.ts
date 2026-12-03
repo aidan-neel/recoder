@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { withReviewerObservation } from '../../agents/reviewer-observation.js';
+import { withBenchmarkPrices } from '../../models/model-prices.js';
 import { EXIT } from '../exit.js';
 import { abortOnSignal } from '../signals/abort-on-signal.js';
 import { writeStderrLine } from '../output/streams.js';
@@ -12,6 +13,10 @@ import { readBenchState, savePrivateJson } from './run-state.js';
 import { scoreCase } from './score-case.js';
 
 export async function runBenchWorker(phase: string, directory: string, root: string, id: string) {
+	return withBenchmarkPrices(await Bun.stdin.text(), () => runCase(phase, directory, root, id));
+}
+
+async function runCase(phase: string, directory: string, root: string, id: string) {
 	const signal = abortOnSignal();
 	const { config } = await readBenchState(directory);
 

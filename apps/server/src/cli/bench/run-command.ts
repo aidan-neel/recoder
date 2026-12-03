@@ -9,6 +9,7 @@ import { runIdentities } from '../../eval/benchmark-reuse.js';
 import { benchmarkSummary } from '../../eval/benchmark-score.js';
 import { compareReports } from '../../eval/compare.js';
 import { readLabels } from '../../eval/task-set.js';
+import { benchmarkPriceSnapshot } from '../../models/model-prices.js';
 import { EXIT } from '../exit.js';
 import { printResult } from '../output/print-result.js';
 import { writeStderrLine } from '../output/streams.js';
@@ -52,6 +53,7 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 		const controller = new AbortController();
 		const signal = AbortSignal.any([abortOnSignal(), controller.signal]);
 		const identity = await captureBenchIdentity(config, dataset.path, labels, signal);
+		const prices = entries.some((entry) => !entry.result) ? await benchmarkPriceSnapshot() : '[]';
 		const control: RunControl = { signal, paused: false, draining: false };
 		const subscriptions = watchSubscriptions(config, ledger, () => entries.filter((entry) => entry.result).length);
 		const resume = `recoder bench run --resume ${JSON.stringify(directory)}`;
@@ -86,6 +88,7 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 					control,
 					ledger,
 					identity: identity.hash,
+					prices,
 					onChange: (entry) => {
 						shown.update(entry);
 						subscriptions.update();
