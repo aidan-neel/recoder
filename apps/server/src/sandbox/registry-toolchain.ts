@@ -25,7 +25,7 @@ export function toolchainGateway(policy: RegistryEgressPolicy, request: URL, get
 				const response = await get(release.url, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
 
 				return {
-					bytes: await limited(response, 256 * 1024 * 1024),
+					bytes: await limited(response, (name === 'rust' ? 352 : 256) * 1024 * 1024),
 					digest: release.digest,
 					format: 'gzip',
 					version
