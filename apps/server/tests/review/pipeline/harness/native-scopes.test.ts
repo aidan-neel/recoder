@@ -45,9 +45,40 @@ test('vLLM keeps a hunk that only fits without optional guidance', () => {
 	const { included, omission, prompt } = vllmNativePrompt(run, patch, [], false, contextWindow);
 
 	expect([...included]).toEqual([patch.hunks[0]!.id]);
-	expect(omission).toContain('1 guidance sections');
+	expect(omission).toContain('guidance sections: 1');
 	expect(prompt).toContain(omission!);
 	expect(prompt).not.toContain(inventory.guidelines);
+});
+
+test('vLLM reviews paths in a pure rename or copy without requiring text hunks', () => {
+	const inventory = buildInventory(
+		[
+			'diff --git a/src/old.ts b/src/moved.ts',
+			'similarity index 100%',
+			'rename from src/old.ts',
+			'rename to src/moved.ts',
+			'diff --git a/src/shared.ts b/src/duplicated.ts',
+			'similarity index 100%',
+			'copy from src/shared.ts',
+			'copy to src/duplicated.ts'
+		].join('\n') + '\n'
+	);
+
+	const patch = nativePatch(inventory);
+
+	const { included, includedFiles, omission, prompt } = vllmNativePrompt(
+		{ inventory, input: {}, dismissals: [] },
+		patch,
+		[],
+		false,
+		8192
+	);
+
+	expect(included.size).toBe(0);
+	expect(includedFiles).toEqual(new Set(['src/moved.ts', 'src/duplicated.ts']));
+	expect(omission).toBeNull();
+	expect(prompt).toContain('renamed "src/old.ts" → "src/moved.ts"');
+	expect(prompt).toContain('copied "src/shared.ts" → "src/duplicated.ts"');
 });
 
 test('vLLM keeps all guidance that fits after the hunks even above the former fixed quota', () => {

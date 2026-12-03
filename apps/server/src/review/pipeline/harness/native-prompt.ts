@@ -87,12 +87,23 @@ export function vllmNativePrompt(
 ) {
 	const inputBytes = contextWindow - vllmOutputTokens(contextWindow) - 256;
 
+	const moves = patch.files.flatMap(({ path, oldPath, status, hunks }) =>
+		!hunks.length && oldPath && (status === 'renamed' || status === 'copied')
+			? [{ path, text: `FILE CHANGE ${status} ${JSON.stringify(oldPath)} → ${JSON.stringify(path)}` }]
+			: []
+	);
+
 	const sections = [
 		toolFreeInstructions(execution),
-		`Enabled finding categories: ${lensCategories(lenses).join(', ')}. Review only the supplied numbered hunks.`
+		`Enabled finding categories: ${lensCategories(lenses).join(', ')}. Review only the supplied changes.`,
+		...(moves.length
+			? [
+					'For a file-only rename or copy, use the destination path at line 1 and explain the behavior change in moveReason.'
+				]
+			: [])
 	];
 
-	const heading = 'Numbered changed hunks (data):';
+	const heading = 'Numbered hunks and file changes (data):';
 
 	const guidance = [
 		run.input.instructions && `Developer review direction: ${run.input.instructions}`,
@@ -106,47 +117,48 @@ export function vllmNativePrompt(
 		)
 	].filter((section): section is string => Boolean(section));
 
-	const join = (notes: string[], hunks: string[]) => [...sections, ...notes, heading, ...hunks].join('\n\n');
-	const complete = join(
-		guidance,
-		patch.hunks.map(({ text }) => text)
-	);
+	let remaining = inputBytes - Buffer.byteLength([...sections, heading].join('\n\n'));
 
-	if (patch.hunks.length && Buffer.byteLength(complete) <= inputBytes) {
-		return { included: new Set(patch.hunks.map(({ id }) => id)), omission: null, prompt: complete };
-	}
+	const take = <T>(items: T[], render: (item: T) => string) =>
+		items.filter((item) => {
+			const bytes = Buffer.byteLength(render(item)) + 2;
 
-	const message = (hunks: number, notes: number) =>
-		`Omitted to fit the vLLM context window: ${hunks} changed hunks, ${notes} guidance sections.`;
+			if (bytes > remaining) return false;
+			remaining -= bytes;
 
-	let remaining = inputBytes - Buffer.byteLength(join([], []));
-	const included = new Set<string>();
-	const hunks: string[] = [];
+			return true;
+		});
 
-	for (const { id, text } of patch.hunks) {
-		const bytes = Buffer.byteLength(text) + 2;
+	const hunks = take(patch.hunks, ({ text }) => text);
+	const fileChanges = take(moves, ({ text }) => text);
 
-		if (bytes > remaining) continue;
-		included.add(id);
-		hunks.push(text);
-		remaining -= bytes;
-	}
+	if (!hunks.length && !fileChanges.length)
+		throw new Error('No change fits the vLLM context window. Choose a larger context window.');
 
-	if (!included.size) throw new Error('No changed hunk fits the vLLM context window. Choose a larger context window.');
+	const notes = take(guidance, (note) => note);
 
-	const notes: string[] = [];
+	const omitted = [
+		['changed hunks', patch.hunks.length - hunks.length],
+		['file changes', moves.length - fileChanges.length],
+		['guidance sections', guidance.length - notes.length]
+	] as const;
 
-	for (const section of guidance) {
-		const bytes = Buffer.byteLength(section) + 2;
+	const counts = omitted.filter(([, count]) => count > 0).map(([label, count]) => `${label}: ${count}`);
+	const omission = counts.length ? `Omitted to fit the vLLM context window (${counts.join(', ')}).` : null;
 
-		if (bytes > remaining) continue;
-		notes.push(section);
-		remaining -= bytes;
-	}
-
-	const omission = message(patch.hunks.length - included.size, guidance.length - notes.length);
-
-	return { included, omission, prompt: join([...notes, omission], hunks) };
+	return {
+		included: new Set(hunks.map(({ id }) => id)),
+		includedFiles: new Set(fileChanges.map(({ path }) => path)),
+		omission,
+		prompt: [
+			...sections,
+			...notes,
+			...(omission ? [omission] : []),
+			heading,
+			...hunks.map(({ text }) => text),
+			...fileChanges.map(({ text }) => text)
+		].join('\n\n')
+	};
 }
 
 export function nativePrompt(

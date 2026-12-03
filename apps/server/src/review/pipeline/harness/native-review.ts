@@ -110,7 +110,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				return [];
 			});
 
-			return hunkIds.length || !vllm ? [{ path: file.path, hunkIds }] : [];
+			return hunkIds.length || !vllm || vllm.includedFiles.has(file.path) ? [{ path: file.path, hunkIds }] : [];
 		}),
 		lenses
 	};
