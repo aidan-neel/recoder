@@ -234,6 +234,13 @@ export function compareReports(
 			notes
 		};
 
+	if (options.requireIdentity && [a, b].some(({ report }) => report.prs.some(({ runs }) => !runs.length)))
+		return {
+			comparable: false,
+			lines: ['Comparison refused: one or both benchmark reports have unattempted cases. Resume the run first.'],
+			notes
+		};
+
 	lines.push(
 		...[a!, b!].map(
 			({ path, report }, index) =>

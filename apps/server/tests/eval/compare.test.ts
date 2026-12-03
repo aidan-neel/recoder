@@ -35,6 +35,19 @@ test('strict benchmark comparison refuses deltas for a report without experiment
 	expect(result.lines.join('\n')).toContain('lack an experiment identity');
 });
 
+test('strict benchmark comparison refuses a matching identity when cases are still queued', () => {
+	const path = writeReport(dir, 'finished.json', { identity: off });
+	const report = readReport(path);
+	const partial = { ...report, prs: report.prs.map((pr) => ({ ...pr, runs: [] })) };
+
+	const result = compareReports({ path, report }, { path: 'partial.json', report: partial }, [], {
+		requireIdentity: true
+	});
+
+	expect(result.comparable).toBe(false);
+	expect(result.lines.join('\n')).toContain('unattempted cases');
+});
+
 test('two repeats of one experiment compare and merge, with report ids and stage counts side by side', () => {
 	const a = writeReport(dir, 'a.json', { identity: off, runIds: ['pr-1@aaa#1'], reportId: 'report-a' });
 	const b = writeReport(dir, 'b.json', { identity: off, runIds: ['pr-1@aaa#1'], reportId: 'report-b' });
