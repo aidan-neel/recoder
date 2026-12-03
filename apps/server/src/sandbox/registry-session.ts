@@ -2,9 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cargoGateway } from './registry-cargo.js';
+import { CARGO_ROUTE, cargoGateway } from './registry-cargo.js';
 import { npmRegistryGateway, type RegistryEgressPolicy } from './registry-egress.js';
-import { pypiGateway } from './registry-pypi.js';
+import { PYPI_ROUTE, pypiGateway } from './registry-pypi.js';
 
 const active = new AsyncLocalStorage<string>();
 const port = 18765;
@@ -15,11 +15,11 @@ export const registryClientEnv = {
 	NPM_CONFIG_OFFLINE: 'false',
 	NPM_CONFIG_REGISTRY: nativeNpmRegistry,
 	PIP_NO_INDEX: '0',
-	PIP_INDEX_URL: `${origin}/pypi/simple/`,
+	PIP_INDEX_URL: `${origin}${PYPI_ROUTE}simple/`,
 	CARGO_NET_OFFLINE: 'false',
 	CARGO_HOME: '/tmp/cargo'
 };
-export const registryCargoConfig = `[source.crates-io]\nreplace-with = "recoder"\n[source.recoder]\nregistry = "sparse+${origin}/cargo/index/"\n`;
+export const registryCargoConfig = `[source.crates-io]\nreplace-with = "recoder"\n[source.recoder]\nregistry = "sparse+${origin}${CARGO_ROUTE}index/"\n`;
 export const nativeRegistrySocket = '/run/recoder-registry.sock';
 export const nativeRegistryRelay = '/usr/bin/socat';
 export const nativeRegistryListener = `TCP4-LISTEN:${port},bind=127.0.0.1,reuseaddr,fork`;
@@ -44,9 +44,9 @@ export async function withRegistry<T>(
 		const url = new URL(request.url);
 
 		if (request.method !== 'GET' || url.search) return npm(request);
-		if (url.pathname.startsWith('/pypi/'))
+		if (url.pathname.startsWith(PYPI_ROUTE))
 			return pypiGateway(resolved, url, upstream, request.headers.get('accept') ?? '');
-		if (url.pathname.startsWith('/cargo/')) return cargoGateway(resolved, url, upstream);
+		if (url.pathname.startsWith(CARGO_ROUTE)) return cargoGateway(resolved, url, upstream);
 
 		return npm(request);
 	};

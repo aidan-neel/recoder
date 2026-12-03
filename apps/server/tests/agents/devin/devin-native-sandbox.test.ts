@@ -262,7 +262,9 @@ test.skipIf(!supportsNestedBubblewrap() || !Bun.which('/usr/bin/socat') || !Bun.
 							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}fixture"',
 							'curl -sS -o /dev/null -w "%{http_code}" "${PIP_INDEX_URL}fixture/"',
 							'grep -q "sparse+http://127.0.0.1:" "$CARGO_HOME/config.toml"',
-							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}cargo/index/config.json"',
+							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}-/recoder-cargo/index/config.json"',
+							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}cargo/-/cargo-1.0.0.tgz"',
+							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}pypi/-/pypi-1.0.0.tgz"',
 							'curl -sS -o /dev/null -w "%{http_code}" "${NPM_CONFIG_REGISTRY}../forges/issues"',
 							`if curl -fSs http://127.0.0.1:${service.port}/ 2>/dev/null; then exit 42; fi`
 						].join('\n'),
@@ -275,8 +277,14 @@ test.skipIf(!supportsNestedBubblewrap() || !Bun.which('/usr/bin/socat') || !Bun.
 				}
 			);
 
-			expect(result).toEqual({ code: 0, stdout: '403403200403', stderr: '' });
-			expect(urls).toEqual(['https://registry.npmjs.org/fixture', 'https://pypi.org/pypi/fixture/json']);
+			expect(result).toEqual({ code: 0, stdout: '403403200403403403', stderr: '' });
+
+			expect(urls).toEqual([
+				'https://registry.npmjs.org/fixture',
+				'https://pypi.org/pypi/fixture/json',
+				'https://registry.npmjs.org/cargo',
+				'https://registry.npmjs.org/pypi'
+			]);
 		} finally {
 			await service.stop(true);
 			await rm(root, { recursive: true, force: true });

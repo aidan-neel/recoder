@@ -7,6 +7,8 @@ const INDEX = 'https://index.crates.io';
 const API = 'https://crates.io/api/v1/crates';
 const DOWNLOAD = 'https://static.crates.io/crates';
 
+export const CARGO_ROUTE = '/-/recoder-cargo/';
+
 function indexKey(name: string) {
 	if (name.length <= 2) return `${name.length}/${name}`;
 	if (name.length === 3) return `3/${name[0]}/${name}`;
@@ -39,14 +41,14 @@ async function crateReleases(name: string, cutoff: number, get: RegistryFetch) {
 
 export function cargoGateway(policy: RegistryEgressPolicy, url: URL, get: RegistryFetch) {
 	return mirrorResponse(policy, 'cargo', url, () => {
-		const path = url.pathname.slice('/cargo/'.length);
+		const path = url.pathname.slice(CARGO_ROUTE.length);
 
 		if (path === 'index/config.json')
 			return {
 				kind: 'metadata',
 				async lookup() {
 					return {
-						text: JSON.stringify({ dl: `${policy.origin}/cargo/files/{crate}/{version}` }),
+						text: JSON.stringify({ dl: `${policy.origin}${CARGO_ROUTE}files/{crate}/{version}` }),
 						contentType: 'application/json'
 					};
 				}

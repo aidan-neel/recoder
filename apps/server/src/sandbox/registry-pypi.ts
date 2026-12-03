@@ -6,6 +6,8 @@ const ARTIFACTS = 'files.pythonhosted.org';
 const FILE = /^[a-zA-Z0-9][a-zA-Z0-9_.+-]*\.(?:whl|tar\.gz|zip)$/;
 const SIMPLE_JSON = 'application/vnd.pypi.simple.v1+json';
 
+export const PYPI_ROUTE = '/-/recoder-pypi/';
+
 export function pythonPackageName(name: string) {
 	return name.toLowerCase().replace(/[-_.]+/g, '-');
 }
@@ -74,7 +76,9 @@ function wantsJson(accept: string) {
 
 export function pypiGateway(policy: RegistryEgressPolicy, url: URL, get: RegistryFetch, accept = '') {
 	return mirrorResponse(policy, 'pypi', url, () => {
-		const match = /^\/pypi\/(simple|files)\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\/([^/]+))?\/?$/.exec(url.pathname);
+		const match = /^(simple|files)\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\/([^/]+))?\/?$/.exec(
+			url.pathname.slice(PYPI_ROUTE.length)
+		);
 
 		if (!match) return;
 
@@ -109,7 +113,7 @@ export function pypiGateway(policy: RegistryEgressPolicy, url: URL, get: Registr
 
 				const files = releases.map((release) => ({
 					filename: release.filename,
-					url: `${policy.origin}/pypi/files/${name}/${encodeURIComponent(release.filename)}`,
+					url: `${policy.origin}${PYPI_ROUTE}files/${name}/${encodeURIComponent(release.filename)}`,
 					hashes: { sha256: release.digest },
 					'requires-python': release.requires_python ?? null,
 					yanked: !!release.yanked

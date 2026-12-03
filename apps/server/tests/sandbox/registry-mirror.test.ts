@@ -68,17 +68,17 @@ test('PyPI filters each file by its own upload date and denies blocked routes be
 			accept
 		);
 
-	expect((await request('/pypi/simple/own/')).status).toBe(403);
-	expect((await request('/pypi/simple/private-marker/')).status).toBe(403);
+	expect((await request('/-/recoder-pypi/simple/own/')).status).toBe(403);
+	expect((await request('/-/recoder-pypi/simple/private-marker/')).status).toBe(403);
 	expect(requests).toEqual([]);
 
-	const metadata = await (await request('/pypi/simple/fixture/')).json();
+	const metadata = await (await request('/-/recoder-pypi/simple/fixture/')).json();
 
 	expect(metadata.files.map(({ url }: { url: string }) => url)).toEqual([
-		`${origin}/pypi/files/fixture/fixture-1.0-py3-none-any.whl`
+		`${origin}/-/recoder-pypi/files/fixture/fixture-1.0-py3-none-any.whl`
 	]);
 
-	const page = await request('/pypi/simple/fixture/', 'text/html, application/vnd.pypi.simple.v1+json;q=0');
+	const page = await request('/-/recoder-pypi/simple/fixture/', 'text/html, application/vnd.pypi.simple.v1+json;q=0');
 	const html = await page.text();
 
 	expect(page.headers.get('content-type')).toStartWith('text/html');
@@ -89,9 +89,9 @@ test('PyPI filters each file by its own upload date and denies blocked routes be
 
 	expect(html).not.toContain('fixture-1.0.tar.gz');
 
-	expect((await request('/pypi/files/fixture/fixture-1.0.tar.gz')).status).toBe(403);
-	expect((await request('/pypi/files/fixture/fixture-1.0.zip')).status).toBe(403);
-	expect((await request('/pypi/files/fixture/fixture-1.0-py3-none-any.whl')).status).toBe(200);
+	expect((await request('/-/recoder-pypi/files/fixture/fixture-1.0.tar.gz')).status).toBe(403);
+	expect((await request('/-/recoder-pypi/files/fixture/fixture-1.0.zip')).status).toBe(403);
+	expect((await request('/-/recoder-pypi/files/fixture/fixture-1.0-py3-none-any.whl')).status).toBe(200);
 
 	expect(requests.filter((url) => !url.startsWith('https://pypi.org/'))).toEqual([
 		'https://files.pythonhosted.org/packages/abc/fixture-1.0-py3-none-any.whl'
@@ -116,16 +116,16 @@ test('Cargo sparse index and downloads require matching checksums and publicatio
 			return Response.json({ crate: { id: 'Fixture' }, versions: [release('1.0.0', old), release('2.0.0', late)] });
 		});
 
-	expect((await request('/cargo/files/own/1.0.0')).status).toBe(403);
-	expect((await request('/cargo/index/github.com/issues')).status).toBe(403);
+	expect((await request('/-/recoder-cargo/files/own/1.0.0')).status).toBe(403);
+	expect((await request('/-/recoder-cargo/index/github.com/issues')).status).toBe(403);
 	expect(requests).toEqual([]);
 
-	expect((await (await request('/cargo/index/fi/xt/fixture')).text()).trim().split('\n')).toEqual([
+	expect((await (await request('/-/recoder-cargo/index/fi/xt/fixture')).text()).trim().split('\n')).toEqual([
 		JSON.stringify({ name: 'fixture', vers: '1.0.0', cksum: digest })
 	]);
 
-	expect((await request('/cargo/files/fixture/2.0.0')).status).toBe(403);
-	expect((await request('/cargo/files/Fixture/1.0.0')).status).toBe(200);
+	expect((await request('/-/recoder-cargo/files/fixture/2.0.0')).status).toBe(403);
+	expect((await request('/-/recoder-cargo/files/Fixture/1.0.0')).status).toBe(200);
 
 	expect(requests.filter((url) => url.endsWith('.crate'))).toEqual([
 		'https://static.crates.io/crates/Fixture/Fixture-1.0.0.crate'
