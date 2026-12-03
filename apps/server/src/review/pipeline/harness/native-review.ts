@@ -111,7 +111,12 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			reasoningEffort: config.reasoningEffort,
 			checkout: revision.checkoutPath,
 			headSha: revision.headSha,
-			prompt: nativePrompt(run, patch, lenses, compact, undefined, execution),
+			prompt: nativePrompt(run, patch, lenses, {
+				compact,
+				execution,
+				readTools: agent?.id === 'opencode' && !execution,
+				contextWindow: config.contextWindow
+			}),
 			diff: patch.diff,
 			signal,
 			outputLimit: compact ? 4096 : undefined,

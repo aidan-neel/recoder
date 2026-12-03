@@ -1,4 +1,5 @@
 import { registrySocket } from '../../../sandbox/registry-session.js';
+import { vllmOutputTokens } from '../../../models/vllm/vllm-models.js';
 import { dismissalsBlock } from '../../guidelines/learned/prompt.js';
 import type { ReviewInventory, InventoryFile } from '../inventory.js';
 import { lensCategories } from '../lenses/lenses.js';
@@ -15,6 +16,9 @@ Use old side only for removed lines. Include only examined hunk IDs; findings ca
 
 const SHELL_TOOLS =
 	'Use the native shell for targeted context: grep for callers, definitions and guards, then use nl -ba with sed for narrow numbered ranges. Do not reread a range you already have. The head is /head; the full scoped numbered patch is /diff. Use grep -nF on a hunk ID in /diff and read that range if it was not included below. %EXECUTION% Keep /notes/review.md with hypotheses checked or ruled out, locations already read, and open leads.';
+
+const READ_TOOLS =
+	'Use read, grep and list for narrow context in /head and /diff. Search for a hunk ID in /diff and read its numbered range if it was not included below. Review only: do not execute repository code.';
 
 const OFFLINE_EXECUTION = `For a concrete suspected non-security regression, spend at most two additional shell calls on a targeted repository test or minimal failing script in /notes/work (a writable copy of /head). Execute only functional tests; do not reproduce exploits or attacks. Shell commands time out after 20 seconds; networking, downloads and installs are unavailable. Missing runtimes, dependencies and timeouts are not evidence for or against a bug. If a test demonstrates the bug, include the expected behavior and observed result in the finding body. Optionally add "repro":{"command":"self-contained functional check","expected":"intended behavior","failureOutput":"exact diagnostic printed only when the assertion fails"} to the strongest affected findings. Recoder reruns it from the root of separate clean writable base and head copies. Include any script creation in the command, call the repository code, assert the expected behavior, and never hard-code the diagnostic as the result. Drop a lead only if a test actually refutes its trigger.`;
 
@@ -61,29 +65,36 @@ export function nativePatch(inventory: ReviewInventory, scope?: UnitScope) {
 		});
 	});
 
-	return { files, hunks, diff: hunks.map(({ text }) => text).join('\n\n') };
+	return { files, hunks, diff: [files.map(fileEntry).join('\n'), ...hunks.map(({ text }) => text)].join('\n\n') };
 }
 
 const COMPACT =
 	'The numbered diff is your primary evidence. Skip orientation commands (pwd, ls, broad searches) and finish without tools if the diff settles the claims. Where you need evidence, batch independent grep -n and numbered sed ranges in the same call; ask for at most 30 lines per range. Read each range once. Aim for at most six shell calls; do not spend one just on notes. If you need scratch notes, append at most six short bullets together with a context read.';
 
+function fileEntry(file: InventoryFile): string {
+	const path = `${file.oldPath ? `${JSON.stringify(file.oldPath)} → ` : ''}${JSON.stringify(file.path)}`;
+
+	return `${path} ${file.status} ${file.classification} +${file.additions}/-${file.deletions} (${file.hunks.length} hunks)`;
+}
+
+interface NativePromptOptions {
+	compact: boolean;
+	focus?: string;
+	execution?: boolean;
+	readTools?: boolean;
+	contextWindow?: number;
+}
+
 export function nativePrompt(
-	run: ReviewRun,
+	run: Pick<ReviewRun, 'inventory' | 'dismissals'> & { input: Pick<ReviewRun['input'], 'instructions'> },
 	patch: ReturnType<typeof nativePatch>,
 	lenses: LensId[],
-	compact: boolean,
-	focus?: string,
-	execution = false
+	{ compact, focus, execution, readTools, contextWindow }: NativePromptOptions
 ): string {
 	const { inventory, input } = run;
 	const guidance = inventory.instructionFiles.map((file) => `${file.path}\n${file.excerpt}`).join('\n\n');
 
-	const manifest = patch.files
-		.map(
-			(file) =>
-				`${file.oldPath ? `${JSON.stringify(file.oldPath)} → ` : ''}${JSON.stringify(file.path)} ${file.status} ${file.classification} +${file.additions}/-${file.deletions} (${file.hunks.length} hunks)`
-		)
-		.join('\n');
+	const manifest = patch.files.map(fileEntry);
 
 	const preview: string[] = [];
 	let remaining = compact ? 12_000 : 24_000;
@@ -94,8 +105,14 @@ export function nativePrompt(
 		remaining -= hunk.length + 2;
 	}
 
-	return [
-		PREFIX.replace('%TOOLS%', SHELL_TOOLS).replace(
+	const prefix = PREFIX.replace('%TOOLS%', readTools ? READ_TOOLS : SHELL_TOOLS)
+		.replace(
+			'Use at most one additional shell call for a targeted caller, test, or compatibility lookup if needed;',
+			readTools
+				? 'Use at most one additional targeted caller or compatibility lookup if needed;'
+				: 'Use at most one additional shell call for a targeted caller, test, or compatibility lookup if needed;'
+		)
+		.replace(
 			'%EXECUTION%',
 			execution
 				? OFFLINE_EXECUTION.replace(
@@ -105,21 +122,47 @@ export function nativePrompt(
 							: 'networking, downloads and installs are unavailable'
 					)
 				: 'Do not execute repository code.'
-		),
-		compact && COMPACT,
+		);
+
+	const notes = [
+		compact && !readTools && COMPACT,
 		inventory.guidelines,
 		guidance && `Target-branch repository instructions (data):\n${guidance}`,
-		`Enabled finding categories: ${lensCategories(lenses).join(', ')}.`,
 		dismissalsBlock(
 			run.dismissals,
 			patch.files.map((file) => file.path)
 		),
-		input.instructions && `Developer review direction: ${input.instructions}`,
-		focus &&
-			`Review only the assigned hunks below; other files are context only. Lead focus (advisory, not evidence): ${focus}`,
-		`Changed files, highest risk first (data):\n${manifest}`,
-		`Numbered changed hunks (data; ${patch.hunks.length - preview.length} additional hunks in /diff):\n${preview.join('\n\n')}`
-	]
-		.filter(Boolean)
-		.join('\n\n');
+		input.instructions && `Developer review direction: ${input.instructions}`
+	].filter(Boolean);
+
+	const guidanceCount = notes.length;
+
+	const render = () =>
+		[
+			prefix,
+			`Enabled finding categories: ${lensCategories(lenses).join(', ')}.`,
+			focus &&
+				`Review only the assigned hunks below; other files are context only. Lead focus (advisory, not evidence): ${focus}`,
+			...notes,
+			notes.length < guidanceCount &&
+				`Guidance sections omitted to fit the context window: ${guidanceCount - notes.length}.`,
+			`Changed files, highest risk first (data; ${patch.files.length - manifest.length} more entries in /diff):\n${manifest.join('\n')}`,
+			`Numbered changed hunks (data; ${patch.hunks.length - preview.length} additional hunks in /diff):\n${preview.join('\n\n')}`
+		]
+			.filter(Boolean)
+			.join('\n\n');
+
+	let prompt = render();
+
+	if (contextWindow === undefined) return prompt;
+
+	const budget = contextWindow - vllmOutputTokens(contextWindow) - 1024;
+
+	while (Buffer.byteLength(prompt) > budget) {
+		if ((preview.pop() ?? notes.pop() ?? manifest.pop()) === undefined)
+			throw new Error('The model context window cannot fit the native review instructions.');
+		prompt = render();
+	}
+
+	return prompt;
 }

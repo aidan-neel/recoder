@@ -111,7 +111,17 @@ export async function runScopedNativeReview(run: ReviewRun, specialist: boolean)
 
 		const slice = nativePatch(run.inventory, unit.scope);
 		const focus = stringAt(plan, unit.id) ?? 'Check the changed behavior and its public contract.';
-		const output = await worker(nativePrompt(run, slice, lenses, true, focus), slice.diff, parseUnit);
+
+		const output = await worker(
+			nativePrompt(run, slice, lenses, {
+				compact: true,
+				focus,
+				readTools: workerConfig.provider === 'opencode',
+				contextWindow: workerConfig.contextWindow
+			}),
+			slice.diff,
+			parseUnit
+		);
 
 		const headers = new Set(
 			unit.scope.flatMap(({ hunkIds }) => hunkIds.map((id) => run.inventory.hunksById.get(id)?.hunk.header))

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { nativePatch } from '../../../../src/review/pipeline/harness/native-prompt';
+import { nativePatch, nativePrompt } from '../../../../src/review/pipeline/harness/native-prompt';
 import { nativeScopes } from '../../../../src/review/pipeline/harness/native-scopes';
 import { buildInventory } from '../../../../src/review/pipeline/inventory';
 
@@ -31,4 +31,25 @@ test('small files share a native scope and a large file splits without losing th
 	expect(scopes.flatMap((scope) => nativePatch(inventory, scope).hunks.map(({ id }) => id))).toEqual(
 		patch.hunks.map(({ id }) => id)
 	);
+});
+
+test('native review fits multibyte guidance, file entries and the preview within the context budget', () => {
+	const inventory = buildInventory(
+		Array.from({ length: 48 }, (_, i) => file(`src/file-${i}-${'ø'.repeat(60)}.ts`, [100])).join('\n') + '\n'
+	);
+
+	inventory.guidelines = 'å'.repeat(2200);
+
+	const patch = nativePatch(inventory);
+	const contextWindow = 8192;
+
+	const prompt = nativePrompt({ inventory, input: {}, dismissals: [] }, patch, [], {
+		compact: true,
+		contextWindow
+	});
+
+	expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(contextWindow * 0.75 - 1024);
+	expect(prompt).not.toContain(patch.hunks.at(-1)!.text);
+	expect(patch.diff).toContain(patch.hunks.at(-1)!.text);
+	expect(patch.diff).toContain(patch.files.at(-1)!.path);
 });
