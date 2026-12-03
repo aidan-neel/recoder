@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { existsSync, realpathSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +19,8 @@ import {
 import { processOutput } from '../../../util/process.js';
 
 const BWRAP = '/usr/bin/bwrap';
+const alpine = existsSync('/etc/alpine-release');
+const bashPath = alpine && existsSync('/bin/bash') ? realpathSync('/bin/bash') : '/usr/bin/bash';
 
 export const NATIVE_REVIEW_FALLBACK = 'Set RECODER_REVIEWER_MODE=current to use the previous pipeline.';
 
@@ -31,7 +34,15 @@ export async function checkNativeSandbox(signal: AbortSignal) {
 	await requireBubblewrap();
 
 	const launch = [BWRAP, '--unshare-all', '--die-with-parent', ...SYSTEM];
-	const probe = Bun.spawn([...launch, ...launch, '/usr/bin/true'], { signal, stdout: 'ignore', stderr: 'ignore' });
+
+	const probe = Bun.spawn(
+		[...launch, ...launch, '/usr/bin/dash', '-c', 'exec /usr/bin/timeout 1 /usr/bin/bash -c true'],
+		{
+			signal,
+			stdout: 'ignore',
+			stderr: 'ignore'
+		}
+	);
 
 	if ((await probe.exited) !== 0 && !signal.aborted)
 		throw new Error(`Native review requires working nested Bubblewrap namespaces. ${NATIVE_REVIEW_FALLBACK}`);
@@ -66,12 +77,9 @@ const SYSTEM = [
 	'/usr',
 	'--tmpfs',
 	'/usr/local',
-	'--symlink',
-	'usr/bin',
-	'/bin',
-	'--symlink',
-	'usr/lib',
-	'/lib',
+	...(alpine
+		? ['--ro-bind', '/bin', '/bin', '--ro-bind', '/lib', '/lib']
+		: ['--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib']),
 	'--symlink',
 	'usr/lib64',
 	'/lib64',
@@ -109,7 +117,7 @@ function commandShell(
 		'/notes',
 		'--ro-bind',
 		'/runtime/bash',
-		'/usr/bin/bash',
+		bashPath,
 		'--setenv',
 		'HOME',
 		'/tmp',
@@ -350,11 +358,11 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 			await realpath(options.binary),
 			executable,
 			'--ro-bind',
-			'/usr/bin/bash',
+			bashPath,
 			'/runtime/bash',
 			'--ro-bind',
 			shell,
-			'/usr/bin/bash',
+			bashPath,
 			'--setenv',
 			'HOME',
 			sandboxHome,

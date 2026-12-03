@@ -4,7 +4,8 @@ WORKDIR /app
 
 # git + gh power the PR fetch and sandbox checkouts (public repos work
 # without auth; private repos need GH_TOKEN / `gh auth login` at runtime).
-RUN apk add --no-cache git github-cli glab bubblewrap
+RUN apk add --no-cache git github-cli glab bubblewrap bash dash coreutils socat \
+    && for shell in bash dash; do [ -x "/usr/bin/$shell" ] || ln -s "$(command -v "$shell")" "/usr/bin/$shell"; done
 
 COPY package.json bun.lock* turbo.json ./
 COPY packages/shared ./packages/shared
