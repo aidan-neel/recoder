@@ -57,8 +57,8 @@ const replies = {
 
 const abortedReply = { info: { error: { name: 'MessageAbortedError', data: { message: 'Aborted' } } }, parts: [] };
 
-const stepPart = (session, type) => {
-	const part = { id: 'p' + ++parts, type, sessionID: session, messageID: 'm' + (type === 'step-start' ? ++steps : steps), ...(type === 'step-finish' ? { tokens } : {}) };
+const stepPart = (session, type, stepTokens = tokens) => {
+	const part = { id: 'p' + ++parts, type, sessionID: session, messageID: 'm' + (type === 'step-start' ? ++steps : steps), ...(type === 'step-finish' ? { tokens: stepTokens } : {}) };
 	send({ type: 'message.part.updated', properties: scripts[session]?.sdkEvents ? { part } : { sessionID: session, part } });
 	return Bun.sleep(15);
 };
@@ -120,6 +120,7 @@ async function chat(session, body, signal) {
 			signal
 		})).json();
 		let result = await complete();
+		const replyTokens = (usage) => ({ input: usage.prompt_tokens, output: usage.completion_tokens, reasoning: 0, cache: { read: 0, write: 0 } });
 		const first = result.choices[0].message;
 		if (first.tool_calls?.length) {
 			messages.push(first);
@@ -129,14 +130,18 @@ async function chat(session, body, signal) {
 				messages.push({ role: 'tool', tool_call_id: id, content: outcome.text });
 			}
 			await stepPart(session, 'step-start');
-			await stepPart(session, 'step-finish');
+			await stepPart(session, 'step-finish', replyTokens(result.usage));
 			const last = await complete();
-			result = {
+			if (process.env.FAKE_OPENCODE_FINAL_MESSAGE_USAGE === '1') {
+				await stepPart(session, 'step-start');
+				await stepPart(session, 'step-finish', replyTokens(last.usage));
+				result = last;
+			} else result = {
 				choices: last.choices,
 				usage: { prompt_tokens: result.usage.prompt_tokens + last.usage.prompt_tokens, completion_tokens: result.usage.completion_tokens + last.usage.completion_tokens }
 			};
 		}
-		return { info: { tokens: { input: result.usage.prompt_tokens, output: result.usage.completion_tokens, reasoning: 0, cache: { read: 0, write: 0 } } }, parts: [{ type: 'text', text: result.choices[0].message.content }] };
+		return { info: { tokens: replyTokens(result.usage) }, parts: [{ type: 'text', text: result.choices[0].message.content }] };
 	}
 	if (scripts[session]) return answerLater(session, body, text);
 	if (text.startsWith('{"steps"')) return runAgent(session, body, (scripts[session] = JSON.parse(text)));

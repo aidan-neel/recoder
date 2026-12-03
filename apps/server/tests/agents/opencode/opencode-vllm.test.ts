@@ -92,6 +92,7 @@ test.skipIf(!sandboxAvailable).each([true, false])(
 
 			const agent = new OpenCodeAgent({
 				...(await fakeOpenCode()),
+				FAKE_OPENCODE_FINAL_MESSAGE_USAGE: execution ? '1' : '0',
 				RECODER_BENCHMARK_LEDGER_PATH: ledger,
 				RECODER_BENCHMARK_LEDGER_RUN: 'bench/example'
 			});

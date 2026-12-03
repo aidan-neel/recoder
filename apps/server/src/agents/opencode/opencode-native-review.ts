@@ -82,7 +82,7 @@ export async function nativeOpenCodeReview<T>(
 				try {
 					const reply = await agent.prompt(call.prompt, { tools: true, timeoutMs: 300_000 });
 
-					usage = reply.tokens ?? usage;
+					if ((reply.tokens?.totalTokens ?? -1) > (usage?.totalTokens ?? -1) || !usage) usage = reply.tokens ?? usage;
 					if (reply.error) throw reply.error;
 
 					return parse(reply.text);
