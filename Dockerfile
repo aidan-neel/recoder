@@ -19,7 +19,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN bun run --filter @recoder/app build
 
 FROM workspace AS runtime
-RUN apk add --no-cache git github-cli glab
+RUN apk add --no-cache git github-cli glab bubblewrap
 RUN bun install --frozen-lockfile --production --filter @recoder/server --filter @recoder/shared
 COPY apps/server/src ./apps/server/src
 COPY packages/shared ./packages/shared

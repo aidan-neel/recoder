@@ -16,7 +16,7 @@ import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
-import { checkNativeSandbox, NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
+import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { nativeRepros, verifyNativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
@@ -62,8 +62,6 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
-
-	await checkNativeSandbox(signal);
 
 	run.execReason = execution ? null : 'Repository commands are limited to an isolated read-only checkout.';
 

@@ -34,6 +34,7 @@ import { withReviewAgentSlots } from '../agent-loop/agent-slots.js';
 import { startDiffGuide } from '../guide/stage.js';
 import { env } from '../../../env.js';
 import { runNativeReview } from './native-review.js';
+import { nativeSandboxAvailable } from './native-sandbox.js';
 
 /**
  * Custom review harness. Reviewers never change the pull request:
@@ -78,7 +79,19 @@ export async function runAdaptiveReview(
 
 	try {
 		if (input.signal?.aborted) run.controller.abort();
-		if (env.RECODER_REVIEWER_MODE === 'native') return await runNativeReview(run);
+		if (
+			env.RECODER_REVIEWER_MODE === 'native' &&
+			(!input.revision ||
+				(await nativeSandboxAvailable(
+					run.controller.signal,
+					process.env.RECODER_REVIEWER_MODE === 'native',
+					(message) => {
+						console.warn(`[review] ${message}`);
+						events?.onLog?.(message);
+					}
+				)))
+		)
+			return await runNativeReview(run);
 
 		await openWorkspace(run);
 

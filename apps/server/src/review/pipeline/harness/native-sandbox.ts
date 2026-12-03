@@ -35,6 +35,29 @@ export async function checkNativeSandbox(signal: AbortSignal) {
 
 	if ((await probe.exited) !== 0 && !signal.aborted)
 		throw new Error(`Native review requires working nested Bubblewrap namespaces. ${NATIVE_REVIEW_FALLBACK}`);
+
+	signal.throwIfAborted();
+}
+
+export async function nativeSandboxAvailable(
+	signal: AbortSignal,
+	explicit: boolean,
+	warn: (message: string) => void,
+	check = checkNativeSandbox
+) {
+	try {
+		await check(signal);
+
+		return true;
+	} catch (error) {
+		if (explicit || signal.aborted) throw error;
+
+		warn(
+			`Native review sandbox unavailable; falling back to the current reviewer. ${error instanceof Error ? error.message : String(error)}`
+		);
+
+		return false;
+	}
 }
 
 const SYSTEM = [
