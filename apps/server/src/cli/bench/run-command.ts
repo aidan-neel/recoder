@@ -16,6 +16,7 @@ import type { Terminal } from '../terminal/terminal.js';
 import type { BenchRunArgs } from './bench-run-args.js';
 import type { SubscriptionMeter } from './dashboard-view.js';
 import { restoreCases, runCases, type RunControl } from './run-cases.js';
+import { benchCaseResult } from './run-results.js';
 import { setupRun } from './run-setup.js';
 import { createBenchState, readBenchState, savePrivateJson, type BenchConfig } from './run-state.js';
 import { resultsView, showBenchProgress } from './run-view.js';
@@ -94,23 +95,12 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 			else await subscriptions.settle();
 		}
 
-		const prs = entries.map(({ id, result }) => {
-			const label = labels.find((entry) => entry.id === id)!;
-
-			return (
-				result ?? {
-					id,
-					codebase: label.codebase,
-					pull: label.pull,
-					verified: label.verified,
-					defects: label.defects,
-					control: !label.defects.length,
-					staleHead: false,
-					agreement: null,
-					runs: []
-				}
-			);
-		});
+		const prs = entries.map((entry) =>
+			benchCaseResult(
+				entry,
+				labels.find(({ id }) => id === entry.id)!
+			)
+		);
 
 		const usage = await benchmarkLedger(ledger, new Set(config.cases.map((id) => `bench/${id}`)));
 		const summary = benchmarkSummary(prs, config.subset, usage);

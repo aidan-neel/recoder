@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { parseBenchRunArgs } from '../../../src/cli/bench/bench-run-args';
 import { orderedCases } from '../../../src/cli/bench/dashboard-view';
 import { restoreCases, type BenchCase } from '../../../src/cli/bench/run-cases';
+import { benchCaseResult } from '../../../src/cli/bench/run-results';
 import { benchExecution, createBenchState, readBenchState, savePrivateJson } from '../../../src/cli/bench/run-state';
+import { benchmarkRollup } from '../../../src/eval/benchmark-rollup';
 
 let root: string;
 let previousDataDir: string | undefined;
@@ -33,6 +35,38 @@ test('operator execution kill switch overrides an enabled run or checkpoint', ()
 	expect(benchExecution(true, 'off')).toBe(false);
 	expect(benchExecution(true, 'on')).toBe(true);
 	expect(benchExecution(false, 'on')).toBe(false);
+});
+
+test('a failed case counts its labeled bug as missed, but a queued case does not', () => {
+	const label = {
+		id: 'case-001',
+		codebase: 'fixture',
+		repo: 'file:///fixture',
+		pull: 1,
+		verified: true,
+		headSha: 'a'.repeat(40),
+		defects: [
+			{
+				id: 'bug',
+				kind: 'bug' as const,
+				file: 'app.ts',
+				line: 1,
+				category: 'logic',
+				title: '',
+				description: '',
+				fix: ''
+			}
+		]
+	};
+
+	const entry: BenchCase = { id: label.id, status: 'failed', step: 'Worker failed', events: [] };
+
+	expect(
+		benchmarkRollup([
+			benchCaseResult(entry, label),
+			benchCaseResult({ ...entry, id: 'case-002', status: 'queued' }, label)
+		])
+	).toMatchObject({ attemptedPrRuns: 1, scoredPrRuns: 0, labeledBugs: 1, matchedBugs: 0 });
 });
 
 test('allows verbose results without overriding resumed run settings', () => {
