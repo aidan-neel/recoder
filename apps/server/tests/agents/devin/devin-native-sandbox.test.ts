@@ -141,7 +141,8 @@ test.skipIf(!supportsNestedBubblewrap())(
 
 			git('init');
 			await writeFile(join(root, 'input'), 'before');
-			git('add', 'input');
+			await writeFile(join(root, '.gitattributes'), 'input export-ignore\n');
+			git('add', 'input', '.gitattributes');
 			git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture');
 
 			const sandbox = await openNativeSandbox(

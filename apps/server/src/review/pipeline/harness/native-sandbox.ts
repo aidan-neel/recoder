@@ -126,21 +126,34 @@ export async function runNativeCheck(checkout: string, sha: string, command: str
 async function materialize(checkout: string, sha: string, head: string, signal: AbortSignal): Promise<void> {
 	if (!/^[a-f0-9]{40,64}$/.test(sha)) throw new Error('Native review requires a full head commit ID.');
 
-	const git = Bun.spawn(['/usr/bin/git', '-C', checkout, 'archive', '--format=tar', sha], {
-		stdout: 'pipe',
-		stderr: 'ignore',
-		signal
-	});
+	const isolated = join(head, '..', 'snapshot.git');
 
-	const tar = Bun.spawn(['/usr/bin/tar', '-xf', '-', '-C', head, '--no-same-owner', '--no-same-permissions'], {
-		stdin: git.stdout,
-		stdout: 'ignore',
-		stderr: 'ignore',
-		signal
-	});
+	const git = async (args: string[], extra: Record<string, string> = {}) => {
+		const child = Bun.spawn(['/usr/bin/git', ...args], {
+			env: { PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...extra },
+			stdout: 'pipe',
+			stderr: 'ignore',
+			signal
+		});
 
-	if ((await Promise.all([git.exited, tar.exited])).some((code) => code !== 0))
-		throw new Error('Could not materialize the native review head.');
+		const result = await new Response(child.stdout).text();
+
+		if ((await child.exited) !== 0) throw new Error('Could not materialize the native review head.');
+
+		return result.trimEnd();
+	};
+
+	const [objects, format] = await Promise.all([
+		git(['-C', checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'objects']),
+		git(['-C', checkout, 'rev-parse', '--show-object-format'])
+	]);
+
+	await git(['init', '--bare', '--template=', `--object-format=${format}`, isolated]);
+
+	const snapshot = [`--git-dir=${isolated}`, `--work-tree=${head}`];
+
+	await git([...snapshot, 'read-tree', sha], { GIT_OBJECT_DIRECTORY: objects });
+	await git([...snapshot, 'checkout-index', '--all'], { GIT_OBJECT_DIRECTORY: objects });
 
 	await Promise.all([
 		rm(join(head, '.devin'), { force: true, recursive: true }),
