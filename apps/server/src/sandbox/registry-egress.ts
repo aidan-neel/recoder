@@ -156,6 +156,15 @@ export function npmRegistryGateway(
 
 			({ name, version } = route);
 			kind = version ? 'artifact' : 'metadata';
+
+			try {
+				policy.auditMetadata(JSON.stringify(route));
+			} catch {
+				name = undefined;
+				version = undefined;
+				throw new Denied('Audit rejected request metadata');
+			}
+
 			if (reviewed.has(name)) throw new Denied('Reviewed package is blocked');
 
 			const releases = await packageVersions(name, cutoff, get);

@@ -13,7 +13,7 @@ const release = (version: string) => ({
 	dist: { integrity, tarball: `${registry}/fixture/-/fixture-${version}.tgz` }
 });
 
-function fixture(reject = false) {
+function fixture(reject = false, marker?: string) {
 	const requests: string[] = [];
 	const events: RegistryEgressEvent[] = [];
 
@@ -22,7 +22,9 @@ function fixture(reject = false) {
 			cutoff: '2025-01-02T00:00:00Z',
 			origin: mirror,
 			reviewedPackages: ['own'],
-			auditMetadata: () => {},
+			auditMetadata(text) {
+				if (marker && text.includes(marker)) throw new Error('Private fixture marker');
+			},
 			async auditArtifact() {
 				if (reject) throw new Error('private fixture marker');
 			},
@@ -64,6 +66,16 @@ test('reviewed packages and non-registry routes make no upstream request', async
 	expect((await request('/https://github.com/owner/repo/issues')).status).toBe(403);
 	expect(requests).toEqual([]);
 	expect(events.map(({ allowed }) => allowed)).toEqual([false, false]);
+});
+
+test('private markers in decoded package names are denied before upstream fetch or logging', async () => {
+	const { request, requests, events } = fixture(false, 'private-marker');
+	const response = await request('/%70rivate-marker');
+
+	expect(response.status).toBe(403);
+	expect(requests).toEqual([]);
+	expect(JSON.stringify(events)).not.toContain('private-marker');
+	expect(events).toMatchObject([{ allowed: false, reason: 'Audit rejected request metadata' }]);
 });
 
 test('artifact audit rejection logs the digest but does not return the artifact or private error', async () => {
