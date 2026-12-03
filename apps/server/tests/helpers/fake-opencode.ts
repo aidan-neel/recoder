@@ -32,7 +32,7 @@ if (process.env.FAKE_OPENCODE_START_LOG) {
 const calls = [];
 const streams = new Set();
 const encoder = new TextEncoder();
-let releaseCallback;
+let browserFinish = Promise.withResolvers();
 let sessions = 0;
 let messages = 0;
 const history = {};
@@ -166,9 +166,12 @@ const server = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0, async
 	if (path === '/provider') return Response.json({ all: [{ id: 'openai', name: 'OpenAI', models: {} }], connected: [] });
 	if (path === '/config/providers') return Response.json({ providers: [{ id: 'openai', name: 'OpenAI', source: 'custom', models: { m: { id: 'm', name: 'M', variants: { high: {} } } } }] });
 	if (path === '/provider/auth') return Response.json({ openai: [{ type: 'oauth', label: 'ChatGPT' }] });
-	if (path === '/provider/openai/oauth/authorize') return Response.json({ url: 'https://example.test/device', method: 'auto', instructions: 'Enter code: ABCD' });
-	if (path === '/provider/openai/oauth/callback') { await new Promise((r) => (releaseCallback = r)); return Response.json(true); }
-	if (path === '/test/finish-browser') { releaseCallback?.(); return Response.json(true); }
+	if (path === '/provider/openai/oauth/authorize') {
+		browserFinish = Promise.withResolvers();
+		return Response.json({ url: 'https://example.test/device', method: 'auto', instructions: 'Enter code: ABCD' });
+	}
+	if (path === '/provider/openai/oauth/callback') { await browserFinish.promise; return Response.json(true); }
+	if (path === '/test/finish-browser') { browserFinish.resolve(); return Response.json(true); }
 	if (path === '/test/calls') return Response.json(calls);
 	if (path === '/session/status') return Response.json(statuses);
 	if (path === '/global/dispose') return Response.json(true);
