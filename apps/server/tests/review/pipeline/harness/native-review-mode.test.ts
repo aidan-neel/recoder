@@ -49,7 +49,7 @@ test('a patch-only target uses the current reviewer even in default native mode'
 
 test('implicit native fallback preflights the current verifier before reviewing', async () => {
 	useTestModel();
-	setReviewOverrides({ ...getStoredSettings(), verifierModelId: 'codex:gpt-5', disabledProviders: ['codex'] });
+	setReviewOverrides({ ...getStoredSettings(), verifierModelId: 'codex:gpt-5', disabledProviders: ['cli:codex'] });
 
 	const saved = env.RECODER_REVIEWER_MODE;
 
