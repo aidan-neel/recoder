@@ -3,6 +3,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
+import { contentHash } from '../../eval/identity.js';
 import { auditRealPrCase } from '../../eval/real-pr-audit.js';
 import { git } from '../../eval/real-pr-git.js';
 import { readRealPrManifest, type RealPrCase } from '../../eval/real-pr-manifest.js';
@@ -58,12 +59,32 @@ async function hashFile(path: string) {
 	return hash.digest('hex');
 }
 
-async function hashFiles(root: string, files: string[]) {
+async function hashFiles(root: string, files: string[], portable = false) {
 	const hash = new Bun.CryptoHasher('sha256');
 
-	for (const file of files) hash.update(`${file}\0${await hashFile(join(root, file))}\n`);
+	for (const file of files) {
+		const path = join(root, file);
+		const digest = portable && file.startsWith('labels/') ? await hashPortableLabel(path) : await hashFile(path);
+
+		hash.update(`${file}\0${digest}\n`);
+	}
 
 	return hash.digest('hex');
+}
+
+async function hashPortableLabel(path: string) {
+	const { repo: _repo, ...label } = JSON.parse(await readFile(path, 'utf8'));
+
+	return contentHash(label);
+}
+
+/** Fingerprint the verified dataset, excluding only checksums tied to the installation and relocated label URLs. */
+export async function benchmarkDatasetIdentity(root: string) {
+	return hashFiles(
+		root,
+		(await datasetFiles(root)).filter((file) => file !== 'integrity.json'),
+		true
+	);
 }
 
 async function inspectCase(root: string, entry: RealPrCase, files: string[], installingTo?: string) {

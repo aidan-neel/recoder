@@ -119,7 +119,7 @@ test('tasks carry their base from the local forge, and a repo it cannot read rec
 	expect(identity.dataset.forges.remote).toEqual({ head: 'unknown', metadata: 'unknown' });
 });
 
-test('local benchmark identities allow matching runs and refuse changed dataset bytes or selected cases', async () => {
+test('local benchmark identities allow matching runs and refuse changed dataset bytes', async () => {
 	const config = {
 		dataset: 'fixture',
 		datasetDigest: 'a'.repeat(64),
@@ -154,7 +154,10 @@ test('local benchmark identities allow matching runs and refuse changed dataset 
 
 	const original = await describe('original');
 	const repeated = await describe('repeat');
-	const changed = await describe('changed', { ...config, datasetDigest: 'b'.repeat(64) });
+
+	writeFileSync(join(local, 'manifest.json'), '{"headCommittedAt":"2025-01-01T00:00:00Z"}');
+
+	const changed = await describe('changed');
 
 	expect(original.identity.models.orchestrator.model).toBe('sonnet');
 	expect(original.identity.judge.model).toBe('haiku');

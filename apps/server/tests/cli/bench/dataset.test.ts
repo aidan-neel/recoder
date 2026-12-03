@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { pack, type Header } from 'tar-stream';
 import { parseBenchArgs } from '../../../src/cli/bench/bench-args';
+import { benchmarkDatasetIdentity } from '../../../src/cli/bench/dataset';
 import { datasetArchive, unpackDataset } from '../../../src/cli/bench/dataset-files';
 import { readRealPrManifest } from '../../../src/eval/real-pr-manifest';
 
@@ -128,6 +129,29 @@ test('rejects an unsupported dataset manifest version', async () => {
 	);
 
 	await expect(readRealPrManifest(path)).rejects.toThrow('version');
+});
+
+test('dataset identity ignores relocated labels and installed checksums but includes forge content', async () => {
+	const installed = async (name: string) => {
+		const path = join(root, name);
+		const forge = join(path, 'forges', 'case-1.git', 'recoder-forge.json');
+
+		await mkdir(join(path, 'forges', 'case-1.git'), { recursive: true });
+		await mkdir(join(path, 'labels'));
+		await writeFile(forge, '{}');
+		await writeFile(join(path, 'labels', 'case-1.json'), JSON.stringify({ repo: `file://${path}`, defects: [] }));
+		await writeFile(join(path, 'integrity.json'), name);
+
+		return { path, forge };
+	};
+
+	const first = await installed('first');
+	const second = await installed('second');
+	const fingerprint = await benchmarkDatasetIdentity(first.path);
+
+	expect(await benchmarkDatasetIdentity(second.path)).toBe(fingerprint);
+	await writeFile(second.forge, '{"pulls":[]}');
+	expect(await benchmarkDatasetIdentity(second.path)).not.toBe(fingerprint);
 });
 
 describe('bench dataset arguments', () => {

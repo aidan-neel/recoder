@@ -19,6 +19,7 @@ import { MODEL_LOOKUP_LIMIT_MS } from '../run/model-choices.js';
 import { withRunScope } from '../run/run-scope.js';
 import { openRunSignal } from '../run/run-signal.js';
 import { isCompiledBinary } from '../self-command.js';
+import { benchmarkDatasetIdentity } from './dataset.js';
 import type { BenchConfig } from './run-state.js';
 import { benchExecution } from './run-state.js';
 
@@ -125,7 +126,7 @@ export async function captureBenchIdentity(
 						Object.entries(captured.caches).map(([key, value]) => [key, value === UNKNOWN ? binary : value])
 					)
 				: captured.caches,
-			dataset: { ...captured.dataset, labels: config.datasetDigest }
+			dataset: { ...captured.dataset, labels: await benchmarkDatasetIdentity(root) }
 		});
 	});
 }
