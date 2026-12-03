@@ -225,7 +225,7 @@ export function benchmarkSummary(
 				stageRuns: pr.runs.flatMap((run) => (run.score && run.stages ? [run.stages] : [])),
 				lowRuns: pr.runs.flatMap((run) => (run.score && run.lows ? [run.lows] : [])),
 				control: pr.control,
-				labeledRuns: pr.runs.flatMap((run) => (run.labeled ? [run.labeled] : []))
+				labeledRuns: pr.runs.flatMap((run) => (!run.lookup && run.labeled ? [run.labeled] : []))
 			}))
 		)
 	};

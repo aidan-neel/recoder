@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { benchmarkLedger } from '../../src/eval/benchmark-ledger';
 import type { PrResult, ScoredRun } from '../../src/eval/benchmark-report';
 import { benchmarkRollup } from '../../src/eval/benchmark-rollup';
+import { benchmarkSummary } from '../../src/eval/benchmark-score';
 import { defect, score } from '../helpers/benchmark';
 
 test('rollup separates false, unresolved, repeated, and non-bug findings', () => {
@@ -65,6 +66,41 @@ test('rollup separates false, unresolved, repeated, and non-bug findings', () =>
 		bugsPerPr: 1,
 		wallMsPerPr: 100
 	});
+});
+
+test('lookup cases count as missed bugs but not as clean controls', () => {
+	const run: ScoredRun = {
+		index: 1,
+		reviewId: 'review',
+		outcome: 'passed',
+		headSha: 'head',
+		durationMs: 80,
+		summary: null,
+		hidden: null,
+		candidates: null,
+		score: score({}),
+		findings: [],
+		labeled: { keys: [], classes: [], evidence: [] },
+		lookup: 'upstream-repository'
+	};
+
+	const control: PrResult = {
+		id: 'control',
+		codebase: 'code',
+		pull: 1,
+		verified: true,
+		defects: [],
+		control: true,
+		staleHead: false,
+		agreement: null,
+		runs: [run]
+	};
+
+	const summary = benchmarkSummary([control, { ...control, id: 'bug', control: false, defects: [defect] }], undefined);
+
+	expect(summary.labels.control).toEqual({ prs: 0, runs: 0, wrong: 0, possiblyWrong: 0 });
+	expect(summary.overall).toEqual({ planted: 1, found: 0 });
+	expect(summary.rollup).toMatchObject({ lookups: 2, labeledBugRecall: 0, bugsPerPr: 0 });
 });
 
 test('a shared ledger includes retries, judging, and incomplete usage only for the selected arm', async () => {
