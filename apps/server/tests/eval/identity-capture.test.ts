@@ -130,7 +130,7 @@ test('local benchmark identities allow matching runs and refuse changed dataset 
 		mode: 'native' as const,
 		execution: true,
 		reviewer: 'claude-code:sonnet',
-		judge: 'claude-code:haiku',
+		judge: 'opencode:judge-x',
 		concurrency: 1,
 		budgetCap: 10
 	};
@@ -149,7 +149,7 @@ test('local benchmark identities allow matching runs and refuse changed dataset 
 			labels,
 			new AbortController().signal,
 			async () => server,
-			async (provider) => (provider === 'claude-code' ? version : undefined)
+			async (provider) => (provider === 'claude-code' ? version : 'unknown')
 		);
 
 		return { name, identity: { ...identity, runs: { [identity.hash]: 1 } } };
@@ -164,7 +164,8 @@ test('local benchmark identities allow matching runs and refuse changed dataset 
 	const changed = await describe('changed');
 
 	expect(original.identity.models.orchestrator.model).toBe('sonnet');
-	expect(original.identity.judge.model).toBe('haiku');
+	expect(original.identity.judge.model).toBe('judge-x');
+	expect(original.identity.tools.opencode).toBe(server.tools.opencode);
 	expect(original.identity.tasks).toEqual([{ taskId: `pr-7@${forge.pull7Head}`, base: forge.squash }]);
 	expect(checkCompatibility(original, repeated, 'compare', []).compatible).toBe(true);
 	expect(original.identity.tools.agents).toEqual({ 'claude-code': '1.2.3' });

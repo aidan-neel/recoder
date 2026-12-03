@@ -94,6 +94,8 @@ export async function captureBenchIdentity(
 
 		const providers = new Set([...Object.values(models).map(({ provider }) => provider), judge.provider]);
 
+		providers.delete('opencode');
+
 		const versions = await Promise.all(
 			[...providers].map(async (provider) => [provider, await readAgent(provider)] as const)
 		);
