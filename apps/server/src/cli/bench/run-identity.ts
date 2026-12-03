@@ -83,6 +83,7 @@ export async function captureBenchIdentity(
 
 	return withRunScope(tuning, { stop: openRunSignal(signal, timeoutMs), limitMs: MODEL_LOOKUP_LIMIT_MS }, async () => {
 		const server = await readServer();
+		const { RECODER_REVIEW_NETWORK_ALLOWLIST: _productAllowlist, ...serverFlags } = server.flags;
 		const selected = new Set(config.cases);
 		const { maxFiles, maxDiffChars, maxFileChars } = effectiveReviewEnv();
 
@@ -126,7 +127,7 @@ export async function captureBenchIdentity(
 			judge,
 			server: {
 				...server,
-				flags: { ...server.flags, ...benchWorkerFlags(config), benchmarkNetwork: String(!!config.network) }
+				flags: { ...serverFlags, ...benchWorkerFlags(config), benchmarkNetwork: String(!!config.network) }
 			},
 			execution: {
 				mode: config.subset === 'full' ? 'full' : 'partial',

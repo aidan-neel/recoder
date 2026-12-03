@@ -142,13 +142,13 @@ test('local benchmark identities allow matching runs and refuse changed dataset 
 
 	const labels = readLabels(local);
 
-	const describe = async (name: string, version = '1.2.3') => {
+	const describe = async (name: string, version = '1.2.3', productAllowlist = 'npm') => {
 		const identity = await captureBenchIdentity(
 			config,
 			local,
 			labels,
 			new AbortController().signal,
-			async () => server,
+			async () => ({ ...server, flags: { ...server.flags, RECODER_REVIEW_NETWORK_ALLOWLIST: productAllowlist } }),
 			async (provider) => (provider === 'claude-code' ? version : 'unknown')
 		);
 
@@ -156,7 +156,7 @@ test('local benchmark identities allow matching runs and refuse changed dataset 
 	};
 
 	const original = await describe('original');
-	const repeated = await describe('repeat');
+	const repeated = await describe('repeat', undefined, 'cargo');
 	const upgraded = await describe('upgraded', '1.2.4');
 
 	writeFileSync(join(local, 'manifest.json'), '{"headCommittedAt":"2025-01-01T00:00:00Z"}');
@@ -168,6 +168,7 @@ test('local benchmark identities allow matching runs and refuse changed dataset 
 	expect(original.identity.tools.opencode).toBe(server.tools.opencode);
 	expect(original.identity.tasks).toEqual([{ taskId: `pr-7@${forge.pull7Head}`, base: forge.squash }]);
 	expect(checkCompatibility(original, repeated, 'compare', []).compatible).toBe(true);
+	expect(original.identity.hash).toBe(repeated.identity.hash);
 	expect(original.identity.tools.agents).toEqual({ 'claude-code': '1.2.3' });
 
 	expect(checkCompatibility(original, upgraded, 'compare', []).refused.map(({ field }) => field)).toContain(
