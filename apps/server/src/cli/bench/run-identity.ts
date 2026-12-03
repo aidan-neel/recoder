@@ -7,16 +7,12 @@ import { serverIdentity } from '../../eval/server-identity.js';
 import { fileVersion } from '../../eval/source-hash.js';
 import type { PrLabel } from '../../eval/task-set.js';
 import { configForOrchestrator, configForSubagent, configForVerifier, type ModelConfig } from '../../models/models.js';
-import {
-	effectiveReportLowSeverity,
-	effectiveReviewEnv,
-	effectiveSubagentCap,
-	effectiveTokenBudget
-} from '../../review/session/review-settings.js';
+import { effectiveReportLowSeverity, effectiveReviewEnv } from '../../review/session/review-settings.js';
 import { parseReviewArgs } from '../args/review-args.js';
 import { bootHeadless } from '../run/boot.js';
 import { MODEL_LOOKUP_LIMIT_MS } from '../run/model-choices.js';
 import { withRunScope } from '../run/run-scope.js';
+import { subagentCapOf } from '../run/run-settings.js';
 import { openRunSignal } from '../run/run-signal.js';
 import { isCompiledBinary } from '../self-command.js';
 import { benchmarkDatasetIdentity } from './dataset.js';
@@ -95,8 +91,8 @@ export async function captureBenchIdentity(
 					maxFiles,
 					maxDiffChars,
 					maxFileChars,
-					subagentCap: effectiveSubagentCap(),
-					tokenBudget: effectiveTokenBudget(),
+					subagentCap: subagentCapOf(tuning),
+					tokenBudget: tuning.budget,
 					reportLowSeverity: effectiveReportLowSeverity(),
 					benchmarkBudgetUsd: config.budgetCap
 				}

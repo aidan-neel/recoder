@@ -3,12 +3,14 @@ import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'nod
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModelSettings } from '@recoder/shared';
-import { captureBenchIdentity } from '../../src/cli/bench/run-identity';
+import { benchReviewOptions, captureBenchIdentity } from '../../src/cli/bench/run-identity';
+import { subagentCapOf } from '../../src/cli/run/run-settings';
 import { checkCompatibility } from '../../src/eval/identity';
 import { JUDGE_VERSION } from '../../src/eval/benchmark-judge';
 import type { Adjudications } from '../../src/eval/benchmark-labels';
 import { captureIdentity, type IdentityInput } from '../../src/eval/identity-capture';
 import type { ServerIdentity } from '../../src/eval/server-identity';
+import { getStoredSettings, setReviewOverrides } from '../../src/review/session/review-settings';
 import { sourceVersion } from '../../src/eval/source-hash';
 import { readLabels } from '../../src/eval/task-set';
 import { localForgeFixture, type LocalForgeFixture } from '../helpers/local-forge';
@@ -167,6 +169,45 @@ test('local benchmark identities allow matching runs and refuse changed dataset 
 	expect(checkCompatibility(original, changed, 'compare', []).refused.map(({ field }) => field)).toContain(
 		'dataset.labels'
 	);
+});
+
+test('local benchmark identities record the CLI budget and its subagent cap', async () => {
+	const config = {
+		dataset: 'fixture',
+		datasetDigest: 'a'.repeat(64),
+		subset: 'custom' as const,
+		cases: ['pr-7'],
+		mode: 'native' as const,
+		execution: false,
+		reviewer: 'claude-code:sonnet',
+		judge: 'claude-code:haiku',
+		concurrency: 1,
+		budgetCap: 10
+	};
+
+	const local = join(dataset, 'cli-limits');
+
+	mkdirSync(join(local, 'labels'), { recursive: true });
+	copyFileSync(join(dataset, 'labels', 'pr-7.json'), join(local, 'labels', 'pr-7.json'));
+
+	const { tuning } = benchReviewOptions(config, local, 'pr-7');
+	const saved = getStoredSettings();
+
+	setReviewOverrides({ ...saved, tokenBudget: tuning.budget === 'low' ? 'high' : 'low', subagentCap: 1 });
+
+	try {
+		const identity = await captureBenchIdentity(
+			config,
+			local,
+			readLabels(local),
+			new AbortController().signal,
+			async () => server
+		);
+
+		expect(identity.limits.settings).toMatchObject({ tokenBudget: tuning.budget, subagentCap: subagentCapOf(tuning) });
+	} finally {
+		setReviewOverrides(saved);
+	}
 });
 
 test('unset second and verifier models follow the review model and its effort; the judge records its seed', async () => {
