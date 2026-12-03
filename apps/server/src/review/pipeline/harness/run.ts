@@ -33,6 +33,9 @@ import { drainVerification, finishVerification, startVerification } from './veri
 import { withReviewAgentSlots } from '../agent-loop/agent-slots.js';
 import { startDiffGuide } from '../guide/stage.js';
 import { env } from '../../../env.js';
+import { signedOutAgent, signedOutReason } from '../../../models/agent-sign-in.js';
+import { stageConfigs } from '../../../models/models.js';
+import { ModelBlockedError } from '../agent-loop/budget.js';
 import { runNativeReview } from './native-review.js';
 import { nativeSandboxAvailable } from './native-sandbox.js';
 
@@ -92,6 +95,12 @@ export async function runAdaptiveReview(
 			))
 		)
 			return await runNativeReview(run);
+
+		if (env.RECODER_REVIEWER_MODE === 'native') {
+			const signedOut = await signedOutAgent(stageConfigs('current'));
+
+			if (signedOut) throw new ModelBlockedError({ reason: signedOutReason(signedOut) });
+		}
 
 		await openWorkspace(run);
 

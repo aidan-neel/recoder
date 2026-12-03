@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { env, reviewerMode } from '../../../../src/env';
 import { runAdaptiveReview } from '../../../../src/review/pipeline/harness';
 import { nativeSandboxAvailable } from '../../../../src/review/pipeline/harness/native-sandbox';
+import { getStoredSettings, setReviewOverrides } from '../../../../src/review/session/review-settings';
 import { DIFF, isReviewer, modelReply, NOTHING, restoreAfterEach, stubFetch, useTestModel } from '../harness-fixtures';
 
 restoreAfterEach();
@@ -41,6 +42,27 @@ test('a patch-only target uses the current reviewer even in default native mode'
 
 		expect(result.error).toBeUndefined();
 		expect(reviewed).toBe(true);
+	} finally {
+		env.RECODER_REVIEWER_MODE = saved;
+	}
+});
+
+test('implicit native fallback preflights the current verifier before reviewing', async () => {
+	useTestModel();
+	setReviewOverrides({ ...getStoredSettings(), verifierModelId: 'codex:gpt-5', disabledProviders: ['codex'] });
+
+	const saved = env.RECODER_REVIEWER_MODE;
+
+	env.RECODER_REVIEWER_MODE = reviewerMode({});
+
+	try {
+		stubFetch(() => {
+			throw new Error('Review should not call the model before verifier preflight');
+		});
+
+		const result = await runAdaptiveReview({ diff: DIFF, sandboxPath: null, subagentCap: 0 });
+
+		expect(result.error).toMatch(/codex.*switched off/i);
 	} finally {
 		env.RECODER_REVIEWER_MODE = saved;
 	}

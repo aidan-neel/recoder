@@ -126,8 +126,8 @@ export class ProviderSwitchedOffError extends ModelConfigError {
 /** Which stage pick is being resolved. */
 type StageRole = 'orchestrator' | 'subagent' | 'verifier';
 
-function reviewResolvers(): readonly [() => ModelConfig, ...(() => ModelConfig)[]] {
-	if (env.RECODER_REVIEWER_MODE === 'current') return [configForOrchestrator, configForSubagent, configForVerifier];
+function reviewResolvers(mode = env.RECODER_REVIEWER_MODE): readonly [() => ModelConfig, ...(() => ModelConfig)[]] {
+	if (mode === 'current') return [configForOrchestrator, configForSubagent, configForVerifier];
 	if (env.RECODER_NATIVE_REVIEW_VARIANT === 'scoped-specialist') return [configForOrchestrator, configForSubagent];
 
 	return [configForOrchestrator];
@@ -215,8 +215,10 @@ export function configForVerifier(): ModelConfig {
  * The active stage models in order: Review, then worker and verifier when used. Code that must cover each model a review can call
  * (sign-in checks, doctor) reads this list, so a new stage cannot be missed in one copy.
  */
-export function stageConfigs(): readonly [review: ModelConfig, ...other: ModelConfig[]] {
-	const [review, worker, verifier] = reviewResolvers();
+export function stageConfigs(
+	mode?: typeof env.RECODER_REVIEWER_MODE
+): readonly [review: ModelConfig, ...other: ModelConfig[]] {
+	const [review, worker, verifier] = reviewResolvers(mode);
 
 	if (worker && verifier) return [review(), worker(), verifier()];
 	if (worker) return [review(), worker()];
