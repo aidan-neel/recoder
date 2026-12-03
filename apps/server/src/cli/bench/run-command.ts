@@ -14,6 +14,7 @@ import { writeStderrLine } from '../output/streams.js';
 import { abortOnSignal } from '../signals/abort-on-signal.js';
 import type { Terminal } from '../terminal/terminal.js';
 import type { BenchRunArgs } from './bench-run-args.js';
+import type { SubscriptionMeter } from './dashboard-view.js';
 import { restoreCases, runCases, type RunControl } from './run-cases.js';
 import { setupRun } from './run-setup.js';
 import { createBenchState, readBenchState, savePrivateJson, type BenchConfig } from './run-state.js';
@@ -22,6 +23,7 @@ import { resultsView, showBenchProgress } from './run-view.js';
 export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 	const resumed = args.resume ? await readBenchState(args.resume) : undefined;
 	const { dataset, config } = await setupRun(args, terminal, resumed);
+	const baseline = args.compare ? readReport(args.compare) : undefined;
 
 	const { directory, state } =
 		args.resume && resumed ? { directory: args.resume, state: resumed } : await createBenchState(config);
@@ -40,15 +42,35 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 	try {
 		const ledger = join(directory, 'usage.ndjson');
 		const entries = await restoreCases(directory, config.cases, ledger);
+		const labels = readLabels(dataset.path);
+
+		for (const entry of entries) entry.repo ??= labels.find(({ id }) => id === entry.id)?.codebase;
+
 		const controller = new AbortController();
 		const signal = AbortSignal.any([abortOnSignal(), controller.signal]);
 		const control: RunControl = { signal, paused: false, draining: false };
 		const subscriptions = watchSubscriptions(config, ledger, () => entries.filter((entry) => entry.result).length);
 		const resume = `recoder bench run --resume ${JSON.stringify(directory)}`;
 
-		writeStderrLine(`Run: ${directory}\nResume: ${resume}`);
+		if (
+			terminal.audience !== 'person' ||
+			!terminal.out.isInteractive ||
+			!terminal.err.isInteractive ||
+			!process.stdin.isTTY ||
+			process.env.TERM === 'dumb'
+		)
+			writeStderrLine(`Run: ${directory}\nResume: ${resume}`);
 
-		const shown = showBenchProgress(terminal, config, entries, control, () => controller.abort(), subscriptions.line);
+		const shown = showBenchProgress(
+			terminal,
+			config,
+			entries,
+			control,
+			() => controller.abort(),
+			subscriptions.line,
+			directory,
+			baseline
+		);
 
 		try {
 			await subscriptions.capture();
@@ -72,8 +94,6 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 			if (!signal.aborted) await subscriptions.capture();
 			else await subscriptions.settle();
 		}
-
-		const labels = readLabels(dataset.path);
 
 		const prs = entries.map(({ id, result }) => {
 			const label = labels.find((entry) => entry.id === id)!;
@@ -123,9 +143,8 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 
 		const complete = entries.every((entry) => entry.result);
 
-		const comparison = args.compare
-			? compareReports({ path: args.compare, report: readReport(args.compare) }, { path, report })
-			: null;
+		const comparison =
+			args.compare && baseline ? compareReports({ path: args.compare, report: baseline }, { path, report }) : null;
 
 		const value = {
 			schemaVersion: 1,
@@ -139,7 +158,7 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 		};
 
 		await printResult(terminal, value, () => [
-			...resultsView(report, terminal),
+			...resultsView(report, terminal, baseline),
 			...(comparison?.lines ?? []),
 			'',
 			`Report: ${path}`,
@@ -161,7 +180,7 @@ function watchSubscriptions(config: BenchConfig, ledger: string, count: () => nu
 	] as const;
 
 	const active = readers.filter(([id]) => models.some((model) => model?.startsWith(`${id}:`)));
-	const displays = new Map<string, string>();
+	const displays = new Map<string, SubscriptionMeter['windows']>();
 	let previous = count();
 	let pending = Promise.resolve();
 
@@ -177,10 +196,7 @@ function watchSubscriptions(config: BenchConfig, ledger: string, count: () => nu
 						const reading = await read(process.env).catch(() => ({ status: 'unavailable' as const }));
 						const windows = 'windows' in reading ? reading.windows : [];
 
-						displays.set(
-							id,
-							windows?.map((window) => `${window.label} ${window.usedPercent}%`).join(', ') || 'usage unavailable'
-						);
+						displays.set(id, windows ?? []);
 
 						await recordSubscription(
 							{
@@ -209,10 +225,7 @@ function watchSubscriptions(config: BenchConfig, ledger: string, count: () => nu
 			if (count() - previous >= 10) void capture();
 		},
 		line() {
-			return (
-				active.map(([id]) => `${id}: ${displays.get(id) ?? 'checking usage'}`).join(' · ') ||
-				'No subscription harness selected'
-			);
+			return active.map(([harness]) => ({ harness, windows: displays.get(harness) }));
 		}
 	};
 }
