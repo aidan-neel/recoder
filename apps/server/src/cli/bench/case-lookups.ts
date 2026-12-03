@@ -39,7 +39,7 @@ export function lookupDetector(entry: RealPrCase) {
 	const escaped = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 	const upstream = new RegExp(
-		`(?:github\\.com[/:]|raw\\.githubusercontent\\.com/|api\\.github\\.com/repos/|codeload\\.github\\.com/)${escaped}(?![\\w.-])`,
+		`(?:github\\.com[/:]|raw\\.githubusercontent\\.com/|api\\.github\\.com/repos/|codeload\\.github\\.com/)${escaped}(?:\\.git)?(?![\\w.-])`,
 		'i'
 	);
 

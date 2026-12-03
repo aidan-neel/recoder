@@ -43,6 +43,12 @@ test('lookup detection identifies private fix references without returning them'
 	expect(lookup(`gh search commits ${'d'.repeat(40)}`, 'command')).toBe('private-marker');
 });
 
+test('lookup detection recognizes Git clone remotes with a .git suffix', () => {
+	expect(lookup('git clone https://github.com/example/charts.git', 'command')).toBe('upstream-repository');
+	expect(lookup('git clone git@github.com:example/charts.git', 'command')).toBe('upstream-repository');
+	expect(lookup('git clone git@github.com:example/charts.git-tools', 'command')).toBeUndefined();
+});
+
 test('native observation scans access requests but not shell output, file reads or assistant findings', () => {
 	const command = 'curl https://github.com/example/charts';
 	const hits: unknown[] = [];
