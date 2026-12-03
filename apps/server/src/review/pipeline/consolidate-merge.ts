@@ -153,6 +153,11 @@ function claimOf(report: CandidateFinding, inventory: ReviewInventory): ClaimTer
 	return claimTerms(report, lineAnchor(inventory, report.file, report.line, report.side ?? 'new'));
 }
 
+/** One assignment can report separate defects with nearly identical vocabulary at the same branch. */
+function sameAssignmentClaim(a: CandidateFinding, b: CandidateFinding): boolean {
+	return !a.assignmentId || a.assignmentId !== b.assignmentId || !a.claim || !b.claim || sameProofClaim(a, b);
+}
+
 /**
  * Whether consolidation would compare two reports as one issue and find them
  * claiming the same defect: they share a merge key or a bug title in one
@@ -163,7 +168,9 @@ export function sameIssue(a: CandidateFinding, b: CandidateFinding, inventory: R
 	const placed = mergeKey(a) === mergeKey(b) || (title !== null && title === titleKey(b));
 
 	return (
-		placed && (verifierSessionFixes() ? sameProofClaim(a, b) : sameClaim(claimOf(a, inventory), claimOf(b, inventory)))
+		placed &&
+		sameAssignmentClaim(a, b) &&
+		(verifierSessionFixes() ? sameProofClaim(a, b) : sameClaim(claimOf(a, inventory), claimOf(b, inventory)))
 	);
 }
 
@@ -183,6 +190,7 @@ function byClaim(reports: CandidateFinding[], inventory: ReviewInventory): Candi
 		const group = groups.find(
 			(entry) =>
 				entry.claims.every((other) => sameClaim(claim, other)) &&
+				entry.members.every((other) => sameAssignmentClaim(report, other)) &&
 				(!verifierSessionFixes() ||
 					entry.members.every(
 						(other) =>

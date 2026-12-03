@@ -10,7 +10,7 @@ import {
 import { consolidateFindings } from '../../../src/review/pipeline/consolidate-merge';
 import type { DetectorResult } from '../../../src/review/pipeline/detectors/types';
 import type { ReviewerFinding } from '../../../src/review/pipeline/finding-schema';
-import { refineFingerprint } from '../../../src/review/pipeline/harness/findings';
+import { claimTerms, lineAnchor, refineFingerprint, sameClaim } from '../../../src/review/pipeline/harness/findings';
 import { buildInventory } from '../../../src/review/pipeline/inventory';
 
 /**
@@ -235,6 +235,35 @@ test('two different verified defects on one line, sharing category, fingerprint 
 	expect(findings.map((finding) => finding.title).sort()).toEqual([MISSING.title, SPOOFED.title]);
 	expect(findings.map((finding) => finding.memberIds)).toEqual([[spoofed.id], [missing.id]]);
 	expect(new Set(findings.map((finding) => finding.fingerprint)).size).toBe(2);
+});
+
+test('one reviewer keeps two unverified claims about the same branch with different consequences', () => {
+	const common =
+		'The cache lookup builds a key from the tenant header. Callers pass URL paths through the middleware before dispatch. The backing map stores responses until eviction, including repeated requests for the same address.';
+
+	const first = verified('c1', { ...SPOOFED, body: common + ' A supplied header exposes another tenant’s data.' }, []);
+
+	const second = verified(
+		'c2',
+		{ ...MISSING, body: common + ' An absent header collides with the anonymous tenant.' },
+		[]
+	);
+
+	const duplicate = verified('c3', { ...SPOOFED, body: first.message }, []);
+
+	const reports = [first, second, duplicate].map((report): CandidateFinding => ({
+		...report,
+		verification: { status: 'unverified', outcome: 'not-run', reason: 'not run' }
+	}));
+
+	const anchor = lineAnchor(ctx.inventory, first.file, first.line, first.side ?? 'new');
+
+	expect(sameClaim(claimTerms(first, anchor), claimTerms(second, anchor))).toBe(true);
+
+	expect(consolidateFindings(reports, ctx.inventory).map((finding) => finding.memberIds)).toEqual([
+		[first.id, duplicate.id],
+		[second.id]
+	]);
 });
 
 test('differently stated verified claims retain their own proof and evidence instead of borrowing a representative', () => {
