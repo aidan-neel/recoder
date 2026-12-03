@@ -31,7 +31,7 @@ test('an OpenCode model without a catalog price does not reserve or charge again
 		() => tokens,
 		'opencode',
 		'reviewer',
-		async () => () => undefined
+		async () => () => null
 	);
 
 	try {
