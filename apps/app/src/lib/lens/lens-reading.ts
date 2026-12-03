@@ -1,4 +1,4 @@
-import { STAGE, type ReviewProgress, type ReviewToolCall } from '@recoder/shared';
+import { STAGE, type ReviewAssignment, type ReviewProgress, type ReviewToolCall } from '@recoder/shared';
 
 import type { LineRange } from './types';
 
@@ -56,10 +56,49 @@ function rangeOf(call: ReviewToolCall): LineRange | null {
 }
 
 /**
+ * True for a call the review made for a reviewer before that reviewer started: the server hands each reviewer the
+ * diff of its files up front, and records the handover as finished reads. The reviewer has read nothing yet.
+ */
+function handed(call: ReviewToolCall, owner: ReviewAssignment | undefined): boolean {
+	return owner !== undefined && (owner.startedAt === undefined || call.startedAt < owner.startedAt);
+}
+
+/** The changed files held by the reviewers that stand at `status`. */
+function heldBy(
+	owners: Iterable<ReviewAssignment>,
+	status: ReviewAssignment['status'],
+	paths: ReadonlySet<string>
+): string[] {
+	return [...owners]
+		.filter((owner) => owner.status === status)
+		.flatMap((owner) => owner.scope.map((scope) => scope.path))
+		.filter((path) => paths.has(path));
+}
+
+/** A place a call reads: the file, the lines when it names them, and when it began. */
+interface Place {
+	path: string;
+	range: LineRange | null;
+	startedAt: string;
+}
+
+/** The place that began last. */
+function newest(places: Iterable<Place>): Place | null {
+	let found: Place | null = null;
+
+	for (const place of places) if (!found || place.startedAt >= found.startedAt) found = place;
+
+	return found;
+}
+
+/**
  * The reading of the change from the review's progress. A file is read once a call on it finished or every reviewer
  * that holds it is done, and every file is read once the reviewers gave way to the checks. A file is being read
- * while a call on it runs; a reviewer still at work keeps its last file lit between two calls, so a tile never
- * blinks. `remembered` is what earlier progress showed as read, because the stream keeps only the newest calls.
+ * while a call on it runs, and while a reviewer at work holds it and has not read it: a real call takes
+ * milliseconds, so the files of the reviewers at work are what shows where the review is. The place the review is
+ * at is the call that runs, else the newest call of a reviewer still at work, whose file stays lit so a tile never
+ * blinks between two calls. `remembered` is what earlier progress showed as read, because the stream keeps only the
+ * newest calls.
  */
 export function readingOf(
 	progress: ReviewProgress | null,
@@ -67,40 +106,46 @@ export function readingOf(
 	paths: ReadonlySet<string>,
 	remembered: ReadonlySet<string>
 ): Reading {
+	const owners = new Map((progress?.assignments ?? []).map((owner) => [owner.id, owner]));
 	const read = new Set(remembered);
-	const reading = new Set<string>();
-	const bands = new Map<string, LineRange>();
-	const last = new Map<string, string>();
-	let at: Reading['at'] = null;
+	const running: Place[] = [];
+	const resting = new Map<string, Place>();
 
 	for (const call of progress?.toolCalls ?? []) {
 		const path = pathOf(call, paths);
+		const owner = call.assignmentId ? owners.get(call.assignmentId) : undefined;
 
-		if (!path) continue;
-		if (call.assignmentId) last.set(call.assignmentId, path);
+		if (!path || handed(call, owner)) continue;
 
-		if (call.status !== 'running') {
-			read.add(path);
+		const place = { path, range: rangeOf(call), startedAt: call.startedAt };
+
+		if (call.status === 'running') {
+			running.push(place);
 
 			continue;
 		}
 
-		const range = rangeOf(call);
+		read.add(path);
 
-		reading.add(path);
-
-		if (range) bands.set(path, range);
-		if (!at || call.startedAt >= at.startedAt) at = { path, line: range?.start ?? null, startedAt: call.startedAt };
+		if (owner?.status === 'running') resting.set(owner.id, place);
 	}
 
-	for (const part of progress?.assignments ?? []) {
-		const held = last.get(part.id);
-
-		if (part.status === 'running' && held) reading.add(held);
-		if (part.status === 'done') for (const scope of part.scope) if (paths.has(scope.path)) read.add(scope.path);
-	}
+	for (const path of heldBy(owners.values(), 'done', paths)) read.add(path);
 
 	if (stage >= STAGE.verify) for (const path of paths) read.add(path);
 
-	return { read, reading, bands, at };
+	const at = newest(running) ?? newest(resting.values());
+	const lit = running.length > 0 ? running : at ? [at] : [];
+	const reading = new Set([...running, ...resting.values()].map((place) => place.path));
+
+	for (const path of heldBy(owners.values(), 'running', paths)) {
+		if (!read.has(path)) reading.add(path);
+	}
+
+	return {
+		read,
+		reading,
+		bands: new Map(lit.flatMap((place) => (place.range ? [[place.path, place.range] as const] : []))),
+		at: at ? { path: at.path, line: at.range?.start ?? null, startedAt: at.startedAt } : null
+	};
 }

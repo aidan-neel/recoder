@@ -94,6 +94,26 @@ export function lensLayout(files: readonly FileDiff[], chapters: readonly Chapte
 	});
 }
 
+/** A lockfile's name. A package manager wrote it, so its lines tell a reader little. */
+const LOCKFILE = /(?:\.lockb?|-lock\.(?:json|ya?ml))$/;
+
+/** The tile with the most changed lines; the earlier one of two with the same count. */
+function largest(tiles: readonly LaidTile[]): LaidTile | null {
+	return tiles.reduce<LaidTile | null>((most, tile) => {
+		return most === null || tile.additions + tile.deletions > most.additions + most.deletions ? tile : most;
+	}, null);
+}
+
+/**
+ * The file the lens rests on before the review reads anything: the one with the most changed lines, because the
+ * first file of a diff is often a dotfile of one line. A lockfile is the answer only when nothing else changed.
+ */
+function restOf(layout: readonly LaidPart[]): string | null {
+	const tiles = layout.flatMap((part) => part.tiles);
+
+	return (largest(tiles.filter((tile) => !LOCKFILE.test(tile.name))) ?? largest(tiles))?.path ?? null;
+}
+
 /** What the lens reads the review from. */
 export interface LensInput {
 	progress: ReviewProgress | null;
@@ -166,8 +186,45 @@ function countsOf(parts: readonly LensPart[], pins: readonly LensPin[], phase: R
 	};
 }
 
+/** A headline before the view adds when the review last spoke. */
+type Headline = Omit<LensHeadline, 'since'>;
+
+/** The words for the work a review does before its reviewers start, by the task that does it, the one it waits on first. */
+const SETUP_WORDS: [task: string, words: string][] = [
+	['intent', 'Reading what the change is for'],
+	['checks', "Running the project's checks"],
+	['setup', 'Installing the project'],
+	['prepare', 'Installing the project']
+];
+
+/** What the review does before its reviewers start: the running task it waits on, else the general line. */
+function setupTitle(progress: ReviewProgress | null): string {
+	const words = SETUP_WORDS.find(([task]) => progress?.tasks[task]?.status === 'running')?.[1];
+
+	return words ?? 'Reading the change';
+}
+
+/**
+ * The line for the time no call names a file: the reviewers at work by their count, else the step the review still
+ * waits on, because reviewers can be planned while a step before them runs.
+ */
+function waitingHeadline(progress: ReviewProgress | null): Headline {
+	const reviewers = (progress?.assignments ?? []).filter(
+		(part) => part.role === 'reviewer' && part.status === 'running'
+	);
+
+	if (reviewers.length === 0) return { title: setupTitle(progress), detail: null, file: null, busy: true };
+
+	return {
+		title: 'Reading the change',
+		detail: `${plural(reviewers.length, 'reviewer')} at work`,
+		file: null,
+		busy: true
+	};
+}
+
 /** The reading's line: the part the review is in when the map shows chapters, else the file it reads. */
-function readingHeadline(parts: readonly LensPart[], reading: Reading): LensHeadline {
+function readingHeadline(parts: readonly LensPart[], reading: Reading, progress: ReviewProgress | null): Headline {
 	const chapters = parts.filter((part) => part.kind === 'chapter');
 	const at = reading.at?.path;
 
@@ -175,6 +232,7 @@ function readingHeadline(parts: readonly LensPart[], reading: Reading): LensHead
 		? chapters.findIndex((part) => part.tiles.some((tile) => tile.path === at))
 		: chapters.findIndex((part) => part.state === 'reading');
 
+	if (index === -1 && !at) return waitingHeadline(progress);
 	if (index === -1) return { title: 'Reading the change', detail: null, file: at ?? null, busy: true };
 
 	return {
@@ -191,15 +249,15 @@ function headlineOf(
 	parts: readonly LensPart[],
 	reading: Reading,
 	pins: readonly LensPin[]
-): LensHeadline {
+): Headline {
 	const still = { detail: null, file: null, busy: false };
 
 	if (input.phase === 'queued') return { ...still, title: 'Waiting to start', detail: input.waiting };
 	if (input.phase === 'paused') return { ...still, title: 'Paused' };
 	if (input.phase !== 'running') return { ...still, title: 'Review finished' };
 	if (stage <= STAGE.checkout) return { ...still, title: 'Fetching the change', busy: true };
-	if (stage < STAGE.reviewing) return { ...still, title: 'Reading the change', busy: true };
-	if (stage <= STAGE.subagents) return readingHeadline(parts, reading);
+	if (stage < STAGE.reviewing) return { ...still, title: setupTitle(input.progress), busy: true };
+	if (stage <= STAGE.subagents) return readingHeadline(parts, reading, input.progress);
 	if (stage >= STAGE.consolidation) return { ...still, title: 'Writing the summary', busy: true };
 
 	const checking = pins.filter((pin) => pin.kind === 'checking');
@@ -242,11 +300,15 @@ export function lensView(layout: readonly LaidPart[], input: LensInput): LensVie
 	});
 
 	return {
-		headline: headlineOf(input, stage, parts, reading, pins),
+		headline: {
+			...headlineOf(input, stage, parts, reading, pins),
+			since: input.phase === 'running' ? input.progress?.updatedAt || null : null
+		},
 		parts,
 		pins,
 		counts: countsOf(parts, pins, input.phase),
 		focus: focusOf(input, reading, paths),
+		rest: restOf(layout),
 		bands: reading.bands,
 		ready: layout.length > 0
 	};

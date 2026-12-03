@@ -956,14 +956,24 @@ lens header never move, and what changes changes inside them.
   title, a claim, a file badge), then four badges that are there from the
   start: problems, checking, cleared and the share read. Each number has a
   fixed slot and rolls; a badge never appears, leaves or changes width.
+  Before the reviewers start it names the step the review waits on
+  (`Reading what the change is for`, `Running the project's checks`), and
+  while reviewers work with no call on a file it counts them
+  (`2 reviewers at work`). After 20 seconds with no progress it adds
+  `No update for 1m 38s`, counted every second, last in the line so it
+  moves nothing: a model can think for minutes, and the clock tells a slow
+  answer from a page that stopped.
 - **The map** (34% of the page, 340 to 440px) holds every changed file as a
   tile sized by the square root of its changed lines. The tiles are grouped
   by folder until the review writes its guide, then by the guide's
   chapters; on that change they glide to their parts on the soft spring,
   bare for the flight, and their names fade back when they land (past 80
   files they change at once). A tile is an outline while it waits, the
-  accent tint with a slow breath while it is read, the selected fill once
-  read, and the tint of its worst problem after one is proven. It prints
+  accent tint with a slow breath while a reviewer at work holds it or a
+  call reads it, the selected fill once read, and the tint of its worst
+  problem after one is proven. The diff the server hands a reviewer before
+  it starts is not a read: the file is read when a later call on it ends
+  or its reviewer is done. It prints
   the file's name only where the name fits whole, on one line or broken
   before the extension; a tile too small for it stays bare and the line
   under the map names it. Problem numbers sit in its corner (three at
@@ -971,8 +981,8 @@ lens header never move, and what changes changes inside them.
   line under the map is the legend, or the file under the pointer or the
   focus.
 - **The lens** shows one file: a 24px header in line with the map's first
-  part (file badge, line counts, where the review is with it, Follow, Open
-  in Changes), then the guide's sentence for its part, then its hunks
+  part (file badge with no tooltip, line counts, where the review is with it,
+  Follow, Open in Changes), then the guide's sentence for its part, then its hunks
   through the kit's `CodeLines` with each claim under its line. A claim
   reads `To check`, `Checking`, its tier once proven (with its number,
   unless it is an FYI), `Not proven` or `Dropped`; the verdict's reason
@@ -981,6 +991,9 @@ lens header never move, and what changes changes inside them.
   with the way to Changes for the rest.
 - **Follow.** The lens follows the review: the claim that changed last,
   else the file being read, and it stays at least 4.5 seconds on a file.
+  Before the review reads anything it rests on the file with the most
+  changed lines (a lockfile only when nothing else changed), never on the
+  first file of the diff, which is often a dotfile of one line.
   A file it moved to fades in. A pick by the person (a tile, a problem,
   `j` or `k`) shows at once and stops the following; Follow or `f` gives
   it back.

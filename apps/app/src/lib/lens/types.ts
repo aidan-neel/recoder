@@ -78,6 +78,8 @@ export interface LensHeadline {
 	file: string | null;
 	/** True while the review works; false when it waits, is paused or has ended. */
 	busy: boolean;
+	/** When the running review last sent progress, an ISO time, for the line's quiet clock; null when it does not run. */
+	since: string | null;
 }
 
 /** The review so far, in counts. */
@@ -113,6 +115,8 @@ export interface LensView {
 	counts: LensCounts;
 	/** Where the review is at work, which the lens shows while it follows; null before it reads. */
 	focus: LensTarget | null;
+	/** The file the lens shows before the review reads anything; null when the diff has no file. */
+	rest: string | null;
 	/** The lines being read now, by file. */
 	bands: ReadonlyMap<string, LineRange>;
 	/** True once the diff's files are known. */

@@ -42,7 +42,7 @@ export function LensPane({ view, follow, onLink }: LensPaneProps) {
 			<header className="lens-pane-head">
 				{shown ? (
 					<>
-						<FileChip path={shown.file.path} />
+						<FileChip path={shown.file.path} tooltip={false} />
 						<DiffStat additions={shown.file.additions} deletions={shown.file.deletions} />
 						<SwapText className="lens-pane-state" textClassName="lens-pane-state-text" id={shown.tile.state}>
 							<span data-state={shown.tile.state}>{STATE_WORDS[shown.tile.state]}</span>

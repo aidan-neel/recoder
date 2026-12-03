@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { emptyReviewProgress, STAGE, type ReviewProgress, type ReviewToolCall } from '@recoder/shared';
+import {
+	emptyReviewProgress,
+	STAGE,
+	type ReviewAssignment,
+	type ReviewProgress,
+	type ReviewToolCall
+} from '@recoder/shared';
 
 import { readingOf } from '../../src/lib/lens/lens-reading';
 
@@ -17,6 +23,14 @@ function call(id: string, input: ReviewToolCall['input'], extra: Partial<ReviewT
 		input,
 		...extra
 	};
+}
+
+function reviewer(
+	status: ReviewAssignment['status'],
+	scope: ReviewAssignment['scope'],
+	startedAt?: string
+): ReviewAssignment {
+	return { id: 'part-1', role: 'reviewer', title: '', reason: '', status, scope, startedAt };
 }
 
 function progress(extra: Partial<ReviewProgress>): ReviewProgress {
@@ -98,11 +112,17 @@ describe('readingOf', () => {
 		expect([...reading.read]).toEqual(['src/a.ts']);
 	});
 
-	test('keeps the last file of a reviewer at work lit between two of its calls', () => {
+	test('keeps the last file of a reviewer at work lit between two of its calls, and the lens on it', () => {
 		const reading = readingOf(
 			progress({
-				toolCalls: [call('c1', { action: 'readFile', path: 'src/a.ts' }, { status: 'done', exitCode: 0 })],
-				assignments: [{ id: 'part-1', role: 'reviewer', title: '', reason: '', status: 'running', scope: [] }]
+				toolCalls: [
+					call(
+						'c1',
+						{ action: 'readFile', path: 'src/a.ts', startLine: 4, endLine: 9 },
+						{ status: 'done', exitCode: 0, startedAt: '2026-11-23T10:00:05.000Z' }
+					)
+				],
+				assignments: [reviewer('running', [], '2026-11-23T10:00:00.000Z')]
 			}),
 			STAGE.reviewing,
 			PATHS,
@@ -111,21 +131,52 @@ describe('readingOf', () => {
 
 		expect([...reading.reading]).toEqual(['src/a.ts']);
 		expect(reading.read.has('src/a.ts')).toBe(true);
+		expect(reading.at).toEqual({ path: 'src/a.ts', line: 4, startedAt: '2026-11-23T10:00:05.000Z' });
+		expect(reading.bands.get('src/a.ts')).toEqual({ start: 4, end: 9 });
+	});
+
+	test('a diff handed to a reviewer is not a read: its files are with it while it works, and unread when it stops with no answer', () => {
+		const handover = ['src/a.ts', 'src/b.ts'].map((path) =>
+			call(path, { action: 'readDiff', path }, { status: 'done', exitCode: 0, startedAt: '2026-11-23T10:00:00.100Z' })
+		);
+
+		const scope = [
+			{ path: 'src/a.ts', hunkIds: [] },
+			{ path: 'src/b.ts', hunkIds: [] }
+		];
+
+		const queued = readingOf(
+			progress({ toolCalls: handover, assignments: [reviewer('queued', scope)] }),
+			STAGE.reviewing,
+			PATHS,
+			NONE
+		);
+
+		const running = readingOf(
+			progress({ toolCalls: handover, assignments: [reviewer('running', scope, '2026-11-23T10:00:00.200Z')] }),
+			STAGE.reviewing,
+			PATHS,
+			NONE
+		);
+
+		const stopped = readingOf(
+			progress({ toolCalls: handover, assignments: [reviewer('error', scope, '2026-11-23T10:00:00.200Z')] }),
+			STAGE.reviewing,
+			PATHS,
+			NONE
+		);
+
+		expect(queued.read.size + queued.reading.size).toBe(0);
+		expect(running.read.size).toBe(0);
+		expect([...running.reading].sort()).toEqual(['src/a.ts', 'src/b.ts']);
+		expect(running.at).toBeNull();
+		expect(stopped.read.size + stopped.reading.size).toBe(0);
 	});
 
 	test('counts every file of a finished reviewer as read, and every file once the checks begin', () => {
 		const done = readingOf(
 			progress({
-				assignments: [
-					{
-						id: 'part-1',
-						role: 'reviewer',
-						title: '',
-						reason: '',
-						status: 'done',
-						scope: [{ path: 'src/b.ts', hunkIds: [] }]
-					}
-				]
+				assignments: [reviewer('done', [{ path: 'src/b.ts', hunkIds: [] }])]
 			}),
 			STAGE.reviewing,
 			PATHS,
