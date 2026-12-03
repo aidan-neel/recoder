@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { parseBenchRunArgs } from '../../../src/cli/bench/bench-run-args';
 import { orderedCases } from '../../../src/cli/bench/dashboard-view';
 import { restoreCases, type BenchCase } from '../../../src/cli/bench/run-cases';
-import { createBenchState, readBenchState, savePrivateJson } from '../../../src/cli/bench/run-state';
+import { benchExecution, createBenchState, readBenchState, savePrivateJson } from '../../../src/cli/bench/run-state';
 
 let root: string;
 let previousDataDir: string | undefined;
@@ -27,6 +27,12 @@ test('selects a custom subset when given case ids', () => {
 		subset: 'custom',
 		only: ['case-001', 'case-002']
 	});
+});
+
+test('operator execution kill switch overrides an enabled run or checkpoint', () => {
+	expect(benchExecution(true, 'off')).toBe(false);
+	expect(benchExecution(true, 'on')).toBe(true);
+	expect(benchExecution(false, 'on')).toBe(false);
 });
 
 test('allows verbose results without overriding resumed run settings', () => {

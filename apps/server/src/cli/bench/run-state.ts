@@ -6,6 +6,10 @@ import { z } from 'zod';
 import { serverDataDir } from '../../util/data-dir.js';
 import type { PrResult } from '../../eval/benchmark-report.js';
 
+export function benchExecution(requested: boolean, operator = process.env.RECODER_EXEC) {
+	return requested && operator !== 'off';
+}
+
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]*$/);
 const model = z.string().regex(/^[^:\s]+:\S+$/);
 const effort = z.enum(REASONING_EFFORTS).optional();

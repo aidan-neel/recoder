@@ -5,7 +5,7 @@ import type { PrResult } from '../../eval/benchmark-report.js';
 import type { ReportFinding, ReviewReport } from '../report/report.js';
 import { selfCommand } from '../self-command.js';
 import type { BenchConfig } from './run-state.js';
-import { readCaseResult } from './run-state.js';
+import { benchExecution, readCaseResult } from './run-state.js';
 
 export interface BenchCase {
 	id: string;
@@ -91,7 +91,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 	const env = {
 		...process.env,
 		RECODER_EVAL_BLIND: '1',
-		RECODER_EXEC: config.execution ? 'on' : 'off',
+		RECODER_EXEC: benchExecution(config.execution) ? 'on' : 'off',
 		RECODER_REVIEWER_TOOLS: 'none',
 		RECODER_REVIEWER_MODE: config.mode === 'current' ? 'current' : 'native',
 		RECODER_NATIVE_REVIEW_VARIANT: config.mode === 'current' || config.mode === 'native' ? 'compact' : config.mode,

@@ -10,7 +10,7 @@ import { selectPrompt, type SelectOption } from '../terminal/prompt/select.js';
 import type { Terminal } from '../terminal/terminal.js';
 import type { BenchRunArgs } from './bench-run-args.js';
 import { listDatasets, verifyDataset, type DatasetSummary } from './dataset.js';
-import type { BenchConfig, BenchState } from './run-state.js';
+import { benchExecution, type BenchConfig, type BenchState } from './run-state.js';
 
 async function datasetDigest(dataset: DatasetSummary) {
 	return new Bun.CryptoHasher('sha256')
@@ -144,7 +144,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 		(interactive ? await selectModel('Judge', false) : undefined) ??
 		missing('--judge');
 
-	const config: BenchConfig = resumed?.config ?? {
+	const requested: BenchConfig = resumed?.config ?? {
 		dataset: dataset.name,
 		datasetDigest: digest,
 		subset,
@@ -152,6 +152,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 		mode,
 		execution:
 			mode === 'native' &&
+			benchExecution(true) &&
 			!args.noExec &&
 			(!interactive ||
 				(await pick('Code execution', [
@@ -181,6 +182,8 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 					)
 				: 50)
 	};
+
+	const config = { ...requested, execution: benchExecution(requested.execution) };
 
 	for (const [role, model, native] of [
 		['Reviewer', config.reviewer, mode !== 'current'],
