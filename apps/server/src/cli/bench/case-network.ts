@@ -21,8 +21,9 @@ export async function validateNetworkDates(dataset: string, ids: readonly string
 		);
 }
 
-function packageNames(repo: string) {
+export function packageNames(repo: string) {
 	const names = new Set<string>();
+	let unreadable = false;
 
 	for (const tree of ['refs/heads/main', 'refs/pull/1/head']) {
 		const blobs = git(repo, ['ls-tree', '-rz', tree]).split('\0');
@@ -35,16 +36,16 @@ function packageNames(repo: string) {
 			let name: unknown;
 
 			try {
-				({ name } = JSON.parse(git(repo, ['cat-file', 'blob', match[1]!])) ?? {});
+				({ name } = JSON.parse(git(repo, ['cat-file', 'blob', match[1]!]).replace(/^\uFEFF/, '')) ?? {});
 			} catch {
-				throw new Error('Cannot determine reviewed package names: a tracked package.json is unreadable.');
+				unreadable = true;
 			}
 
 			if (typeof name === 'string') names.add(name);
 		}
 	}
 
-	return [...names];
+	return { reviewedPackages: [...names], unreadable };
 }
 
 function checkMarkers(entry: RealPrCase) {
@@ -71,12 +72,13 @@ export async function withCaseNetwork<T>(
 	if (!entry?.headCommittedAt) throw new Error('Registry networking requires a recovered original head commit date.');
 
 	const audit = checkMarkers(entry);
-	const reviewedPackages = packageNames(join(dataset, 'forges', `${id}.git`));
+	const { reviewedPackages, unreadable } = packageNames(join(dataset, 'forges', `${id}.git`));
 
 	return withRegistry(
 		{
 			cutoff: entry.headCommittedAt,
 			reviewedPackages,
+			denyReason: unreadable ? 'Cannot identify reviewed packages: unreadable package.json' : undefined,
 			auditMetadata: audit,
 			async auditArtifact({ bytes }) {
 				const tar = await inflate(bytes, { maxOutputLength: 64 * 1024 * 1024 });

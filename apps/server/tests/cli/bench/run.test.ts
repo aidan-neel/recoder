@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseBenchRunArgs } from '../../../src/cli/bench/bench-run-args';
-import { validateNetworkDates } from '../../../src/cli/bench/case-network';
+import { packageNames, validateNetworkDates } from '../../../src/cli/bench/case-network';
+import { git } from '../../../src/eval/real-pr-git';
 import { orderedCases } from '../../../src/cli/bench/dashboard-view';
 import { restoreCases, type BenchCase } from '../../../src/cli/bench/run-cases';
 import { benchCaseResult } from '../../../src/cli/bench/run-results';
@@ -54,6 +55,24 @@ test('network preflight rejects only selected cases with missing original head d
 	await expect(validateNetworkDates(root, ['case-001', 'case-002'])).rejects.toThrow(
 		'--network requires recovered original head commit dates for: case-002.'
 	);
+});
+
+test('network policy identifies BOM-prefixed names and flags unreadable package manifests', async () => {
+	git(root, ['init', '-b', 'main']);
+	await writeFile(join(root, 'package.json'), '\uFEFF{"name":"reviewed"}');
+	git(root, ['add', 'package.json']);
+
+	const commit = ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture'];
+
+	git(root, commit);
+	git(root, ['update-ref', 'refs/pull/1/head', 'HEAD']);
+	expect(packageNames(root)).toEqual({ reviewedPackages: ['reviewed'], unreadable: false });
+
+	await writeFile(join(root, 'package.json'), '{');
+	git(root, ['add', 'package.json']);
+	git(root, commit);
+	git(root, ['update-ref', 'refs/pull/1/head', 'HEAD']);
+	expect(packageNames(root)).toEqual({ reviewedPackages: ['reviewed'], unreadable: true });
 });
 
 test('a failed case counts its labeled bug as missed, but a queued case does not', () => {

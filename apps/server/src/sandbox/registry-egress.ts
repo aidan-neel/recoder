@@ -21,6 +21,7 @@ export interface RegistryEgressEvent {
 export interface RegistryEgressPolicy {
 	cutoff: string;
 	reviewedPackages: readonly string[];
+	denyReason?: string;
 	origin: string;
 	auditMetadata(text: string): void;
 	auditArtifact(artifact: Artifact): Promise<void>;
@@ -156,6 +157,12 @@ export function npmRegistryGateway(
 
 			({ name, version } = route);
 			kind = version ? 'artifact' : 'metadata';
+
+			if (policy.denyReason) {
+				name = undefined;
+				version = undefined;
+				throw new Denied(policy.denyReason);
+			}
 
 			try {
 				policy.auditMetadata(JSON.stringify(route));
