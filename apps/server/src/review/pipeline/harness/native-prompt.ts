@@ -98,6 +98,19 @@ export function vllmNativePrompt(
 	const heading = 'Numbered changed hunks (data):';
 	let remaining = inputBytes - Buffer.byteLength([...sections, message(patch.hunks.length), heading, ''].join('\n\n'));
 	let optional = Math.max(0, Math.floor(remaining / 4));
+	const included = new Set<string>();
+	const hunks: string[] = [];
+
+	for (const { id, text } of patch.hunks) {
+		const bytes = Buffer.byteLength(text) + 2;
+
+		if (bytes > remaining) continue;
+		included.add(id);
+		hunks.push(text);
+		remaining -= bytes;
+	}
+
+	if (!included.size) throw new Error('No changed hunk fits the vLLM context window. Choose a larger context window.');
 
 	for (const section of [
 		run.input.instructions && `Developer review direction: ${run.input.instructions}`,
@@ -114,25 +127,11 @@ export function vllmNativePrompt(
 
 		const bytes = Buffer.byteLength(section) + 2;
 
-		if (bytes > optional) continue;
+		if (bytes > optional || bytes > remaining) continue;
 		sections.push(section);
 		optional -= bytes;
 		remaining -= bytes;
 	}
-
-	const included = new Set<string>();
-	const hunks: string[] = [];
-
-	for (const { id, text } of patch.hunks) {
-		const bytes = Buffer.byteLength(text) + 2;
-
-		if (bytes > remaining) continue;
-		included.add(id);
-		hunks.push(text);
-		remaining -= bytes;
-	}
-
-	if (!included.size) throw new Error('No changed hunk fits the vLLM context window. Choose a larger context window.');
 
 	const omitted = patch.hunks.length - included.size;
 

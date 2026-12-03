@@ -33,6 +33,20 @@ test('small files share a native scope and a large file splits without losing th
 	);
 });
 
+test('vLLM keeps a hunk that only fits without optional guidance', () => {
+	const inventory = buildInventory(file('src/index.ts', [3500]) + '\n');
+	const patch = nativePatch(inventory);
+	const run = { inventory, input: { instructions: undefined }, dismissals: [] };
+	const unbounded = vllmNativePrompt(run, patch, [], false, 32768);
+	const contextWindow = 4 * Math.ceil((Buffer.byteLength(unbounded.prompt) + 272) / 3);
+
+	inventory.guidelines = 'Optional guideline. '.repeat(20);
+
+	const { included } = vllmNativePrompt(run, patch, [], false, contextWindow);
+
+	expect([...included]).toEqual([patch.hunks[0]!.id]);
+});
+
 test('vLLM keeps higher-risk hunks and reports what did not fit the model context', () => {
 	const inventory = buildInventory([file('README.md', [3500]), file('src/transactions.ts', [3500])].join('\n') + '\n');
 	const patch = nativePatch(inventory);
