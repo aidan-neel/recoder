@@ -14,9 +14,9 @@ const sandboxAvailable = await checkNativeSandbox(new AbortController().signal).
 	() => false
 );
 
-test.skipIf(!sandboxAvailable)(
-	'a vLLM reviewer can execute in the OpenCode sandbox without endpoint secrets',
-	async () => {
+test.skipIf(!sandboxAvailable).each([true, false])(
+	'OpenCode vLLM review enforces its tool boundary (execution: %s)',
+	async (execution) => {
 		const directory = await mkdtemp(join(tmpdir(), 'opencode-native-'));
 		const ledger = join(directory, 'spend.ndjson');
 		const responses: unknown[] = [];
@@ -29,7 +29,11 @@ test.skipIf(!sandboxAvailable)(
 				const { tools, messages } = await request.json();
 
 				if (messages.length === 1) {
-					const tool = tools.find((name: string) => name.endsWith('_exec'));
+					expect(tools.map((name: string) => name.split('_').at(-1)).sort()).toEqual(
+						execution ? ['exec', 'grep', 'list', 'read'] : ['grep', 'list', 'read']
+					);
+
+					const tool = tools.find((name: string) => name.endsWith(execution ? '_exec' : '_read'));
 
 					const command =
 						'test -z "${OPENCODE_CONFIG_CONTENT:-}" && test ! -e /head/.git && cd /notes/work && printf ok > probe && cat src.txt probe /diff';
@@ -41,7 +45,20 @@ test.skipIf(!sandboxAvailable)(
 								message: {
 									role: 'assistant',
 									tool_calls: [
-										{ id: '1', type: 'function', function: { name: tool, arguments: JSON.stringify({ command }) } }
+										{
+											id: '1',
+											type: 'function',
+											function: { name: tool, arguments: JSON.stringify(execution ? { command } : { path: '/diff' }) }
+										},
+										...(!execution
+											? [
+													{
+														id: '2',
+														type: 'function',
+														function: { name: tool, arguments: JSON.stringify({ path: '/proc/self/environ' }) }
+													}
+												]
+											: [])
 									]
 								}
 							}
@@ -49,7 +66,11 @@ test.skipIf(!sandboxAvailable)(
 					});
 				}
 
-				responses.push(messages.at(-1)?.content);
+				responses.push(
+					...messages
+						.filter((message: { role: string }) => message.role === 'tool')
+						.map((message: { content: string }) => message.content)
+				);
 
 				return Response.json({ usage, choices: [{ message: { content: '{"findings":[]}' } }] });
 			}
@@ -86,13 +107,19 @@ test.skipIf(!sandboxAvailable)(
 					prompt: 'blind review',
 					diff: ' diff',
 					signal: new AbortController().signal,
-					execution: true
+					execution
 				},
 				JSON.parse
 			);
 
 			expect(result).toEqual({ findings: [] });
-			expect(responses).toEqual(['Exit 0\ntracked ok diff']);
+
+			if (execution) expect(responses).toEqual(['Exit 0\ntracked ok diff']);
+			else {
+				expect(responses[0]).toMatch(/^Exit 0\n *1\t diff\n$/);
+				expect(responses[1]).toBe('Exit 1\n');
+			}
+
 			expect(await Bun.file(join(directory, 'probe')).exists()).toBe(false);
 
 			expect(await benchmarkLedger(ledger, new Set(['bench/example']))).toMatchObject({

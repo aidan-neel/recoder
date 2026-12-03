@@ -1,21 +1,11 @@
 import type { TokenUsage } from '@recoder/shared';
-import { z } from 'zod';
 import { trackTokenCall, withTokenStage } from '../../models/metrics';
 import { openNativeCommandSession } from '../../review/pipeline/harness/native-sandbox';
 import { BenchmarkSpend } from '../benchmark-spend';
 import type { AgentRun, AgentRunOptions, NativeReviewCall } from '../contract';
 import { retainReviewerPrompt } from '../reviewer-artifacts';
 import { withMcpToolCatalog } from '../tools/mcp-host';
-
-const commandInput = z.object({ command: z.string().min(1).max(16_384) });
-
-const catalog = [
-	{
-		name: 'exec',
-		description: 'Run a shell command in the isolated review snapshot. The original checkout is read-only.',
-		inputSchema: z.toJSONSchema(commandInput)
-	}
-];
+import { nativeReviewCommand, nativeReviewTools } from './opencode-review-tools';
 
 function addUsage(prior: TokenUsage | null, next: TokenUsage): TokenUsage {
 	if (!prior) return next;
@@ -40,7 +30,9 @@ export async function nativeOpenCodeReview<T>(
 	parse: (text: string) => T,
 	redact: string[] = []
 ): Promise<T> {
-	const sandbox = await openNativeCommandSession(call);
+	const allowExec = call.execution === true && env.RECODER_EXEC !== 'off';
+	const sandbox = await openNativeCommandSession({ ...call, execution: allowExec });
+	const catalog = nativeReviewTools(allowExec);
 	const done = new AbortController();
 	let running: ReturnType<typeof sandbox.run> | undefined;
 	let usage: TokenUsage | null = null;
@@ -60,16 +52,18 @@ export async function nativeOpenCodeReview<T>(
 						model: call.model,
 						stage: 'reviewer',
 						reasoningEffort: call.reasoningEffort,
-						system: 'You are a code reviewer. Use the provided exec tool for repository commands.',
-						tools: ['exec'],
+						system: allowExec
+							? 'You are a code reviewer. Execute checks only through the provided exec tool.'
+							: 'You are a code reviewer. Use the provided read, grep and list tools to inspect the repository and /diff. No shell is available.',
+						tools: catalog.map(({ name }) => name),
 						async runTool(name, args) {
-							const input = commandInput.safeParse(args);
+							const command = nativeReviewCommand(name, args, allowExec);
 
-							if (name !== 'exec' || !input.success) return { text: 'Invalid command.', isError: true };
+							if (command === undefined) return { text: 'Invalid tool arguments.', isError: true };
 							if (running) return { text: 'Wait for the current command before starting another.', isError: true };
 
 							try {
-								running = sandbox.run(input.data.command, signal);
+								running = sandbox.run(command, signal);
 
 								const { stdout, stderr, code } = await running;
 

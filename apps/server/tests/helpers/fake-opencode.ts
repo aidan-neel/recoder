@@ -125,7 +125,7 @@ async function chat(session, body, signal) {
 			messages.push(first);
 			for (const { id, function: { name, arguments: args } } of first.tool_calls) {
 				if (!tools.includes(name)) throw new Error('Unexpected tool');
-				const outcome = await callTool(session, body, { tool: 'exec', args: JSON.parse(args) });
+				const outcome = await callTool(session, body, { tool: name.split('_').at(-1), args: JSON.parse(args) });
 				messages.push({ role: 'tool', tool_call_id: id, content: outcome.text });
 			}
 			const last = await complete();
