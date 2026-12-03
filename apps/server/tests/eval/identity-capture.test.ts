@@ -202,7 +202,13 @@ test('local benchmark identities record the CLI budget and its subagent cap', as
 	const { tuning } = benchReviewOptions(config, local, 'pr-7');
 	const saved = getStoredSettings();
 
-	setReviewOverrides({ ...saved, tokenBudget: tuning.budget === 'low' ? 'high' : 'low', subagentCap: 1 });
+	setReviewOverrides({
+		...saved,
+		tokenBudget: tuning.budget === 'low' ? 'high' : 'low',
+		subagentCap: 1,
+		verifierModelId: 'codex:gpt-5',
+		disabledProviders: ['codex']
+	});
 
 	try {
 		const identity = await captureBenchIdentity(
@@ -215,6 +221,7 @@ test('local benchmark identities record the CLI budget and its subagent cap', as
 		);
 
 		expect(identity.limits.settings).toMatchObject({ tokenBudget: tuning.budget, subagentCap: subagentCapOf(tuning) });
+		expect(identity.models).not.toHaveProperty('verifier');
 	} finally {
 		setReviewOverrides(saved);
 	}

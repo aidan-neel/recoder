@@ -80,7 +80,7 @@ export interface RunIdentity {
 		server: string;
 	};
 	/** Each review stage's model and settings. Reviewer calls send no seed. */
-	models: { orchestrator: StageModel; specialist: StageModel; verifier: StageModel };
+	models: { orchestrator: StageModel; specialist: StageModel; verifier?: StageModel };
 	judge: { model: string; provider: string; endpoint?: string; effort: string; version: number; seed: number };
 	/**
 	 * Every `RECODER_*` variable the server runs with, but for keys, endpoints,

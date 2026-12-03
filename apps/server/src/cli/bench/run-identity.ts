@@ -92,7 +92,7 @@ export async function captureBenchIdentity(
 		const models = {
 			orchestrator: stage(configForOrchestrator()),
 			specialist: stage(configForSubagent()),
-			verifier: stage(configForVerifier())
+			...(config.mode === 'current' && { verifier: stage(configForVerifier()) })
 		};
 
 		const providers = new Set([...Object.values(models).map(({ provider }) => provider), judge.provider]);
