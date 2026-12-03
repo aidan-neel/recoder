@@ -29,11 +29,10 @@ export function panel(
 export function meter(surface: Surface, percent: number, width: number): string {
 	const ratio = Math.min(1, Math.max(0, percent / 100));
 	const unicode = surface.glyphs.bar === '│';
-	const eighths = Math.round(ratio * width * 8);
-	const whole = Math.floor(eighths / 8);
-	const partial = eighths % 8;
-	const fill = (unicode ? '█' : '=').repeat(whole) + (partial ? (unicode ? ' ▏▎▍▌▋▊▉'[partial] : '=') : '');
-	const track = (unicode ? '─' : '-').repeat(width - whole - Number(partial !== 0));
+	const whole = ratio > 0 ? Math.max(1, Math.round(ratio * width)) : 0;
+	const color = surface.paint.info('x') !== 'x';
+	const fill = (unicode && color ? '━' : '=').repeat(whole);
+	const track = (unicode && color ? '━' : '-').repeat(width - whole);
 
-	return surface.paint.info(fill) + surface.paint.muted(track);
+	return surface.paint.info(fill) + surface.paint.track(track);
 }

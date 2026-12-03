@@ -144,7 +144,9 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 		const complete = entries.every((entry) => entry.result);
 
 		const comparison =
-			args.compare && baseline ? compareReports({ path: args.compare, report: baseline }, { path, report }) : null;
+			args.compare && baseline
+				? compareReports({ path: args.compare, report: baseline }, { path, report }, [], true)
+				: null;
 
 		const value = {
 			schemaVersion: 1,
@@ -157,13 +159,15 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 			comparison: comparison?.comparable ?? null
 		};
 
-		await printResult(terminal, value, () => [
-			...resultsView(report, terminal, baseline),
-			...(comparison?.lines ?? []),
-			'',
-			`Report: ${path}`,
-			...(complete ? [] : [`Resume: ${resume}`])
-		]);
+		await printResult(terminal, value, () =>
+			resultsView(report, terminal, {
+				baseline,
+				comparison,
+				verbose: args.verbose,
+				path,
+				resume: complete ? undefined : resume
+			})
+		);
 
 		return signal.aborted || control.draining ? EXIT.cancelled : complete ? EXIT.ok : EXIT.failed;
 	} finally {

@@ -24,14 +24,15 @@ const flags = {
 	'no-exec': { type: 'boolean' },
 	resume: string,
 	compare: string,
+	verbose: { type: 'boolean' },
 	yes: { type: 'boolean' }
 } as const;
 
 export function parseBenchRunArgs(argv: string[], cwd: string) {
 	const { values } = parseCommandLine(argv, { options: flags, allowPositionals: false, strict: true });
 
-	if (values.resume && Object.keys(values).some((key) => !['resume', 'compare', 'yes'].includes(key)))
-		throw usageError('--resume uses the saved configuration; only --compare and --yes can override it.');
+	if (values.resume && Object.keys(values).some((key) => !['resume', 'compare', 'verbose', 'yes'].includes(key)))
+		throw usageError('--resume uses the saved configuration; only --compare, --verbose and --yes can be added.');
 
 	const only = values.only?.split(',').map((id) => id.trim());
 
@@ -71,6 +72,7 @@ export function parseBenchRunArgs(argv: string[], cwd: string) {
 		noExec: values['no-exec'] === true,
 		resume: values.resume ? resolve(cwd, values.resume) : undefined,
 		compare: values.compare ? resolve(cwd, values.compare) : undefined,
+		verbose: values.verbose === true,
 		yes: values.yes === true
 	};
 }

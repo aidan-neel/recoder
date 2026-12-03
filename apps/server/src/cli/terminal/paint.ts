@@ -14,7 +14,11 @@ const STYLES = {
 	info: [94, 39],
 	code: [36, 39],
 	judging: [35, 39],
-	selected: [7, 27]
+	selected: [7, 27],
+	pill: [100, 49],
+	pillOn: [42, 49],
+	pillOff: [43, 49],
+	track: [90, 39]
 } as const satisfies Record<string, StyleCodes>;
 
 type StyleName = keyof typeof STYLES;
@@ -42,7 +46,11 @@ function paintWith(style: (codes: StyleCodes) => (text: string) => string): Pain
 		info: style(STYLES.info),
 		code: style(STYLES.code),
 		judging: style(STYLES.judging),
-		selected: style(STYLES.selected)
+		selected: style(STYLES.selected),
+		pill: style(STYLES.pill),
+		pillOn: style(STYLES.pillOn),
+		pillOff: style(STYLES.pillOff),
+		track: style(STYLES.track)
 	};
 }
 

@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseBenchRunArgs } from '../../../src/cli/bench/bench-run-args';
-import { restoreCases } from '../../../src/cli/bench/run-cases';
+import { orderedCases } from '../../../src/cli/bench/dashboard-view';
+import { restoreCases, type BenchCase } from '../../../src/cli/bench/run-cases';
 import { createBenchState, readBenchState, savePrivateJson } from '../../../src/cli/bench/run-state';
 
 let root: string;
@@ -26,6 +27,21 @@ test('selects a custom subset when given case ids', () => {
 		subset: 'custom',
 		only: ['case-001', 'case-002']
 	});
+});
+
+test('allows verbose results without overriding resumed run settings', () => {
+	expect(parseBenchRunArgs(['--resume', 'run', '--verbose'], root)).toMatchObject({
+		resume: join(root, 'run'),
+		verbose: true
+	});
+});
+
+test('moves active work above completed and queued cases without changing their input order', () => {
+	const statuses = ['queued', 'done', 'judging', 'failed', 'reviewing', 'queued'] as const;
+	const cases: BenchCase[] = statuses.map((status, i) => ({ id: String(i), status, step: '', events: [] }));
+
+	expect(orderedCases(cases).map(({ id }) => id)).toEqual(['2', '4', '1', '3', '0', '5']);
+	expect(cases.map(({ status }) => status)).toEqual([...statuses]);
 });
 
 test.each(

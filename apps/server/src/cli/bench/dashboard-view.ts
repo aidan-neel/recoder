@@ -4,55 +4,16 @@ import { formatDuration } from '../terminal/duration.js';
 import { spinnerFrame } from '../terminal/spinner.js';
 import type { Surface } from '../terminal/surface.js';
 import { padEnd, padStart, truncate } from '../terminal/text.js';
-import type { BenchCase, RunControl } from './run-cases.js';
+import { cleanBenchText, type BenchCase, type RunControl } from './run-cases.js';
 import type { BenchConfig } from './run-state.js';
+import { money, scoreCards } from './score-view.js';
 
 type Rollup = ReturnType<typeof benchmarkRollup>;
 
-export const money = (value?: number | null) => (value == null ? '—' : `$${value.toFixed(3)}`);
+export function orderedCases(entries: readonly BenchCase[]) {
+	const priority = { reviewing: 0, judging: 0, adjudicating: 0, failed: 1, done: 1, queued: 2 };
 
-const decimal = (value?: number | null) => (value == null ? '—' : value.toFixed(2));
-
-export function scoreCards(surface: Surface, rollup: Rollup, spend?: number, baseline?: Rollup) {
-	const ratio = (value: Rollup) => (value.labeledBugs ? value.matchedBugs / value.labeledBugs : null);
-
-	const perPr =
-		spend === undefined ? rollup.usage?.perPr.usd : rollup.scoredPrRuns ? spend / rollup.scoredPrRuns : null;
-
-	const perBug =
-		spend === undefined ? rollup.usage?.perBug.usd : rollup.confirmedBugs ? spend / rollup.confirmedBugs : null;
-
-	const cards = [
-		['Recall', `${rollup.matchedBugs}/${rollup.labeledBugs}`, ratio(rollup), baseline && ratio(baseline), true],
-		[
-			surface.columns < 110 ? 'FP %' : 'False positives',
-			rollup.falsePositivePercent == null ? '—' : `${decimal(rollup.falsePositivePercent)}%`,
-			rollup.falsePositivePercent,
-			baseline?.falsePositivePercent,
-			false
-		],
-		['Bugs / PR', decimal(rollup.bugsPerPr), rollup.bugsPerPr, baseline?.bugsPerPr, true],
-		['$ / PR', money(perPr), perPr, baseline?.usage?.perPr.usd, false],
-		['$ / bug', money(perBug), perBug, baseline?.usage?.perBug.usd, false]
-	] as const;
-
-	const width = surface.columns;
-	const count = width >= 86 ? cards.length : width >= 57 ? 3 : width >= 40 ? 2 : 1;
-
-	return Array.from({ length: Math.ceil(cards.length / count) }, (_, row) => {
-		const group = cards.slice(row * count, (row + 1) * count);
-		const size = Math.floor((width - count + 1) / count);
-
-		const cells = group.map(([label, value, current, previous, higher]) => {
-			const diff = current == null || previous == null ? 0 : current - previous;
-			const direction = diff ? (diff > 0 ? '↑' : '↓') : '';
-			const delta = diff ? (diff > 0 === higher ? surface.paint.ok(direction) : surface.paint.error(direction)) : '';
-
-			return panel(surface, label, size, [surface.paint.strong(value) + (delta ? `  ${delta}` : '')]);
-		});
-
-		return cells[0]!.map((_, line) => cells.map((cell) => cell[line]).join(' '));
-	}).flat();
+	return [...entries].sort((a, b) => priority[a.status] - priority[b.status]);
 }
 
 function status(surface: Surface, entry: BenchCase, now: number, kindOnly = false) {
@@ -82,36 +43,48 @@ function caseList(
 	height: number,
 	now: number
 ) {
-	const capacity = Math.max(1, height - 3);
-	const offset = Math.min(Math.max(0, selected - Math.floor(capacity / 2)), Math.max(0, entries.length - capacity));
-	const shown = entries.slice(offset, offset + capacity);
+	const slots = Math.max(1, height - 3);
+	const queued = entries.filter((entry) => entry.status === 'queued').length;
+	const collapse = slots > 1 && entries.length > slots && queued > 1;
+	const capacity = slots - Number(collapse);
+	const picked = entries[selected];
+	const listed = collapse ? entries.filter((entry) => entry.status !== 'queued' || entry === picked) : entries;
+	const index = listed.indexOf(picked!);
+	const offset = Math.min(Math.max(0, index - Math.floor(capacity / 2)), Math.max(0, listed.length - capacity));
+	const shown = listed.slice(offset, offset + capacity);
 	const columns = width < 50 ? [11, 3, 7, 5, 7, 7] : [11, 14, 7, 5, 7, 7];
 	const stepWidth = width - columns.reduce((sum, size) => sum + size + 1, 0) - 4;
 
 	if (stepWidth >= 12) columns.push(stepWidth);
 
-	const rows = shown.map((entry, index) => {
-		const active = index + offset === selected;
+	const rows = shown.map((entry) => {
+		const active = entry === picked;
 		const elapsed = entry.started ? formatDuration((entry.ended ?? now) - entry.started) : '—';
 
 		const values = [
 			`${active ? surface.glyphs.pointer : ' '} ${entry.id}`,
-			status(surface, entry, now, width < 50),
-			elapsed,
-			String(entry.findings ?? '—'),
-			entry.tokens?.toLocaleString('en-US') ?? '—',
-			money(entry.cost),
-			...(columns.length === 7 ? [entry.step] : [])
+			...(entry.status === 'queued'
+				? [width < 50 ? surface.glyphs.separator : 'Queued', '', '', '', '', ...(columns.length === 7 ? [''] : [])]
+				: [
+						status(surface, entry, now, width < 50),
+						elapsed,
+						String(entry.findings ?? '—'),
+						entry.tokens?.toLocaleString('en-US') ?? '—',
+						money(entry.cost),
+						...(columns.length === 7 ? [entry.step] : [])
+					])
 		];
 
 		const line = row(surface, values, columns);
 
-		return active ? surface.paint.selected(line) : line;
+		return active ? surface.paint.selected(line) : entry.status === 'queued' ? surface.paint.muted(line) : line;
 	});
+
+	const hiddenQueued = collapse ? queued - shown.filter((entry) => entry.status === 'queued').length : 0;
 
 	return panel(
 		surface,
-		`Cases  ${offset + 1}–${offset + shown.length} of ${entries.length}`,
+		collapse ? `Cases  ${entries.length} total` : `Cases  ${offset + 1}–${offset + shown.length} of ${entries.length}`,
 		width,
 		[
 			surface.paint.muted(
@@ -129,7 +102,8 @@ function caseList(
 					columns
 				)
 			),
-			...rows
+			...rows,
+			...(hiddenQueued ? [surface.paint.muted(`+ ${hiddenQueued} queued`)] : [])
 		],
 		height - 2
 	);
@@ -178,39 +152,64 @@ function detailLines(surface: Surface, entry: BenchCase, now: number, height: nu
 		.join('  ');
 
 	const findings = entry.published ?? [];
+	const detailed = height >= 16 || expanded;
+	const shown = findings.slice(0, detailed ? Math.max(1, Math.floor((height - 12) / 4)) : 1);
 
 	const lines = [
 		`${status(surface, entry, now)}   ${paint.muted(entry.repo ?? 'Blind snapshot')}`,
 		timeline,
 		entry.status === 'failed' ? paint.error(entry.step) : paint.strong(entry.step),
-		...(height >= 10 ? [''] : []),
+		...(detailed ? [''] : []),
 		paint.strong(`Findings${entry.findings === undefined ? '' : `  ${entry.findings}`}`),
-		...(findings.length
-			? findings.slice(0, expanded ? 8 : 3).map((finding) => {
-					const color =
-						finding.severity === 'error' ? paint.error : finding.severity === 'warning' ? paint.warning : paint.muted;
-
-					const outcome = finding.verification?.outcome;
-
-					return `${color(finding.severity)}  ${finding.title || 'Untitled finding'}${outcome ? `  ${paint.muted(outcome)}` : ''}`;
-				})
+		...(shown.length
+			? shown.flatMap((finding) => findingCard(surface, finding, detailed))
 			: [paint.muted(entry.findings === 0 ? 'No findings published' : 'Waiting for published findings')]),
-		...(height >= 10 ? [''] : []),
-		paint.strong('Activity')
+		...(detailed && findings.length > shown.length
+			? [paint.muted(`+ ${findings.length - shown.length} findings`)]
+			: []),
+		...(detailed ? [''] : []),
+		paint.strong('Network') + '  ' + paint.muted('Network off'),
+		...(detailed ? [''] : []),
+		paint.strong('Activity · tools & commands')
 	];
 
 	const limit = Math.max(1, height - lines.length);
 
-	return [
-		...lines,
-		...(entry.events.length
-			? entry.events
-					.slice(-limit)
-					.map((event) =>
-						/^\d\d:\d\d:\d\d /.test(event) ? `${paint.muted(event.slice(0, 8))}  ${event.slice(9)}` : event
-					)
-			: [paint.muted('No events yet')])
+	const commands = shown.flatMap(({ verification }) => {
+		const command = verification?.evidence?.command ?? verification?.command;
+		const exit = verification?.evidence?.exitCode ?? verification?.exitCode;
+
+		return command ? [`${paint.muted(exit == null ? 'exit —' : `exit ${exit}`)}  $ ${cleanBenchText(command)}`] : [];
+	});
+
+	const tail = [
+		...entry.events
+			.slice(-8)
+			.map((event) =>
+				/^\d\d:\d\d:\d\d /.test(event) ? `${paint.muted(event.slice(0, 8))}  ${event.slice(9)}` : event
+			),
+		...commands
 	];
+
+	return [...lines, ...(tail.length ? tail.slice(-limit) : [paint.muted('No events yet')])];
+}
+
+function findingCard(surface: Surface, finding: NonNullable<BenchCase['published']>[number], detailed: boolean) {
+	const { paint } = surface;
+
+	const color =
+		finding.severity === 'error' ? paint.error : finding.severity === 'warning' ? paint.warning : paint.info;
+
+	const title = `${color(finding.severity.toUpperCase())}  ${paint.strong(cleanBenchText(finding.title ?? '') || 'Untitled finding')}`;
+	const verdict = finding.verification?.outcome ?? finding.verification?.status ?? 'not verified';
+	const location = cleanBenchText(finding.file) + (finding.line == null ? '' : `:${finding.line}`);
+	const observed = finding.verification?.evidence?.observed;
+	const evidenceId = finding.verification?.evidence?.evidenceId;
+	const metadata = `${location}  ·  ${verdict}${evidenceId ? `  ·  ${cleanBenchText(evidenceId)}` : ''}`;
+
+	return detailed
+		? ['  ' + title, '  ' + paint.muted(metadata), ...(observed ? ['  ' + paint.muted(cleanBenchText(observed))] : [])]
+		: [`${title}  ${paint.muted(verdict)}`];
 }
 
 interface DashboardOptions {
@@ -271,17 +270,29 @@ export function dashboardView(opts: DashboardOptions) {
 				? formatDuration(((now - started) / completedHere) * (entries.length - done - failed))
 				: 'estimating';
 
-	const badge = (text: string) => paint.info(`[${text}]`);
+	const badge = (text: string, style = paint.pill) => style(` ${text} `);
+	const progress = entries.length ? ((done + failed) / entries.length) * 100 : 0;
 
 	const header = [
-		`${paint.info('Re')}  ${paint.strong('Benchmark')}   ${paint.info(state === 'Running' ? spinnerFrame(surface, now) : glyphs.separator)} ${state}  ${paint.muted(formatDuration(now - started))}`,
-		[config.dataset, config.mode, config.reviewer, config.execution ? 'Exec on · Network off' : 'Read-only']
-			.map(badge)
-			.join('  '),
+		`${paint.info('Re')}  ${paint.strong('Benchmark')}   ${paint.info(state === 'Running' ? spinnerFrame(surface, now) : glyphs.separator)} ${state}  ${paint.muted(formatDuration(now - started))}${failed ? `   ${paint.error(`${failed} failed`)}` : ''}`,
+		[
+			badge(config.dataset),
+			badge(config.mode),
+			badge(config.reviewer),
+			badge(config.execution ? 'Exec on' : 'Exec off', config.execution ? paint.pillOn : paint.pillOff),
+			badge('Network off', paint.pillOff)
+		].join(' '),
 		'',
-		`${paint.strong('Progress')}  ${meter(surface, ((done + failed) / entries.length) * 100, Math.min(32, Math.max(8, columns - 59)))}  ${done + failed}/${entries.length}  ${paint.muted(`ETA ${eta}`)}${failed ? `  ${paint.error(`${failed} failed`)}` : ''}`,
-		`${paint.strong('Spend')}     ${meter(surface, (spend / config.budgetCap) * 100, Math.min(32, Math.max(8, columns - 59)))}  ${money(spend)} / ${money(config.budgetCap)}`,
-		...subscriptionLines(surface, subscriptions),
+		...meterGrid(surface, [
+			{ label: 'Progress', ratio: progress, value: `${done + failed}/${entries.length} · ETA ${eta}` },
+			{
+				label: 'Spend',
+				ratio: (spend / config.budgetCap) * 100,
+				value: `${money(spend)} / ${money(config.budgetCap)}`
+			},
+			...subscriptionMeters(subscriptions)
+		]),
+		'',
 		...scoreCards(surface, rollup, spend, baseline)
 	];
 
@@ -291,23 +302,25 @@ export function dashboardView(opts: DashboardOptions) {
 		key(glyphs.bar === '│' ? '↑↓' : 'Up/Down', 'Select'),
 		key('Enter', detail ? 'Overview' : 'Details'),
 		key('Space', control.paused ? 'Resume' : 'Pause'),
-		key('Q', 'Save & quit'),
+		key('Q', columns < 85 ? 'Save' : 'Save & quit'),
 		key('C', 'Cancel'),
 		key('?', 'Help')
 	].join('  ');
 
 	const available = Math.max(4, rows - header.length - 3);
-	const entry = entries[selected]!;
+	const entry = entries[selected];
 
 	const withDetails = (width: number, height: number) =>
 		panel(
 			surface,
-			`Case detail  /  ${entry.id}`,
+			entry ? `Case detail  /  ${entry.id}` : 'Case detail',
 			width,
-			[
-				...detailLines(surface, entry, now, height - (detail ? 3 : 2), detail),
-				...(detail ? [paint.muted(directory)] : [])
-			],
+			entry
+				? [
+						...detailLines(surface, entry, now, height - (detail ? 3 : 2), detail),
+						...(detail ? [paint.muted(directory)] : [])
+					]
+				: [],
 			height - 2
 		);
 
@@ -327,8 +340,9 @@ export function dashboardView(opts: DashboardOptions) {
 	else if (detail) body = withDetails(columns, available);
 	else if (columns >= 110) {
 		const left = Math.max(59, Math.floor(columns * 0.44));
-		const list = caseList(surface, entries, selected, left, available, now);
-		const right = withDetails(columns - left - 2, available);
+		const height = Math.min(available, Math.max(25, entries.filter((entry) => entry.status !== 'queued').length + 4));
+		const list = caseList(surface, entries, selected, left, height, now);
+		const right = withDetails(columns - left - 2, height);
 
 		body = list.map((line, index) => `${line}  ${right[index] ?? ''}`);
 	} else if (available >= 13) {
@@ -348,14 +362,37 @@ export interface SubscriptionMeter {
 	windows?: readonly { label: string; usedPercent: number }[];
 }
 
-function subscriptionLines(surface: Surface, subscriptions: SubscriptionMeter[]) {
-	if (!subscriptions.length) return [surface.paint.muted('No subscription harness selected')];
+type MeterRow = { label: string; ratio?: number; value: string };
 
-	return subscriptions.map(({ harness, windows }) => {
-		const data = windows?.map(
-			({ label, usedPercent }) => `${surface.paint.muted(label)} ${meter(surface, usedPercent, 7)} ${usedPercent}%`
-		);
+function subscriptionMeters(subscriptions: SubscriptionMeter[]): MeterRow[] {
+	return subscriptions.flatMap(({ harness, windows }) => {
+		const name = harness === 'claude-code' ? 'Claude' : harness === 'codex' ? 'Codex' : harness;
 
-		return `${surface.paint.strong(harness)}  ${data?.length ? data.join('   ') : surface.paint.muted(windows ? 'Usage unavailable' : 'Checking usage')}`;
+		return windows?.length
+			? windows.map(({ label, usedPercent }) => ({
+					label: `${name} ${label}`,
+					ratio: usedPercent,
+					value: `${usedPercent}%`
+				}))
+			: [{ label: name, value: windows ? 'Usage unavailable' : 'Checking usage' }];
 	});
+}
+
+function meterGrid(surface: Surface, meters: MeterRow[]) {
+	const { columns, glyphs, paint } = surface;
+	const groups = columns >= 75 ? 2 : 1;
+	const width = Math.min(60, Math.floor((columns - 4 * (groups - 1)) / groups));
+	const labelWidth = Math.min(14, Math.floor(width * 0.36));
+	const valueWidth = Math.min(21, Math.floor(width * 0.45));
+	const barWidth = Math.max(1, width - labelWidth - valueWidth - 2);
+
+	const cell = ({ label, ratio, value }: MeterRow) =>
+		`${padEnd(paint.muted(truncate(label, labelWidth, glyphs.ellipsis)), labelWidth)} ${ratio == null ? ' '.repeat(barWidth) : meter(surface, ratio, barWidth)} ${padStart(truncate(value, valueWidth, glyphs.ellipsis), valueWidth)}`;
+
+	return Array.from({ length: Math.ceil(meters.length / groups) }, (_, index) =>
+		meters
+			.slice(index * groups, (index + 1) * groups)
+			.map(cell)
+			.join('    ')
+	);
 }

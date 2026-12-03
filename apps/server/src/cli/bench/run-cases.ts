@@ -14,7 +14,7 @@ export interface BenchCase {
 	started?: number;
 	ended?: number;
 	findings?: number;
-	published?: Pick<ReportFinding, 'title' | 'severity' | 'verification'>[];
+	published?: Pick<ReportFinding, 'title' | 'severity' | 'file' | 'line' | 'verification'>[];
 	repo?: string;
 	verifying?: boolean;
 	tokens?: number;
@@ -27,10 +27,6 @@ export interface RunControl {
 	signal: AbortSignal;
 	draining: boolean;
 	paused: boolean;
-}
-
-function displayFindings(findings: BenchCase['published']) {
-	return findings?.map((finding) => ({ ...finding, title: clean(finding.title ?? '') }));
 }
 
 interface CaseRun {
@@ -57,7 +53,7 @@ export async function restoreCases(directory: string, ids: string[], ledger: str
 				status: result ? 'done' : 'queued',
 				step: result ? 'Checkpoint restored' : 'Waiting',
 				findings: result?.runs[0]?.findings.length,
-				published: displayFindings(result?.runs[0]?.findings),
+				published: result?.runs[0]?.findings,
 				repo: result?.codebase,
 				result: result ?? undefined,
 				events: log.trimEnd().split('\n').filter(Boolean).slice(-100)
@@ -77,7 +73,7 @@ async function refreshUsage(entry: BenchCase, ledger: string) {
 	entry.cost = all.calls ? all.catalogUsd : undefined;
 }
 
-function clean(line: string): string {
+export function cleanBenchText(line: string): string {
 	return Array.from(line.slice(0, 500), (character) => {
 		const code = character.charCodeAt(0);
 
@@ -126,7 +122,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 			event = JSON.parse(line).benchEvent;
 		} catch {}
 
-		const text = clean(event?.step ?? line);
+		const text = cleanBenchText(event?.step ?? line);
 
 		if (!text) return;
 		if (event?.step === 'Adjudicating') entry.status = 'adjudicating';
@@ -195,7 +191,7 @@ export async function runCases(run: CaseRun, entries: BenchCase[]) {
 
 				const review = (await Bun.file(join(folder, 'review.json')).json()) as ReviewReport;
 
-				entry.published = displayFindings(review.findings);
+				entry.published = review.findings;
 				entry.findings = review.findings.length;
 				entry.status = 'judging';
 				entry.step = 'Matching published findings';
