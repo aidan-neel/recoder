@@ -1,4 +1,5 @@
 import type { Audience } from '../audience.js';
+import { parseBenchArgs, type BenchRequest } from '../bench/bench-args.js';
 import { usageError } from '../exit.js';
 import type { InitRequest } from '../init/init-request.js';
 import type { ModelsQuery } from '../models/model-list.js';
@@ -12,7 +13,7 @@ import { parseReviewArgs, type ReviewRequest } from './review-args.js';
 import { isRunCommand, parseRunInvocation, RUN_COMMANDS, type RunInvocation } from './run-args.js';
 import { parseUpgradeArgs } from './upgrade-args.js';
 
-const COMMANDS = ['review', ...RUN_COMMANDS, 'init', 'upgrade', 'models', 'skill', 'mcp', 'doctor'] as const;
+const COMMANDS = ['review', ...RUN_COMMANDS, 'init', 'upgrade', 'models', 'skill', 'mcp', 'doctor', 'bench'] as const;
 
 type Command = (typeof COMMANDS)[number];
 
@@ -36,6 +37,7 @@ export type Invocation =
 	| { command: 'upgrade'; request: UpgradeRequest }
 	| { command: 'models'; query: ModelsQuery }
 	| { command: 'skill'; argv: string[] }
+	| { command: 'bench'; request: BenchRequest }
 	| RunInvocation;
 
 /**
@@ -75,6 +77,10 @@ function parseCommand(command: Command, flags: string[], context: InvocationCont
 			return { command, request: parseUpgradeArgs(flags) };
 		case 'models':
 			return { command, query: parseModelsQuery(flags) };
+		case 'bench':
+			return flags.length === 0
+				? { command: 'help', topic: command }
+				: { command, request: parseBenchArgs(flags, context.workingDirectory) };
 		case 'skill':
 			return flags.length === 0 ? { command: 'help', topic: command } : { command, argv: flags };
 		case 'doctor':

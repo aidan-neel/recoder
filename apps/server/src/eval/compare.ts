@@ -32,10 +32,12 @@ function codebaseStages(report: BenchmarkReport): Map<string, StageTotals> {
 	]);
 }
 
-function stageTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
+function stageTable(a: BenchmarkReport, b: BenchmarkReport, hideEmpty: boolean): string[] {
 	const left = codebaseStages(a);
 	const right = codebaseStages(b);
 	const keys = [...new Set([...left.keys(), ...right.keys()])].filter((key) => key !== 'all').concat('all');
+
+	if (hideEmpty && !left.get('all')?.planted && !right.get('all')?.planted) return [];
 
 	return [
 		'',
@@ -45,7 +47,7 @@ function stageTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 	];
 }
 
-function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
+export function rollupTable(a: BenchmarkReport, b?: BenchmarkReport): string[] {
 	const rows = (report: BenchmarkReport): [string, number | null | undefined][] => {
 		const rollup = benchmarkRollup(report.prs, report.summary.rollup?.usage);
 		const { usage } = rollup;
@@ -85,9 +87,11 @@ function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 	};
 
 	const left = rows(a);
-	const right = rows(b);
+	const right = b && rows(b);
 
 	const subscriptions = [a, b].flatMap((report, index) => {
+		if (!report) return [];
+
 		const rollup = benchmarkRollup(report.prs);
 
 		return subscriptionUsage(
@@ -103,10 +107,10 @@ function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 	return [
 		'',
 		'Benchmark rollup (cost includes reservation charges; token counts are known usage only)',
-		`  ${'Metric'.padEnd(27)} ${'A'.padStart(16)} ${'B'.padStart(16)}`,
+		`  ${'Metric'.padEnd(27)} ${(b ? 'A' : 'Result').padStart(16)}${b ? ' ' + 'B'.padStart(16) : ''}`,
 		...left.map(
 			([label, value], index) =>
-				`  ${label.padEnd(27)} ${cell(value).padStart(16)} ${cell(right[index]?.[1]).padStart(16)}`
+				`  ${label.padEnd(27)} ${cell(value).padStart(16)}${right ? ' ' + cell(right[index]?.[1]).padStart(16) : ''}`
 		),
 		...subscriptions.map(
 			({
@@ -186,6 +190,26 @@ function main(): number {
 
 	const [a, b] = positionals.map((path) => ({ path: resolve(path), report: readReport(resolve(path)) }));
 
+	const result = compareReports(a!, b!, allow);
+
+	console.log(result.lines.join('\n'));
+
+	return result.comparable ? 0 : 1;
+}
+
+interface ComparedReport {
+	path: string;
+	report: BenchmarkReport;
+}
+
+export function compareReports(
+	a: ComparedReport,
+	b: ComparedReport,
+	allow: readonly string[] = [],
+	options: { hideEmptyStages?: boolean; requireIdentity?: boolean } = {}
+) {
+	const lines: string[] = [];
+
 	const reports = [a!, b!].map(({ report }, index) => ({
 		name: 'AB'[index]!,
 		identity: report.identity,
@@ -198,51 +222,67 @@ function main(): number {
 	const merge = mergeProblems(reports);
 	const merged = declaredAtMerge([a!.report, b!.report], allow);
 
-	console.log(
-		[
-			...[a!, b!].map(
-				({ path, report }, index) =>
-					`${'AB'[index]}  ${basename(path)} · report ${report.reportId ?? 'id not recorded'} · ${report.prs.length} PRs × ${report.runsPerPr} runs · ${identityLine(report)}${mergeNotes(report).mark}`
-			),
-			...merged.lines,
-			'',
-			...compatibilityLines(result),
-			...(result.unrecorded.length || !result.compatible || merged.undeclared.length
-				? []
-				: ['Compatible: every checked field matches, or differs as declared or expected.']),
-			`Merge: ${merge.length ? `refused, ${merge.join('; ')}` : 'possible'}`
-		].join('\n')
+	const notes = [
+		...(result.unrecorded.length ? ['identity not recorded'] : []),
+		...(merge.length ? ['reports cannot be merged'] : [])
+	];
+
+	if (options.requireIdentity && (!a.report.identity || !b.report.identity))
+		return {
+			comparable: false,
+			lines: ['Comparison refused: one or both reports lack an experiment identity.'],
+			notes
+		};
+
+	if (options.requireIdentity && [a, b].some(({ report }) => report.prs.some(({ runs }) => !runs.length)))
+		return {
+			comparable: false,
+			lines: ['Comparison refused: one or both benchmark reports have unattempted cases. Resume the run first.'],
+			notes
+		};
+
+	lines.push(
+		...[a!, b!].map(
+			({ path, report }, index) =>
+				`${'AB'[index]}  ${basename(path)} · report ${report.reportId ?? 'id not recorded'} · ${report.prs.length} PRs × ${report.runsPerPr} runs · ${identityLine(report)}${mergeNotes(report).mark}`
+		),
+		...merged.lines,
+		'',
+		...compatibilityLines(result),
+		...(result.unrecorded.length || !result.compatible || merged.undeclared.length
+			? []
+			: ['Compatible: every checked field matches, or differs as declared or expected.']),
+		`Merge: ${merge.length ? `refused, ${merge.join('; ')}` : 'possible'}`
 	);
 
 	if (result.undeclarable.length) {
-		console.log('\n--allow-diff names a field neither report has; their counts are not compared.');
+		lines.push('\n--allow-diff names a field neither report has; their counts are not compared.');
 
-		return 1;
+		return { comparable: false, lines, notes };
 	}
 
 	if (merged.undeclared.length) {
-		console.log(
+		lines.push(
 			`\nA merged report's sources differ in ${merged.undeclared.join(', ')}, declared at the merge; pass --allow-diff ${merged.names.join(',')} to compare its counts.`
 		);
 
-		return 1;
+		return { comparable: false, lines, notes };
 	}
 
 	if (result.refused.length || result.unverifiable.length) {
-		console.log(
+		lines.push(
 			`\nThe reports ${result.refused.length ? 'differ in' : 'cannot be checked on'} undeclared fields; their counts are not compared.`
 		);
 
-		return 1;
+		return { comparable: false, lines, notes };
 	}
 
 	if (result.unrecorded.length)
-		console.warn('\nWarning: identity not recorded, so these counts may come from different experiments.');
+		lines.push('\nWarning: identity not recorded, so these counts may come from different experiments.');
 
-	console.log(stageTable(a!.report, b!.report).join('\n'));
-	console.log(rollupTable(a!.report, b!.report).join('\n'));
+	lines.push(...stageTable(a.report, b.report, options.hideEmptyStages ?? false), ...rollupTable(a.report, b.report));
 
-	return 0;
+	return { comparable: true, lines, notes };
 }
 
-process.exit(main());
+if (import.meta.main) process.exit(main());

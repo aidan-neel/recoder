@@ -17,6 +17,12 @@ async function runCli(argv: string[]): Promise<ExitCode> {
 	try {
 		if (command[0] === '--version' || command[0] === '-v') return await print(VERSION);
 
+		if (command[0] === '--bench-worker' && command.length === 5) {
+			return await (
+				await import('./bench/run-worker.js')
+			).runBenchWorker(command[1]!, command[2]!, command[3]!, command[4]!);
+		}
+
 		const { parseInvocation } = await import('./args/command.js');
 
 		return await execute(parseInvocation(command, { workingDirectory: process.cwd(), audience }), terminal);
@@ -52,6 +58,8 @@ async function execute(invocation: Invocation, terminal: Terminal): Promise<Exit
 			return (await import('./runs/list-command.js')).runListCommand(invocation.query, terminal);
 		case 'models':
 			return (await import('./models/models-command.js')).runModelsCommand(invocation.query, terminal);
+		case 'bench':
+			return (await import('./bench/bench-command.js')).runBenchCommand(invocation.request, terminal);
 		case 'mcp':
 			return (await import('./mcp/mcp-command.js')).runMcpCommand();
 		case 'skill':

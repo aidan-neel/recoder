@@ -29,7 +29,7 @@ const source = z.object({
 	head: sha
 });
 
-const common = z.object({ id, source, holdout: z.boolean().optional() });
+const common = z.object({ id, source, holdout: z.boolean().optional(), headCommittedAt: z.iso.datetime().optional() });
 
 const bug = common.extend({
 	kind: z.literal('bug'),

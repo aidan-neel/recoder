@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { nativePatch } from '../../../../src/review/pipeline/harness/native-prompt';
+import { nativePatch, nativePrompt } from '../../../../src/review/pipeline/harness/native-prompt';
 import { nativeScopes } from '../../../../src/review/pipeline/harness/native-scopes';
 import { buildInventory } from '../../../../src/review/pipeline/inventory';
 
@@ -32,3 +32,48 @@ test('small files share a native scope and a large file splits without losing th
 		patch.hunks.map(({ id }) => id)
 	);
 });
+
+test('native review fits multibyte guidance, file entries and the preview within the context budget', () => {
+	const inventory = buildInventory(
+		Array.from({ length: 48 }, (_, i) => file(`src/file-${i}-${'ø'.repeat(60)}.ts`, [100])).join('\n') + '\n'
+	);
+
+	inventory.guidelines = 'å'.repeat(2200);
+
+	const patch = nativePatch(inventory);
+	const contextWindow = 8192;
+
+	const prompt = nativePrompt({ inventory, input: {}, dismissals: [] }, patch, [], {
+		compact: true,
+		contextWindow
+	});
+
+	expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(contextWindow * 0.75 - 1024);
+	expect(prompt).not.toContain(patch.hunks.at(-1)!.text);
+	expect(patch.diff).toContain(patch.hunks.at(-1)!.text);
+	expect(patch.diff).toContain(patch.files.at(-1)!.path);
+});
+
+test.each([false, true])(
+	'bounded native prompts trim repository context before direction (oversized: %s)',
+	(oversized) => {
+		const inventory = buildInventory(file('src/a.ts', [3000]) + '\n');
+
+		inventory.guidelines = 'repository context '.repeat(600);
+
+		const instructions = 'developer direction ' + '🚀'.repeat(oversized ? 2000 : 200);
+		const patch = nativePatch(inventory);
+
+		const prompt = nativePrompt({ inventory, input: { instructions }, dismissals: [] }, patch, [], {
+			compact: true,
+			contextWindow: 8192
+		});
+
+		expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(8192 * 0.75 - 1024);
+		expect(prompt).not.toContain('repository context');
+		expect(prompt).not.toContain(patch.hunks[0]!.text);
+		expect(prompt).toContain('developer direction 🚀');
+		expect(prompt.includes(instructions)).toBe(!oversized);
+		expect(prompt.includes('Developer direction truncated')).toBe(oversized);
+	}
+);

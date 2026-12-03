@@ -85,6 +85,95 @@ A review takes 5 to 40 minutes, which is longer than the time limit of most shel
 
 The status object has exactly these fields: `schemaVersion`, `runId`, `state` (`running`, `complete`, `failed`, `cancelled`), `stage`, `startedAt`, `finishedAt`, `repoPath`, `targetKind`, `findings`, `unconfirmed`, `exitCode`, `error`, `reportFile` and `logFile`. `findings` and `unconfirmed` are null until the review ends. `cancel` adds `stopRequested`.
 
+## Run a blind benchmark locally
+
+Use a private dataset bundle and sign in to the registered agent CLIs you want to use. Native review needs Linux with Bubblewrap; the doctor can check your setup.
+For URL imports, pass `--sha256 <digest>` with the archive digest obtained from a trusted source.
+
+```sh
+recoder doctor
+recoder bench dataset add ./recoder-real-pr-v1.tar.gz
+recoder bench dataset list
+recoder bench dataset verify real-pr-curated
+recoder bench dataset audit real-pr-curated case-001
+recoder bench run
+```
+
+`dataset add` also accepts a dataset directory or an HTTP(S) archive URL. The interactive run asks for the dataset, subset, reviewer mode, harness and model for each applicable role, concurrency and spend cap. In the dashboard, use ↑/↓ to select a case, Enter to see its events, Space to pause or resume scheduling, C to cancel active work, and Q to stop scheduling and let active cases finish.
+
+For automation, set the reviewer and judge to installed CLI model IDs:
+
+```sh
+recoder -p bench run --dataset real-pr-curated --only case-001 \
+  --mode native --reviewer codex:gpt-6.1-terra --judge claude-code:sonnet \
+  --concurrency 1 --budget-cap 50 --yes
+recoder bench run --resume /path/to/run-directory --yes
+```
+
+Whole-PR native runs default to offline functional tests and verification; pass `--no-exec` for the read-only baseline. Case details show the verification steps.
+Pass `--network` for the experimental npm, PyPI, crates.io and pinned Go module mirrors on Linux with `socat`. It requires the original head date in the private
+manifest, denies the reviewed packages on both snapshots, and verifies downloaded archive integrity and private leak markers
+before serving a file. PyPI wheels and ZIPs also require `/usr/bin/unzip` for auditing. Projects with dynamic Python package names
+or unreadable manifests may be denied access when the reviewed package cannot be identified safely. Pinned Go modules require
+a matching Go Index event by the cutoff; if the bounded lookup cannot prove availability, the mirror denies the version.
+Go uses existing `go.sum` checksums when present; direct repository access, automatic toolchain downloads, unpinned version
+discovery, and the public checksum database are not exposed. Other registries and the general web remain unavailable. Read each case's `egress.ndjson` for decisions
+and archive digests; the dashboard shows counts and recent decisions.
+An upstream or private lookup recorded by the proxy disqualifies the case without removing its cost.
+Matching shell command text is only reported as `suspectedLookup` and does not change the score.
+Direct network connections and DNS are blocked; clients that bypass the proxy leave no proxy record.
+Inside the execution shell, download an explicitly pinned toolchain archive from
+`${RECODER_TOOLCHAIN_MIRROR}<go|node|python|rust>/<version>.tar.gz`. The fixed catalog contains selected
+Linux x86-64 Go, Node, and standalone Rust distributions and Python source archives. It rejects unknown
+versions and uses the end of the publisher's release day (UTC) when only the date is known. It does not
+expose release discovery or redirect automatic toolchain installers.
+For ordinary whole-PR native reviews, operators can set `RECODER_REVIEW_NETWORK_ALLOWLIST` to a
+comma-separated selection of `npm,pypi,cargo,go,toolchain`. Unset means offline. This setting does not
+affect blind benchmarks or enable arbitrary web access.
+The CLI shows the run directory in dashboard help and the `report.json` path when it stops. With `-p`, the final result includes the full summary, `report`, `complete`, and a `resume` command if any cases remain. Add `--compare /path/to/previous/report.json` for a compact comparison or `--verbose` for the full rollup. Keep the dataset and run directories private; reports contain judge labels.
+
+### Local vLLM via OpenCode
+
+Install OpenCode and make `opencode` available on `PATH` (or set `RECODER_OPENCODE_BIN`).
+On the machine running vLLM, start an OpenAI-compatible endpoint:
+
+```sh
+vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --served-model-name local-review \
+  --enable-auto-tool-choice --tool-call-parser hermes
+```
+
+Choose the tool-call parser for the served model. In your OpenCode configuration
+(`~/.config/opencode/opencode.json`), add the endpoint as an OpenAI-compatible provider:
+
+```json
+{
+  "provider": {
+    "local-vllm": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local vLLM",
+      "options": { "baseURL": "http://127.0.0.1:8000/v1" },
+      "models": { "local-review": { "name": "Qwen3 8B" } }
+    }
+  }
+}
+```
+
+From the Recoder checkout:
+
+```sh
+bun run recoder models --search local-review
+model=opencode:local-vllm/local-review
+bun run recoder bench run --dataset real-pr-curated --only case-001 \
+  --mode native --reviewer "$model" --judge "$model" --concurrency 1 --budget-cap 5 --yes
+```
+
+In interactive benchmark setup, select **OpenCode** and then choose the model. Existing
+`vllm:<server>/<model>` IDs from Settings → Agent also route through OpenCode.
+To use an independent judge, pass its model ID instead. The reviewer can inspect the
+full diff and run functional checks through the isolated shell tool. Add `--network`
+for date-filtered dependency mirrors or `--no-exec` for read-only review. Endpoint keys
+are not available to the shell. Full dollar rates are unavailable for unpriced calls.
+
 ## MCP server
 
 `recoder mcp` serves the same commands as MCP tools, for an agent that calls tools and has no shell. The code is `apps/server/src/cli/mcp/`. It speaks MCP on standard input and output, one JSON-RPC message or one batch (a JSON array of messages) per line, and uses no SDK. The client sends `initialize` first: before it only `ping` is answered, and every other request gets an Invalid Request error. An agent starts it as an MCP server with the command `recoder` and the argument `mcp`:

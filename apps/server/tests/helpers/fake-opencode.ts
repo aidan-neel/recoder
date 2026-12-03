@@ -26,10 +26,13 @@ import { fakeBin } from './fake-bin';
 const SCRIPT = `#!/usr/bin/env bun
 const [cmd] = process.argv.slice(2);
 if (cmd === '--version') { console.log('1.2.3'); process.exit(0); }
+if (process.env.FAKE_OPENCODE_START_LOG) {
+	await (await import('node:fs/promises')).appendFile(process.env.FAKE_OPENCODE_START_LOG, 'started\\n');
+}
 const calls = [];
 const streams = new Set();
 const encoder = new TextEncoder();
-let releaseCallback;
+let browserFinish = Promise.withResolvers();
 let sessions = 0;
 let messages = 0;
 const history = {};
@@ -54,8 +57,8 @@ const replies = {
 
 const abortedReply = { info: { error: { name: 'MessageAbortedError', data: { message: 'Aborted' } } }, parts: [] };
 
-const stepPart = (session, type) => {
-	const part = { id: 'p' + ++parts, type, sessionID: session, messageID: 'm' + (type === 'step-start' ? ++steps : steps), ...(type === 'step-finish' ? { tokens } : {}) };
+const stepPart = (session, type, stepTokens = tokens) => {
+	const part = { id: 'p' + ++parts, type, sessionID: session, messageID: 'm' + (type === 'step-start' ? ++steps : steps), ...(type === 'step-finish' ? { tokens: stepTokens } : {}) };
 	send({ type: 'message.part.updated', properties: scripts[session]?.sdkEvents ? { part } : { sessionID: session, part } });
 	return Bun.sleep(15);
 };
@@ -104,6 +107,42 @@ async function answerLater(session, body, text) {
 
 async function chat(session, body, signal) {
 	const text = body.parts[0].text;
+	if (body.model.providerID === 'recoder-vllm') {
+		const provider = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider['recoder-vllm'];
+		const model = body.model.modelID;
+		if (!provider.models[model] || provider.npm !== '@ai-sdk/openai-compatible') throw new Error('Missing provider');
+		const tools = Object.keys(body.tools).filter((name) => body.tools[name]);
+		const messages = [{ role: 'user', content: text }];
+		const complete = async () => (await fetch(provider.options.baseURL + '/chat/completions', {
+			method: 'POST',
+			headers: { authorization: 'Bearer ' + provider.options.apiKey, 'content-type': 'application/json' },
+			body: JSON.stringify({ model, messages, ...(tools.length && { tools }) }),
+			signal
+		})).json();
+		let result = await complete();
+		const replyTokens = (usage) => ({ input: usage.prompt_tokens, output: usage.completion_tokens, reasoning: 0, cache: { read: 0, write: 0 } });
+		const first = result.choices[0].message;
+		if (first.tool_calls?.length) {
+			messages.push(first);
+			for (const { id, function: { name, arguments: args } } of first.tool_calls) {
+				if (!tools.includes(name)) throw new Error('Unexpected tool');
+				const outcome = await callTool(session, body, { tool: name.split('_').at(-1), args: JSON.parse(args) });
+				messages.push({ role: 'tool', tool_call_id: id, content: outcome.text });
+			}
+			await stepPart(session, 'step-start');
+			await stepPart(session, 'step-finish', replyTokens(result.usage));
+			const last = await complete();
+			if (process.env.FAKE_OPENCODE_FINAL_MESSAGE_USAGE === '1') {
+				await stepPart(session, 'step-start');
+				await stepPart(session, 'step-finish', replyTokens(last.usage));
+				result = last;
+			} else result = {
+				choices: last.choices,
+				usage: { prompt_tokens: result.usage.prompt_tokens + last.usage.prompt_tokens, completion_tokens: result.usage.completion_tokens + last.usage.completion_tokens }
+			};
+		}
+		return { info: { tokens: replyTokens(result.usage) }, parts: [{ type: 'text', text: result.choices[0].message.content }] };
+	}
 	if (scripts[session]) return answerLater(session, body, text);
 	if (text.startsWith('{"steps"')) return runAgent(session, body, (scripts[session] = JSON.parse(text)));
 	if (body.format && body.tools.StructuredOutput !== true) return { info: { error: { name: 'StructuredOutputError', data: { message: 'Model did not produce structured output' } } }, parts: [] };
@@ -134,9 +173,12 @@ const server = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0, async
 	if (path === '/provider') return Response.json({ all: [{ id: 'openai', name: 'OpenAI', models: {} }], connected: [] });
 	if (path === '/config/providers') return Response.json({ providers: [{ id: 'openai', name: 'OpenAI', source: 'custom', models: { m: { id: 'm', name: 'M', variants: { high: {} } } } }] });
 	if (path === '/provider/auth') return Response.json({ openai: [{ type: 'oauth', label: 'ChatGPT' }] });
-	if (path === '/provider/openai/oauth/authorize') return Response.json({ url: 'https://example.test/device', method: 'auto', instructions: 'Enter code: ABCD' });
-	if (path === '/provider/openai/oauth/callback') { await new Promise((r) => (releaseCallback = r)); return Response.json(true); }
-	if (path === '/test/finish-browser') { releaseCallback?.(); return Response.json(true); }
+	if (path === '/provider/openai/oauth/authorize') {
+		browserFinish = Promise.withResolvers();
+		return Response.json({ url: 'https://example.test/device', method: 'auto', instructions: 'Enter code: ABCD' });
+	}
+	if (path === '/provider/openai/oauth/callback') { await browserFinish.promise; return Response.json(true); }
+	if (path === '/test/finish-browser') { browserFinish.resolve(); return Response.json(true); }
 	if (path === '/test/calls') return Response.json(calls);
 	if (path === '/session/status') return Response.json(statuses);
 	if (path === '/global/dispose') return Response.json(true);

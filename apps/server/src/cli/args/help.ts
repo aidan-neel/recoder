@@ -41,7 +41,8 @@ interface CommandHelp {
 }
 
 /** What `--help` can explain: the program, or one command. */
-export type HelpTopic = 'main' | 'review' | 'init' | 'upgrade' | 'models' | 'doctor' | 'mcp' | 'skill' | RunCommand;
+export type HelpTopic =
+	'main' | 'review' | 'init' | 'upgrade' | 'models' | 'doctor' | 'mcp' | 'skill' | 'bench' | RunCommand;
 
 /** The title of each group of flags, in the order a command's help lists them. */
 const GROUP_TITLES: Record<FlagGroup, string> = {
@@ -67,6 +68,7 @@ const COMMAND_SECTIONS: readonly HelpSection[] = [
 		title: 'Review',
 		rows: [
 			['review', 'Review a change and print what it found'],
+			['bench', 'Run a blind reviewer benchmark'],
 			['runs', 'List recent reviews'],
 			['status [run]', 'Show how a review is doing'],
 			['wait [run]', 'Watch a review until it ends'],
@@ -125,6 +127,41 @@ const STATUS_FIELDS =
 	'With -p a status is one JSON object: { schemaVersion, runId, state (running, complete, failed or cancelled), stage, startedAt, finishedAt, repoPath, targetKind, findings, unconfirmed, exitCode, error, reportFile, logFile }.';
 
 const COMMAND_HELP: Record<Exclude<HelpTopic, 'main'>, CommandHelp> = {
+	bench: {
+		usage: 'recoder bench <dataset | run> [arguments]',
+		about:
+			'Import private benchmark datasets and check that their review snapshots do not expose labels or fix provenance.',
+		sections: [
+			{
+				title: 'Runs',
+				rows: [
+					['run', 'Choose a dataset, subset and models interactively'],
+					['run --resume <dir>', 'Resume an unfinished run from its saved directory'],
+					['--dataset <name> --subset <name>', 'Select full, dev, held-out, or custom with --only id,id'],
+					['--mode <name>', 'Select native, scoped, scoped-specialist or current'],
+					[
+						'--reviewer <id> --judge <id>',
+						'Use registered harness:model ids; --specialist <id> sets the optional Specialist'
+					],
+					['--concurrency <n> --budget-cap <usd>', 'Set parallel cases and the spend reservation cap'],
+					['--no-exec', 'Use the read-only native reviewer instead of offline functional tests'],
+					['--network', 'Allow only audited, date-filtered npm registry traffic during native execution'],
+					['--verbose', 'Include the full benchmark rollup in the final results'],
+					['--yes --compare <report.json>', 'Skip prompts and compare with a previous report']
+				]
+			},
+			{
+				title: 'Dataset commands',
+				rows: [
+					['dataset add <path-or-url>', 'Install a local directory or archive; URLs require --sha256 <digest>'],
+					['dataset list', 'List installed datasets'],
+					['dataset verify <name>', 'Validate all cases and their stored checksums'],
+					['dataset audit <name> <case>', 'Check a blind case and optionally pass --prompts <path>']
+				]
+			}
+		],
+		notes: ['Use -p for JSON. Datasets contain private judge labels; do not publish or share them with reviewers.']
+	},
 	review: {
 		usage: 'recoder review [flags]',
 		about:

@@ -11,7 +11,7 @@ import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { withNativeOutputRetry } from './native-output.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
-import { checkNativeSandbox, NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
+import { NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
 import { scopedUnits } from './native-scopes.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
@@ -80,9 +80,8 @@ export async function runScopedNativeReview(run: ReviewRun, specialist: boolean)
 	const lead = nativeCaller(run, config, revision);
 	const worker = nativeCaller(run, workerConfig, revision);
 
-	await checkNativeSandbox(run.controller.signal);
-
 	run.execReason = 'Repository commands are limited to an isolated read-only checkout.';
+	run.events?.onLog?.(run.execReason);
 	await understandChanges(run, true);
 
 	const patch = nativePatch(run.inventory);
@@ -110,7 +109,17 @@ export async function runScopedNativeReview(run: ReviewRun, specialist: boolean)
 
 		const slice = nativePatch(run.inventory, unit.scope);
 		const focus = stringAt(plan, unit.id) ?? 'Check the changed behavior and its public contract.';
-		const output = await worker(nativePrompt(run, slice, lenses, true, focus), slice.diff, parseUnit);
+
+		const output = await worker(
+			nativePrompt(run, slice, lenses, {
+				compact: true,
+				focus,
+				readTools: workerConfig.provider === 'opencode',
+				contextWindow: workerConfig.contextWindow
+			}),
+			slice.diff,
+			parseUnit
+		);
 
 		const headers = new Set(
 			unit.scope.flatMap(({ hunkIds }) => hunkIds.map((id) => run.inventory.hunksById.get(id)?.hunk.header))

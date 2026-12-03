@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DevinSpend } from '../../../src/agents/devin/devin-spend';
+import { benchReservation } from '../../../src/cli/bench/run-cases';
 
 let root: string;
 
@@ -63,6 +64,18 @@ test('an invalid reservation cannot start an attempt', async () => {
 	);
 
 	expect(await Bun.file(ledger).exists()).toBe(false);
+});
+
+test('a low-cap benchmark can reserve a follow-up after a paid call', async () => {
+	const bound = String(benchReservation(3, 1));
+	const { spend, writeUsage } = meter(bound, 'first', undefined, '3');
+	const next = meter(bound, 'second', undefined, '3');
+
+	await spend.attempt(signal, async () => (await writeUsage(50_000, 0, 0), 0), failed);
+
+	await expect(next.spend.attempt(signal, async () => (await next.writeUsage(50_000, 0, 0), 0), failed)).resolves.toBe(
+		0
+	);
 });
 
 test('the default reservation is raised across meters when a call exceeds it', async () => {

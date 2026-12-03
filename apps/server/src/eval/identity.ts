@@ -25,6 +25,7 @@ export type ServerCache = (typeof SERVER_CACHES)[number];
 export interface StageModel {
 	model: string;
 	provider: string;
+	endpoint?: string;
 	/** The reasoning effort, or `default` when the model's own default applies. */
 	effort: string;
 	/** The model entry's sampling overrides; `default` when it sets none and the built-in profile applies. */
@@ -79,8 +80,8 @@ export interface RunIdentity {
 		server: string;
 	};
 	/** Each review stage's model and settings. Reviewer calls send no seed. */
-	models: { orchestrator: StageModel; specialist: StageModel; verifier: StageModel };
-	judge: { model: string; provider: string; effort: string; version: number; seed: number };
+	models: { orchestrator: StageModel; specialist: StageModel; verifier?: StageModel };
+	judge: { model: string; provider: string; endpoint?: string; effort: string; version: number; seed: number };
 	/**
 	 * Every `RECODER_*` variable the server runs with, but for keys, endpoints,
 	 * paths and the sandbox's sizing; a switch that is not set is absent.
@@ -94,7 +95,7 @@ export interface RunIdentity {
 	};
 	/** Each cache namespace with the version of its format: the server's, and the harness's `benchmark-judge`. */
 	caches: Record<string, string>;
-	tools: { bun: string; node: string; opencode: string };
+	tools: { bun: string; node: string; opencode: string; agents?: Record<string, string> };
 	tasks: TaskIdentity[];
 	/** The task set `tasks` came from: `full`, `only` for `--only`, or a `--set` name (`holdout` for the labels marked holdout); absent from identities older than recording it. */
 	taskSet?: string;

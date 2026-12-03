@@ -92,6 +92,17 @@ test('a saved OpenCode pick its agent lists runs at the low budget effort', asyn
 	expect((await lowBudgetEfforts()).orchestratorEffort).toBe('low');
 });
 
+test('following the reviewer clears a saved Specialist for this run only', async () => {
+	saveOpenCodePicks();
+	listModels.mockResolvedValue(openCodeList());
+
+	const restore = await applyRunSettings({ ...reviewOptions().tuning, followReviewer: true }, LOOKUP);
+
+	expect(getStoredSettings().specialistModelId).toBeNull();
+	restore();
+	expect(getStoredSettings().specialistModelId).toBe(SUBAGENT_MODEL);
+});
+
 test('a saved OpenCode pick its agent does not list gets no effort, as the app shows it', async () => {
 	saveOpenCodePicks();
 	listModels.mockResolvedValue(openCodeList());

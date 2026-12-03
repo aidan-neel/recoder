@@ -1,13 +1,18 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModelSettings } from '@recoder/shared';
+import { benchReviewOptions, captureBenchIdentity } from '../../src/cli/bench/run-identity';
+import { subagentCapOf } from '../../src/cli/run/run-settings';
+import { checkCompatibility } from '../../src/eval/identity';
 import { JUDGE_VERSION } from '../../src/eval/benchmark-judge';
 import type { Adjudications } from '../../src/eval/benchmark-labels';
 import { captureIdentity, type IdentityInput } from '../../src/eval/identity-capture';
 import type { ServerIdentity } from '../../src/eval/server-identity';
+import { getStoredSettings, setReviewOverrides } from '../../src/review/session/review-settings';
 import { sourceVersion } from '../../src/eval/source-hash';
+import { readLabels } from '../../src/eval/task-set';
 import { localForgeFixture, type LocalForgeFixture } from '../helpers/local-forge';
 
 let dataset = '';
@@ -114,6 +119,112 @@ test('tasks carry their base from the local forge, and a repo it cannot read rec
 	expect(identity.dataset.forges.local!.head).toBe(forge.squash);
 	expect(identity.dataset.forges.local!.metadata).toMatch(/^[0-9a-f]{64}$/);
 	expect(identity.dataset.forges.remote).toEqual({ head: 'unknown', metadata: 'unknown' });
+});
+
+test('local benchmark identities allow matching runs and refuse changed dataset bytes', async () => {
+	const config = {
+		dataset: 'fixture',
+		datasetDigest: 'a'.repeat(64),
+		subset: 'custom' as const,
+		cases: ['pr-7'],
+		mode: 'native' as const,
+		execution: true,
+		reviewer: 'claude-code:sonnet',
+		judge: 'opencode:judge-x',
+		concurrency: 1,
+		budgetCap: 10
+	};
+
+	const local = join(dataset, 'local-only');
+
+	mkdirSync(join(local, 'labels'), { recursive: true });
+	copyFileSync(join(dataset, 'labels', 'pr-7.json'), join(local, 'labels', 'pr-7.json'));
+
+	const labels = readLabels(local);
+
+	const describe = async (name: string, version = '1.2.3', productAllowlist = 'npm') => {
+		const identity = await captureBenchIdentity(
+			config,
+			local,
+			labels,
+			new AbortController().signal,
+			async () => ({ ...server, flags: { ...server.flags, RECODER_REVIEW_NETWORK_ALLOWLIST: productAllowlist } }),
+			async (provider) => (provider === 'claude-code' ? version : 'unknown')
+		);
+
+		return { name, identity: { ...identity, runs: { [identity.hash]: 1 } } };
+	};
+
+	const original = await describe('original');
+	const repeated = await describe('repeat', undefined, 'cargo');
+	const upgraded = await describe('upgraded', '1.2.4');
+
+	writeFileSync(join(local, 'manifest.json'), '{"headCommittedAt":"2025-01-01T00:00:00Z"}');
+
+	const changed = await describe('changed');
+
+	expect(original.identity.models.orchestrator.model).toBe('sonnet');
+	expect(original.identity.judge.model).toBe('judge-x');
+	expect(original.identity.tools.opencode).toBe(server.tools.opencode);
+	expect(original.identity.tasks).toEqual([{ taskId: `pr-7@${forge.pull7Head}`, base: forge.squash }]);
+	expect(checkCompatibility(original, repeated, 'compare', []).compatible).toBe(true);
+	expect(original.identity.hash).toBe(repeated.identity.hash);
+	expect(original.identity.tools.agents).toEqual({ 'claude-code': '1.2.3' });
+
+	expect(checkCompatibility(original, upgraded, 'compare', []).refused.map(({ field }) => field)).toContain(
+		'tools.agents.claude-code'
+	);
+
+	expect(checkCompatibility(original, changed, 'compare', []).refused.map(({ field }) => field)).toContain(
+		'dataset.labels'
+	);
+});
+
+test('local benchmark identities record the CLI budget and its subagent cap', async () => {
+	const config = {
+		dataset: 'fixture',
+		datasetDigest: 'a'.repeat(64),
+		subset: 'custom' as const,
+		cases: ['pr-7'],
+		mode: 'native' as const,
+		execution: false,
+		reviewer: 'claude-code:sonnet',
+		judge: 'claude-code:haiku',
+		concurrency: 1,
+		budgetCap: 10
+	};
+
+	const local = join(dataset, 'cli-limits');
+
+	mkdirSync(join(local, 'labels'), { recursive: true });
+	copyFileSync(join(dataset, 'labels', 'pr-7.json'), join(local, 'labels', 'pr-7.json'));
+
+	const { tuning } = benchReviewOptions(config, local, 'pr-7');
+	const saved = getStoredSettings();
+
+	setReviewOverrides({
+		...saved,
+		tokenBudget: tuning.budget === 'low' ? 'high' : 'low',
+		subagentCap: 1,
+		verifierModelId: 'codex:gpt-5',
+		disabledProviders: ['codex']
+	});
+
+	try {
+		const identity = await captureBenchIdentity(
+			config,
+			local,
+			readLabels(local),
+			new AbortController().signal,
+			async () => server,
+			async () => undefined
+		);
+
+		expect(identity.limits.settings).toMatchObject({ tokenBudget: tuning.budget, subagentCap: subagentCapOf(tuning) });
+		expect(identity.models).not.toHaveProperty('verifier');
+	} finally {
+		setReviewOverrides(saved);
+	}
 });
 
 test('unset second and verifier models follow the review model and its effort; the judge records its seed', async () => {

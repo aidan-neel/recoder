@@ -13,14 +13,31 @@ afterEach(() => {
 });
 
 /** A region on a fake terminal of the given size, and everything written to that terminal. */
-function openRegion(size: { columns: number; rows: number } = { columns: 40, rows: 10 }) {
+function openRegion(size: { columns: number; rows: number } = { columns: 40, rows: 10 }, fullScreen = false) {
 	const written: string[] = [];
-	const region = new LiveRegion({ write: (text) => written.push(text), ...size }, '…');
+	const region = new LiveRegion({ write: (text) => written.push(text), ...size }, '…', fullScreen);
 
 	regions.push(region);
 
 	return { region, written, last: () => written[written.length - 1] };
 }
+
+test('full-screen frames change only dirty rows and erase removed rows', () => {
+	const { region, written, last } = openRegion(undefined, true);
+
+	region.render(['unchanged', 'old', 'removed']);
+	region.render(['unchanged', 'new']);
+	expect(last()).toContain('\u001b[2;1H\u001b[2Knew');
+	expect(last()).toContain('\u001b[3;1H\u001b[2K');
+	expect(last()).not.toContain('unchanged');
+
+	const count = written.length;
+
+	region.render(['unchanged', 'new']);
+	expect(written).toHaveLength(count);
+	region.close();
+	expect(last()).toContain('\u001b[?1049l');
+});
 
 test('a redraw moves up over the lines drawn before and erases them', () => {
 	const { region, last } = openRegion();

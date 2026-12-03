@@ -1,5 +1,10 @@
-import { expect, test } from 'bun:test';
-import { priceLookupFrom } from '../../src/models/model-prices';
+import { expect, spyOn, test } from 'bun:test';
+import {
+	benchmarkPriceSnapshot,
+	loadPriceLookup,
+	priceLookupFrom,
+	withBenchmarkPrices
+} from '../../src/models/model-prices';
 
 const catalog = {
 	gateway: {
@@ -44,4 +49,29 @@ test('a model with no price, an alias or an unknown id has no price', () => {
 
 test('a catalog that is not an object prices nothing', () => {
 	expect(priceLookupFrom(null)('claude-opus-4-5')).toBeNull();
+});
+
+test('bench workers use the controller snapshot without fetching prices, including after a failed catalog load', async () => {
+	const fetch = spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+
+	try {
+		const snapshots = await Promise.all([benchmarkPriceSnapshot(), benchmarkPriceSnapshot()]);
+		const later = await benchmarkPriceSnapshot();
+
+		const loads = await Promise.all(
+			[...snapshots, later].map((snapshot) => withBenchmarkPrices(snapshot, loadPriceLookup))
+		);
+
+		expect(loads.map((price) => price('claude-opus-4-5'))).toEqual([null, null, null]);
+
+		const priced = await withBenchmarkPrices(
+			JSON.stringify([['claude-opus-4-5', { input: 5, output: 25, cacheRead: null, cacheWrite: null }]]),
+			loadPriceLookup
+		);
+
+		expect(priced('anthropic/claude-opus-4.5')?.input).toBe(5);
+		expect(fetch).toHaveBeenCalledTimes(1);
+	} finally {
+		fetch.mockRestore();
+	}
 });

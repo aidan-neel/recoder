@@ -52,6 +52,7 @@ const configSchema = z.object({
 });
 
 export interface ModelConfig {
+	vllm?: true;
 	/** Unset API effort is omitted for endpoints that do not support reasoning. */
 	reasoningEffort?: ReasoningEffort;
 	provider?: ModelProvider;
@@ -125,8 +126,10 @@ export class ProviderSwitchedOffError extends ModelConfigError {
 /** Which stage pick is being resolved. */
 type StageRole = 'orchestrator' | 'subagent' | 'verifier';
 
-function reviewResolvers(): readonly [() => ModelConfig, ...(() => ModelConfig)[]] {
-	if (env.RECODER_REVIEWER_MODE === 'current') return [configForOrchestrator, configForSubagent, configForVerifier];
+function reviewResolvers(
+	mode = env.RECODER_REVIEWER_MODE
+): readonly [review: () => ModelConfig, worker?: () => ModelConfig, verifier?: () => ModelConfig] {
+	if (mode === 'current') return [configForOrchestrator, configForSubagent, configForVerifier];
 	if (env.RECODER_NATIVE_REVIEW_VARIANT === 'scoped-specialist') return [configForOrchestrator, configForSubagent];
 
 	return [configForOrchestrator];
@@ -149,7 +152,7 @@ export function isReviewRunnable(): boolean {
 function stagePickErrors(): unknown[] {
 	return reviewResolvers().map((configFor) => {
 		try {
-			configFor();
+			configFor?.();
 
 			return null;
 		} catch (error) {
@@ -214,13 +217,13 @@ export function configForVerifier(): ModelConfig {
  * The active stage models in order: Review, then worker and verifier when used. Code that must cover each model a review can call
  * (sign-in checks, doctor) reads this list, so a new stage cannot be missed in one copy.
  */
-export function stageConfigs(): readonly [review: ModelConfig, ...other: ModelConfig[]] {
-	const [review, worker, verifier] = reviewResolvers();
+export function stageConfigs(
+	mode?: typeof env.RECODER_REVIEWER_MODE,
+	includeWorker = true
+): readonly [review: ModelConfig, ...other: ModelConfig[]] {
+	const [review, worker, verifier] = reviewResolvers(mode);
 
-	if (worker && verifier) return [review(), worker(), verifier()];
-	if (worker) return [review(), worker()];
-
-	return [review()];
+	return [review(), ...(worker && includeWorker ? [worker()] : []), ...(verifier ? [verifier()] : [])];
 }
 
 /**
@@ -420,6 +423,7 @@ function vllmConfig(entryId: string, requested: ReasoningEffort | 'lowest' | nul
 	const { baseUrl, apiKey, model, efforts, defaultEffort } = target;
 
 	return {
+		vllm: true,
 		baseUrl,
 		apiKey,
 		model,

@@ -21,7 +21,9 @@ export function withBenchmarkJudge<T>(run: () => T): T {
 }
 
 export function requireMeteredProvider(provider: string | undefined): void {
-	if (benchmarkLedger(process.env).path && provider !== 'devin')
+	const meteredJudge = process.env.RECODER_BENCHMARK_ALL_HARNESSES === '1' && judge.getStore();
+
+	if (benchmarkLedger(process.env).path && provider !== 'devin' && !meteredJudge)
 		throw new Error('This model call is not metered by the benchmark spend ledger.');
 }
 
@@ -62,7 +64,7 @@ async function append(path: string, row: object): Promise<void> {
 	}
 }
 
-async function committedSpend(path: string, minimum: number) {
+async function committedSpend(path: string, minimum: number, allHarnesses: boolean) {
 	const lines = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== 'ENOENT') throw error;
 
@@ -80,7 +82,7 @@ async function committedSpend(path: string, minimum: number) {
 		const attempt = attempts.get(row.id);
 
 		if (row.type === 'start' && !attempt) {
-			attempts.set(row.id, { reserve: row.reserveUsd, devin: (row.harness ?? 'devin') === 'devin' });
+			attempts.set(row.id, { reserve: row.reserveUsd, devin: allHarnesses || (row.harness ?? 'devin') === 'devin' });
 		} else if (row.type === 'finish' && attempt && attempt.cost === undefined) {
 			attempt.cost = row.catalogUsd ?? attempt.reserve;
 			if (attempt.devin) reserveUsd = Math.max(reserveUsd, row.catalogUsd ?? 0);
@@ -120,7 +122,8 @@ export class BenchmarkSpend {
 		private tokens: () => TokenUsage | null | Promise<TokenUsage | null>,
 		private harness: string,
 		private stage = judge.getStore() ? 'judge' : 'other',
-		private loadPrices: () => Promise<PriceLookup> = loadPriceLookup
+		private loadPrices: () => Promise<PriceLookup> = loadPriceLookup,
+		private selfHosted = false
 	) {}
 
 	async attempt<T>(
@@ -133,11 +136,14 @@ export class BenchmarkSpend {
 
 		if (!path) return run(signal);
 
+		const { catalogModel } = this;
+		const price = (await this.loadPrices())(catalogModel);
+		const unpriced = !price && (this.harness === 'vllm' || this.selfHosted);
 		const capUsd = Number(this.env.RECODER_BENCHMARK_CAP_USD ?? DEFAULT_CAP_USD);
 		const minimum = Number(this.env.RECODER_BENCHMARK_RESERVATION_USD ?? this.env.RECODER_DEVIN_RESERVATION_USD ?? 3);
 
 		if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('Benchmark spend cap must be a positive amount.');
-		if (!Number.isFinite(minimum) || minimum <= 0 || minimum > capUsd)
+		if (!unpriced && (!Number.isFinite(minimum) || minimum <= 0 || minimum > capUsd))
 			throw new Error(`Benchmark spend reservation must be positive and no greater than $${capUsd}.`);
 
 		const timeoutMs = Number(
@@ -147,10 +153,6 @@ export class BenchmarkSpend {
 		if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
 			throw new Error('Invalid benchmark attempt timeout in milliseconds.');
 
-		const lookup = await this.loadPrices();
-		const { catalogModel } = this;
-		const price = lookup(catalogModel);
-
 		if (!price && this.harness === 'devin') throw new Error(`No catalog price for benchmark model ${this.model}.`);
 
 		const id = crypto.randomUUID();
@@ -158,10 +160,12 @@ export class BenchmarkSpend {
 		let reserveUsd: number;
 
 		try {
-			reserveUsd = minimum;
+			reserveUsd = unpriced ? 0 : minimum;
 
-			if (this.harness === 'devin') {
-				const spend = await committedSpend(path, minimum);
+			const allHarnesses = this.env.RECODER_BENCHMARK_ALL_HARNESSES === '1';
+
+			if (!unpriced && (this.harness === 'devin' || allHarnesses)) {
+				const spend = await committedSpend(path, minimum, allHarnesses);
 
 				reserveUsd = spend.reserveUsd;
 				if (spend.committed + reserveUsd > capUsd)

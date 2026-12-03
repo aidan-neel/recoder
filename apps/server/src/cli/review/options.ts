@@ -68,6 +68,8 @@ export interface ReviewTuning {
 	reviewerModel: string | null;
 	/** Model id for subagents only; verifiers follow the Review model unless `verifierModel` is given. Null is the saved pick. */
 	workerModel: string | null;
+	/** Explicitly follow the Review model, even if a Specialist is saved. */
+	followReviewer?: boolean;
 	/** Model id for verifiers; null is the saved pick, which follows the Review model when unset. */
 	verifierModel: string | null;
 	reviewerEffort: ReasoningEffort | null;

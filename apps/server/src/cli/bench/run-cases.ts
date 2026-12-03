@@ -1,0 +1,253 @@
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { benchmarkLedger } from '../../eval/benchmark-ledger.js';
+import type { PrResult } from '../../eval/benchmark-report.js';
+import type { RegistryEgressEvent } from '../../sandbox/registry-egress.js';
+import type { ReportFinding, ReviewReport } from '../report/report.js';
+import { selfCommand } from '../self-command.js';
+import { benchWorkerFlags } from './run-identity.js';
+import type { BenchConfig } from './run-state.js';
+import { readCaseResult } from './run-state.js';
+
+export interface BenchCase {
+	id: string;
+	status: 'queued' | 'reviewing' | 'judging' | 'adjudicating' | 'done' | 'failed';
+	step: string;
+	started?: number;
+	ended?: number;
+	findings?: number;
+	published?: Pick<ReportFinding, 'title' | 'severity' | 'file' | 'line' | 'verification'>[];
+	repo?: string;
+	verifying?: boolean;
+	tokens?: number;
+	cost?: number;
+	unpriced?: boolean;
+	events: string[];
+	result?: PrResult;
+	network?: { allowed: number; denied: number; recent: string[] };
+}
+
+export interface RunControl {
+	signal: AbortSignal;
+	draining: boolean;
+	paused: boolean;
+}
+
+interface CaseRun {
+	directory: string;
+	dataset: string;
+	config: BenchConfig;
+	control: RunControl;
+	ledger: string;
+	identity: string;
+	prices: string;
+	onChange: (entry: BenchCase) => void;
+}
+
+export function benchReservation(capUsd: number, concurrency: number) {
+	return Math.min(3, capUsd / (concurrency + 1));
+}
+
+export async function restoreCases(directory: string, ids: string[], ledger: string): Promise<BenchCase[]> {
+	return Promise.all(
+		ids.map(async (id) => {
+			const result = await readCaseResult(directory, id);
+
+			const log = await readFile(join(directory, id, 'events.log'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+				if (error.code === 'ENOENT') return '';
+				throw error;
+			});
+
+			const entry: BenchCase = {
+				id,
+				status: result ? 'done' : 'queued',
+				step: result?.runs[0]?.lookup ? 'Lookup detected · scored zero' : result ? 'Checkpoint restored' : 'Waiting',
+				findings: result?.runs[0]?.findings.length,
+				published: result?.runs[0]?.findings,
+				repo: result?.codebase,
+				result: result ?? undefined,
+				events: log.trimEnd().split('\n').filter(Boolean).slice(-100)
+			};
+
+			await refreshUsage(entry, ledger);
+
+			const egress = await readFile(join(directory, id, 'egress.ndjson'), 'utf8').catch(
+				(error: NodeJS.ErrnoException) => {
+					if (error.code === 'ENOENT') return '';
+					throw error;
+				}
+			);
+
+			for (const line of egress.trimEnd().split('\n').filter(Boolean)) recordNetwork(entry, JSON.parse(line));
+
+			return entry;
+		})
+	);
+}
+
+function recordNetwork(entry: BenchCase, event: RegistryEgressEvent) {
+	const network = (entry.network ??= { allowed: 0, denied: 0, recent: [] });
+	const status = event.allowed ? 'allowed' : 'denied';
+	const name = [event.package, event.version].filter(Boolean).join('@');
+
+	network[status]++;
+
+	network.recent = [
+		...network.recent.slice(-2),
+		cleanBenchText(`${status} · ${event.registry ?? 'npm'} · ${name || event.request} · ${event.reason}`)
+	];
+}
+
+async function refreshUsage(entry: BenchCase, ledger: string) {
+	const { all, unpricedCalls } = await benchmarkLedger(ledger, new Set([`bench/${entry.id}`]));
+
+	entry.tokens = all.calls ? all.input + all.output : undefined;
+	entry.cost = all.calls && !unpricedCalls ? all.catalogUsd : undefined;
+	entry.unpriced = !!unpricedCalls;
+}
+
+export function cleanBenchText(line: string): string {
+	return Array.from(line.slice(0, 500), (character) => {
+		const code = character.charCodeAt(0);
+
+		return code < 32 || (code >= 127 && code <= 159) ? ' ' : character;
+	})
+		.join('')
+		.trim();
+}
+
+async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score') {
+	const { directory, ledger, config, control } = run;
+	const { id } = entry;
+	const folder = join(directory, id);
+
+	const env = {
+		...process.env,
+		...benchWorkerFlags(config),
+		RECODER_BENCH_IDENTITY: run.identity,
+		RECODER_WORKDIR: join(folder, 'work'),
+		RECODER_BENCHMARK_LEDGER_PATH: ledger,
+		RECODER_BENCHMARK_LEDGER_RUN: `bench/${id}`,
+		RECODER_BENCHMARK_CAP_USD: String(config.budgetCap),
+		RECODER_BENCHMARK_RESERVATION_USD: String(benchReservation(config.budgetCap, config.concurrency))
+	};
+
+	const child = Bun.spawn([...selfCommand(Bun.main), '--bench-worker', phase, directory, run.dataset, id], {
+		cwd: folder,
+		env,
+		stdin: new Blob([run.prices]),
+		stdout: 'ignore',
+		stderr: 'pipe',
+		signal: control.signal
+	});
+
+	const decoder = new TextDecoder();
+	let pending = '';
+
+	const log = async (line: string) => {
+		let event: { step?: string; findings?: number; network?: RegistryEgressEvent } | undefined;
+
+		try {
+			event = JSON.parse(line).benchEvent;
+		} catch {}
+
+		if (event?.network) {
+			recordNetwork(entry, event.network);
+			run.onChange(entry);
+
+			return;
+		}
+
+		const text = cleanBenchText(event?.step ?? line);
+
+		if (!text) return;
+		if (event?.step === 'Adjudicating') entry.status = 'adjudicating';
+		if (event?.step === 'verify') entry.verifying = true;
+		if (event?.step === 'consolidation') entry.verifying = false;
+		if (event?.findings !== undefined) entry.findings = event.findings;
+		entry.step = text;
+
+		const stamped = `${new Date().toISOString().slice(11, 19)} ${text}`;
+
+		entry.events = [...entry.events.slice(-99), stamped];
+		run.onChange(entry);
+		await appendFile(join(folder, 'events.log'), `${stamped}\n`, { mode: 0o600 });
+	};
+
+	for await (const chunk of child.stderr) {
+		const lines = (pending + decoder.decode(chunk, { stream: true })).split('\n');
+
+		pending = lines.pop()!.slice(0, 4_096);
+		for (const line of lines) await log(line);
+	}
+
+	await log(pending + decoder.decode());
+
+	const code = await child.exited;
+
+	if (code !== 0) throw new Error(`${phase} exited with code ${code}; see events.log.`);
+}
+
+export async function runCases(run: CaseRun, entries: BenchCase[]) {
+	const pending = entries.filter((entry) => !entry.result);
+
+	for (const entry of entries) {
+		await refreshUsage(entry, run.ledger);
+	}
+
+	let cursor = 0;
+
+	const consume = async () => {
+		while (cursor < pending.length && !run.control.signal.aborted && !run.control.draining) {
+			if (run.control.paused) {
+				await Bun.sleep(100);
+				continue;
+			}
+
+			const entry = pending[cursor++]!;
+			const folder = join(run.directory, entry.id);
+
+			entry.started = Date.now();
+
+			try {
+				await mkdir(folder, { recursive: true, mode: 0o700 });
+
+				if (!(await Bun.file(join(folder, 'review.json')).exists())) {
+					entry.status = 'reviewing';
+					entry.step = 'Preparing blind snapshot';
+					run.onChange(entry);
+					await worker(run, entry, 'review');
+					await refreshUsage(entry, run.ledger);
+				}
+
+				if (run.control.signal.aborted) break;
+
+				const review = (await Bun.file(join(folder, 'review.json')).json()) as ReviewReport;
+
+				entry.published = review.findings;
+				entry.findings = review.findings.length;
+				entry.status = 'judging';
+				entry.step = 'Matching published findings';
+				run.onChange(entry);
+				await worker(run, entry, 'score');
+				entry.result = (await readCaseResult(run.directory, entry.id)) ?? undefined;
+				if (!entry.result) throw new Error('No score was saved.');
+
+				entry.status = 'done';
+				entry.step = entry.result.runs[0]?.lookup ? 'Lookup detected · scored zero' : 'Score saved';
+				entry.published = entry.result.runs[0]?.findings;
+				entry.findings = entry.published?.length;
+			} catch (error) {
+				entry.status = run.control.signal.aborted ? 'queued' : 'failed';
+				entry.step = error instanceof Error ? error.message : String(error);
+			} finally {
+				entry.ended = Date.now();
+
+				await refreshUsage(entry, run.ledger);
+				run.onChange(entry);
+			}
+		}
+	};
+
+	await Promise.all(Array.from({ length: run.config.concurrency }, consume));
+}

@@ -15,7 +15,7 @@ import { readLabels } from './task-set';
 const USAGE = 'Usage: eval:adjudicate --dataset <dir> --sources <source-clones> --out <dir> <report.json> [...]';
 const MODEL = 'devin:gpt-6-1-terra-high';
 
-function applyVerdict(labeled: LabeledRun, index: number, verdict: AdjudicationVerdict): void {
+export function applyVerdict(labeled: LabeledRun, index: number, verdict: AdjudicationVerdict): void {
 	if (verdict.label === 'true-bug') {
 		labeled.classes[index] = verdict.alreadyCredited ? 'duplicate' : 'additional';
 		(labeled.adjudicatedBugGroups ??= {})[index] = verdict.group;

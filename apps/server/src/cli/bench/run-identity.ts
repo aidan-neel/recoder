@@ -1,0 +1,158 @@
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { agentById } from '../../agents/registry.js';
+import { judgeModel } from '../../eval/benchmark-scoring.js';
+import { captureIdentity } from '../../eval/identity-capture.js';
+import { withHash, UNKNOWN, type StageModel } from '../../eval/identity.js';
+import { serverIdentity } from '../../eval/server-identity.js';
+import { fileVersion } from '../../eval/source-hash.js';
+import type { PrLabel } from '../../eval/task-set.js';
+import { configForOrchestrator, configForSubagent, configForVerifier, type ModelConfig } from '../../models/models.js';
+import { vllmEndpointIdentity } from '../../models/vllm/vllm-models.js';
+import { effectiveReportLowSeverity, effectiveReviewEnv } from '../../review/session/review-settings.js';
+import { parseReviewArgs } from '../args/review-args.js';
+import { bootHeadless } from '../run/boot.js';
+import { MODEL_LOOKUP_LIMIT_MS } from '../run/model-choices.js';
+import { withRunScope } from '../run/run-scope.js';
+import { subagentCapOf } from '../run/run-settings.js';
+import { openRunSignal } from '../run/run-signal.js';
+import { isCompiledBinary } from '../self-command.js';
+import { benchmarkDatasetIdentity } from './dataset.js';
+import type { BenchConfig } from './run-state.js';
+import { benchExecution } from './run-state.js';
+
+export function benchReviewOptions(config: BenchConfig, root: string, id: string) {
+	const forge = pathToFileURL(join(root, 'forges', `${id}.git`)).href;
+	const args = ['--pull', `${forge}#pull/1`, '--full', '--reviewer', config.reviewer];
+
+	if (!config.execution) args.push('--no-exec');
+	if (config.reviewerEffort) args.push('--reviewer-effort', config.reviewerEffort);
+	if (config.specialist) args.push('--worker', config.specialist);
+	if (config.specialistEffort) args.push('--worker-effort', config.specialistEffort);
+
+	const { options } = parseReviewArgs(args, process.cwd(), 'program');
+
+	options.tuning.followReviewer = !config.specialist;
+
+	return options;
+}
+
+export function benchWorkerFlags(config: BenchConfig) {
+	return {
+		RECODER_EVAL_BLIND: '1',
+		RECODER_EXEC: benchExecution(config.execution) ? 'on' : 'off',
+		RECODER_REVIEWER_TOOLS: 'none',
+		RECODER_REVIEWER_MODE: config.mode === 'current' ? 'current' : 'native',
+		RECODER_NATIVE_REVIEW_VARIANT: config.mode === 'current' || config.mode === 'native' ? 'compact' : config.mode,
+		RECODER_BENCHMARK_ALL_HARNESSES: '1'
+	};
+}
+
+function stage({ model, provider, reasoningEffort, runtime, contextWindow, vllm, baseUrl }: ModelConfig): StageModel {
+	return {
+		model,
+		provider: vllm ? 'opencode' : (provider ?? 'openai-compatible'),
+		...(vllm && { endpoint: vllmEndpointIdentity(baseUrl) }),
+		effort: reasoningEffort ?? 'default',
+		sampling: runtime ?? 'default',
+		contextSize: contextWindow
+	};
+}
+
+async function agentVersion(provider: string): Promise<string | undefined> {
+	const agent = agentById(provider);
+
+	if (!agent) return undefined;
+
+	const status = await agent.quickStatus();
+
+	return status.installed ? (status.version ?? UNKNOWN) : 'not installed';
+}
+
+export async function captureBenchIdentity(
+	config: BenchConfig,
+	root: string,
+	labels: PrLabel[],
+	signal: AbortSignal,
+	readServer = serverIdentity,
+	readAgent = agentVersion
+) {
+	const { tuning, timeoutMs } = benchReviewOptions(config, root, config.cases[0]!);
+
+	bootHeadless();
+
+	const judge = judgeModel(config.judge, config.judgeEffort, signal).model;
+
+	return withRunScope(tuning, { stop: openRunSignal(signal, timeoutMs), limitMs: MODEL_LOOKUP_LIMIT_MS }, async () => {
+		const server = await readServer();
+		const { RECODER_REVIEW_NETWORK_ALLOWLIST: _productAllowlist, ...serverFlags } = server.flags;
+		const selected = new Set(config.cases);
+		const { maxFiles, maxDiffChars, maxFileChars } = effectiveReviewEnv();
+
+		const models = {
+			orchestrator: stage(configForOrchestrator()),
+			specialist: stage(configForSubagent()),
+			...(config.mode === 'current' && { verifier: stage(configForVerifier()) })
+		};
+
+		const providers = new Set([...Object.values(models).map(({ provider }) => provider), judge.provider]);
+
+		providers.delete('opencode');
+
+		const versions = await Promise.all(
+			[...providers].map(async (provider) => [provider, await readAgent(provider)] as const)
+		);
+
+		const agents = Object.fromEntries(
+			versions.filter((entry): entry is readonly [string, string] => entry[1] !== undefined)
+		);
+
+		const binary = isCompiledBinary() ? fileVersion(process.execPath) : undefined;
+
+		const captured = await captureIdentity({
+			dataset: root,
+			tasks: labels.filter(({ id }) => selected.has(id)),
+			taskSet: config.subset,
+			adjudications: {},
+			settings: {
+				resolvedModels: models,
+				limits: {
+					maxFiles,
+					maxDiffChars,
+					maxFileChars,
+					subagentCap: subagentCapOf(tuning),
+					tokenBudget: tuning.budget,
+					reportLowSeverity: effectiveReportLowSeverity(),
+					benchmarkBudgetUsd: config.budgetCap
+				}
+			},
+			judge,
+			server: {
+				...server,
+				flags: { ...serverFlags, ...benchWorkerFlags(config), benchmarkNetwork: String(!!config.network) }
+			},
+			execution: {
+				mode: config.subset === 'full' ? 'full' : 'partial',
+				auto: false,
+				concurrency: config.concurrency,
+				timeoutMs: timeoutMs ?? server.policy.analysisDeadlineMs ?? 0,
+				runsPerPr: 1,
+				baselineCache: false
+			}
+		});
+
+		const { hash: _hash, version: _version, ...fields } = captured;
+
+		return withHash({
+			...fields,
+			code: binary ? { server: binary, harness: binary } : captured.code,
+			tools: { ...captured.tools, agents },
+			caches: binary
+				? Object.fromEntries(
+						Object.entries(captured.caches).map(([key, value]) => [key, value === UNKNOWN ? binary : value])
+					)
+				: captured.caches,
+			dataset: { ...captured.dataset, labels: await benchmarkDatasetIdentity(root) }
+		});
+	});
+}

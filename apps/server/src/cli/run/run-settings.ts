@@ -43,8 +43,8 @@ export async function applyRunSettings(tuning: ReviewTuning, lookup: ModelLookup
 
 	const specialist = await pickOf(lookup, {
 		named: tuning.workerModel,
-		savedId: saved.specialistModelId,
-		savedEffort: saved.specialistEffort
+		savedId: tuning.followReviewer ? null : saved.specialistModelId,
+		savedEffort: tuning.followReviewer ? null : saved.specialistEffort
 	});
 
 	const verifier = await pickOf(lookup, {
@@ -66,7 +66,7 @@ export async function applyRunSettings(tuning: ReviewTuning, lookup: ModelLookup
 	setReviewOverrides({
 		...saved,
 		...(tuning.reviewerModel ? { orchestratorModelId: tuning.reviewerModel } : {}),
-		...(tuning.workerModel ? { specialistModelId: tuning.workerModel } : {}),
+		...(tuning.workerModel || tuning.followReviewer ? { specialistModelId: tuning.workerModel } : {}),
 		...(tuning.verifierModel ? { verifierModelId: tuning.verifierModel } : {}),
 		orchestratorEffort: effortOf(orchestrator, tuning.reviewerEffort, budget.orchestratorEffort),
 		specialistEffort: specialist.id

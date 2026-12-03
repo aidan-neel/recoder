@@ -7,13 +7,27 @@ import type {
 	AgentStatus,
 	ModelEntry,
 	ModelFailure,
-	ReasoningEffort
+	ReasoningEffort,
+	TokenUsage
 } from '@recoder/shared';
+import { BenchmarkSpend } from '../benchmark-spend';
+import { providerErrorText } from '../../models/error-text';
+import { trackTokenCall, withTokenStage } from '../../models/metrics';
+import type { ModelConfig } from '../../models/models';
 import { LlmError, UsageLimitError } from '../../models/llm/errors';
 import { withFieldFallback } from '../../models/llm/request-fields';
 import { outOfUsage } from '../../models/out-of-usage';
+import { withUsageResources } from '../../models/usage-resources';
 import type { ChatOptions } from '../../models/llm/types';
-import type { AgentAdapter, AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
+import { vllmOutputTokens } from '../../models/vllm/vllm-models';
+import type {
+	AgentAdapter,
+	AgentModelSettings,
+	AgentRun,
+	AgentRunOptions,
+	AgentSetup,
+	NativeReviewCall
+} from '../contract';
 import { childEnv } from '../cli-process';
 import { openCodeDataDir } from './opencode-credentials';
 import { OAUTH_TIMEOUT_MS } from './api/types';
@@ -21,6 +35,8 @@ import { OpenCodeAgentRun, refusesStructuredOutput } from './opencode-agent-sess
 import { openCodeChat } from './opencode-chat';
 import { normalizeCatalog, normalizeModels, normalizeProviders, type CatalogProvider } from './opencode-catalog';
 import { OpenCodeError } from './opencode-error';
+import { nativeOpenCodeReview } from './opencode-native-review';
+import { localOpenCodeEndpoint } from './opencode-endpoint';
 import { OpenCodeServer, findOpenCode, probeVersion, type ServerRequest } from './opencode-server';
 
 export { normalizeModels, normalizeProviders } from './opencode-catalog';
@@ -212,6 +228,104 @@ export class OpenCodeAgent implements AgentAdapter {
 		const run = () => openCodeChat(host, this.noStructuredOutput.has(opts.model) ? plainJson(opts) : opts, onToken);
 
 		return withFieldFallback(opts, opts.model, this.noStructuredOutput, refusesStructuredOutput, run);
+	}
+
+	private async withVllmProvider<T>(
+		target: Pick<ModelConfig, 'baseUrl' | 'apiKey' | 'model' | 'reasoningEffort' | 'contextWindow'>,
+		run: (agent: OpenCodeAgent, model: string) => Promise<T>
+	): Promise<T> {
+		const { baseUrl, apiKey, model, reasoningEffort, contextWindow } = target;
+		const provider = 'recoder-vllm';
+
+		const agent = new OpenCodeAgent({
+			...this.env,
+			OPENCODE_CONFIG_CONTENT: JSON.stringify({
+				provider: {
+					[provider]: {
+						npm: '@ai-sdk/openai-compatible',
+						name: 'Recoder vLLM',
+						options: { baseURL: baseUrl, apiKey: apiKey || 'local' },
+						models: {
+							[model]: {
+								name: model,
+								limit: { context: contextWindow, output: vllmOutputTokens(contextWindow) },
+								...(reasoningEffort && { variants: { [reasoningEffort]: { reasoningEffort } } })
+							}
+						}
+					}
+				}
+			})
+		});
+
+		try {
+			return await withUsageResources(randomUUID(), () => run(agent, `${provider}/${model}`));
+		} catch (error) {
+			// eslint-disable-next-line preserve-caught-error -- the original error can contain endpoint credentials
+			throw new Error(providerErrorText(error, [apiKey]));
+		} finally {
+			agent.stop();
+		}
+	}
+
+	async isSelfHosted(model: string): Promise<boolean> {
+		return localOpenCodeEndpoint(await (await this.server.api()).connected(), model);
+	}
+
+	async nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		const ledger = this.env.RECODER_BENCHMARK_LEDGER_PATH ?? this.env.RECODER_DEVIN_LEDGER_PATH;
+		const selfHosted = !!ledger && (await this.isSelfHosted(call.model).catch(() => false));
+
+		return nativeOpenCodeReview(this.env, 'opencode', call, (options) => this.openRun(options), parse, [], selfHosted);
+	}
+
+	nativeVllmReview<T>(target: ModelConfig, call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		return this.withVllmProvider(target, (agent, model) =>
+			nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), parse, [
+				target.apiKey
+			])
+		);
+	}
+
+	async completeVllm(
+		target: Pick<ModelConfig, 'baseUrl' | 'apiKey' | 'model' | 'reasoningEffort' | 'contextWindow'>,
+		opts: Pick<ChatOptions, 'messages' | 'jsonMode' | 'signal' | 'timeoutMs'>
+	): Promise<string> {
+		const { apiKey, model, reasoningEffort } = target;
+		let usage: TokenUsage | null = null;
+		const meter = new BenchmarkSpend(this.env, model, model, () => usage, 'vllm', 'judge');
+		const metric = withTokenStage('other', () => trackTokenCall(model, this.id));
+
+		try {
+			const reply = await meter.attempt(
+				opts.signal ?? new AbortController().signal,
+				(signal) =>
+					this.withVllmProvider(target, (agent, routed) =>
+						openCodeChat(
+							{ server: agent.server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
+							{
+								...opts,
+								model: routed,
+								reasoningEffort,
+								signal,
+								onUsage(value) {
+									usage = value;
+								}
+							}
+						)
+					),
+				() => false
+			);
+
+			metric.complete();
+
+			return reply;
+		} catch (error) {
+			metric.fail(error, [apiKey]);
+			throw error;
+		} finally {
+			if (usage) metric.usage(usage);
+			await metric.flush();
+		}
 	}
 
 	/**
