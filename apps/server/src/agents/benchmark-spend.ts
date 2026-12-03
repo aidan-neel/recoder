@@ -122,7 +122,8 @@ export class BenchmarkSpend {
 		private tokens: () => TokenUsage | null | Promise<TokenUsage | null>,
 		private harness: string,
 		private stage = judge.getStore() ? 'judge' : 'other',
-		private loadPrices: () => Promise<PriceLookup> = loadPriceLookup
+		private loadPrices: () => Promise<PriceLookup> = loadPriceLookup,
+		private selfHosted = false
 	) {}
 
 	async attempt<T>(
@@ -136,8 +137,8 @@ export class BenchmarkSpend {
 		if (!path) return run(signal);
 
 		const { catalogModel } = this;
-		const price = this.harness === 'vllm' ? undefined : (await this.loadPrices())(catalogModel);
-		const unpriced = this.harness === 'vllm' || (this.harness === 'opencode' && !price);
+		const unpriced = this.harness === 'vllm' || this.selfHosted;
+		const price = unpriced ? undefined : (await this.loadPrices())(catalogModel);
 		const capUsd = Number(this.env.RECODER_BENCHMARK_CAP_USD ?? DEFAULT_CAP_USD);
 		const minimum = Number(this.env.RECODER_BENCHMARK_RESERVATION_USD ?? this.env.RECODER_DEVIN_RESERVATION_USD ?? 3);
 

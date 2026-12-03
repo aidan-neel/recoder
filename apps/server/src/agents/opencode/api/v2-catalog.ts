@@ -107,6 +107,7 @@ function modelJson(model: Model): unknown {
 	return {
 		id: resolveId(model),
 		name: model.name,
+		api: model.api,
 		status: model.status,
 		limit: model.limit,
 		capabilities: { toolcall: model.capabilities?.tools },

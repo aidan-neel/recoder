@@ -54,7 +54,7 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 				? configForSubagent()
 				: configForModel(choice, effort);
 
-	const chat: JudgeChat = (system, user) => {
+	const chat: JudgeChat = async (system, user) => {
 		if (config.vllm)
 			return opencode.completeVllm(config, {
 				messages: [
@@ -101,7 +101,9 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 			config.model,
 			() => usage,
 			config.provider ?? 'api',
-			'judge'
+			'judge',
+			undefined,
+			config.provider === 'opencode' && (await opencode.isSelfHosted(config.model).catch(() => false))
 		);
 
 		return meter.attempt(signal ?? new AbortController().signal, call, () => false);

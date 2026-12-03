@@ -36,6 +36,7 @@ import { openCodeChat } from './opencode-chat';
 import { normalizeCatalog, normalizeModels, normalizeProviders, type CatalogProvider } from './opencode-catalog';
 import { OpenCodeError } from './opencode-error';
 import { nativeOpenCodeReview } from './opencode-native-review';
+import { localOpenCodeEndpoint } from './opencode-endpoint';
 import { OpenCodeServer, findOpenCode, probeVersion, type ServerRequest } from './opencode-server';
 
 export { normalizeModels, normalizeProviders } from './opencode-catalog';
@@ -266,8 +267,15 @@ export class OpenCodeAgent implements AgentAdapter {
 		}
 	}
 
-	nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
-		return nativeOpenCodeReview(this.env, 'opencode', call, (options) => this.openRun(options), parse);
+	async isSelfHosted(model: string): Promise<boolean> {
+		return localOpenCodeEndpoint(await (await this.server.api()).connected(), model);
+	}
+
+	async nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		const ledger = this.env.RECODER_BENCHMARK_LEDGER_PATH ?? this.env.RECODER_DEVIN_LEDGER_PATH;
+		const selfHosted = !!ledger && (await this.isSelfHosted(call.model).catch(() => false));
+
+		return nativeOpenCodeReview(this.env, 'opencode', call, (options) => this.openRun(options), parse, [], selfHosted);
 	}
 
 	nativeVllmReview<T>(target: ModelConfig, call: NativeReviewCall, parse: (text: string) => T): Promise<T> {

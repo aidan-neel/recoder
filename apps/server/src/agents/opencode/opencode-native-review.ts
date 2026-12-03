@@ -28,7 +28,8 @@ export async function nativeOpenCodeReview<T>(
 	call: NativeReviewCall,
 	open: (options: AgentRunOptions) => Promise<AgentRun>,
 	parse: (text: string) => T,
-	redact: string[] = []
+	redact: string[] = [],
+	selfHosted = false
 ): Promise<T> {
 	const allowExec = call.execution === true && env.RECODER_EXEC !== 'off';
 	const sandbox = await openNativeCommandSession({ ...call, execution: allowExec });
@@ -36,7 +37,18 @@ export async function nativeOpenCodeReview<T>(
 	const done = new AbortController();
 	let running: ReturnType<typeof sandbox.run> | undefined;
 	let usage: TokenUsage | null = null;
-	const meter = new BenchmarkSpend(env, call.model, call.model, () => usage, harness, 'reviewer');
+
+	const meter = new BenchmarkSpend(
+		env,
+		call.model,
+		call.model,
+		() => usage,
+		harness,
+		'reviewer',
+		undefined,
+		selfHosted
+	);
+
 	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, 'opencode'));
 
 	try {
