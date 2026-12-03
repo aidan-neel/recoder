@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseBenchRunArgs } from '../../../src/cli/bench/bench-run-args';
+import { validateNetworkDates } from '../../../src/cli/bench/case-network';
 import { orderedCases } from '../../../src/cli/bench/dashboard-view';
 import { restoreCases, type BenchCase } from '../../../src/cli/bench/run-cases';
 import { benchCaseResult } from '../../../src/cli/bench/run-results';
@@ -35,6 +36,24 @@ test('operator execution kill switch overrides an enabled run or checkpoint', ()
 	expect(benchExecution(true, 'off')).toBe(false);
 	expect(benchExecution(true, 'on')).toBe(true);
 	expect(benchExecution(false, 'on')).toBe(false);
+});
+
+test('network preflight rejects only selected cases with missing original head dates', async () => {
+	const source = { repo: 'example/fixture', pull: 1, base: 'a'.repeat(40), head: 'b'.repeat(40) };
+	const dated = { id: 'case-001', kind: 'control', source, headCommittedAt: '2025-01-01T00:00:00Z' };
+
+	await savePrivateJson(join(root, 'manifest.json'), {
+		version: 1,
+		name: 'fixture',
+		selectedAt: dated.headCommittedAt,
+		cases: [dated, { id: 'case-002', kind: 'control', source }]
+	});
+
+	await expect(validateNetworkDates(root, ['case-001'])).resolves.toBeUndefined();
+
+	await expect(validateNetworkDates(root, ['case-001', 'case-002'])).rejects.toThrow(
+		'--network requires recovered original head commit dates for: case-002.'
+	);
 });
 
 test('a failed case counts its labeled bug as missed, but a queued case does not', () => {

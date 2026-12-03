@@ -9,6 +9,7 @@ import { ask, canPrompt } from '../terminal/prompt/prompt.js';
 import { selectPrompt, type SelectOption } from '../terminal/prompt/select.js';
 import type { Terminal } from '../terminal/terminal.js';
 import type { BenchRunArgs } from './bench-run-args.js';
+import { validateNetworkDates } from './case-network.js';
 import { listDatasets, verifyDataset, type DatasetSummary } from './dataset.js';
 import { benchExecution, type BenchConfig, type BenchState } from './run-state.js';
 
@@ -188,6 +189,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 
 	if (config.network && !config.execution)
 		throw usageError('--network requires whole-PR native execution and is not available with RECODER_EXEC=off.');
+	if (config.network) await validateNetworkDates(dataset.path, config.cases);
 
 	for (const [role, model, native] of [
 		['Reviewer', config.reviewer, mode !== 'current'],

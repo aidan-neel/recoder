@@ -10,6 +10,17 @@ import type { RegistryEgressEvent } from '../../sandbox/registry-egress.js';
 
 const inflate = promisify(gunzip);
 
+export async function validateNetworkDates(dataset: string, ids: readonly string[]) {
+	const { cases } = await readRealPrManifest(join(dataset, 'manifest.json'));
+	const dated = new Set(cases.filter((entry) => entry.headCommittedAt).map((entry) => entry.id));
+	const missing = ids.filter((id) => !dated.has(id));
+
+	if (missing.length)
+		throw new Error(
+			`--network requires recovered original head commit dates for: ${missing.join(', ')}. Recover the dates in the source dataset and reinstall it before starting a network run.`
+		);
+}
+
 function packageNames(repo: string) {
 	const names = new Set<string>();
 
