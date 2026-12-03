@@ -36,7 +36,7 @@ test('strict benchmark comparison refuses deltas for a report without experiment
 });
 
 test('strict benchmark comparison refuses a matching identity when cases are still queued', () => {
-	const path = writeReport(dir, 'finished.json', { identity: off });
+	const path = writeReport(dir, 'finished.json', { identity: off, runIds: ['pr-1@aaa#1'] });
 	const report = readReport(path);
 	const partial = { ...report, prs: report.prs.map((pr) => ({ ...pr, runs: [] })) };
 
