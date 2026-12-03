@@ -1,9 +1,8 @@
 import { expect, test } from 'bun:test';
 import { env, reviewerMode } from '../../../../src/env';
-import { stageConfigs } from '../../../../src/models/models';
 import { runAdaptiveReview } from '../../../../src/review/pipeline/harness';
 import { nativeSandboxAvailable } from '../../../../src/review/pipeline/harness/native-sandbox';
-import { DIFF, restoreAfterEach, useTestModel } from '../harness-fixtures';
+import { DIFF, isReviewer, modelReply, NOTHING, restoreAfterEach, stubFetch, useTestModel } from '../harness-fixtures';
 
 restoreAfterEach();
 
@@ -22,7 +21,7 @@ test('an unavailable sandbox permits implicit fallback but rejects explicit nati
 	expect(warnings).toHaveLength(1);
 });
 
-test('the default pipeline explains how to review with a non-native model', async () => {
+test('a patch-only target uses the current reviewer even in default native mode', async () => {
 	useTestModel(4);
 
 	const saved = env.RECODER_REVIEWER_MODE;
@@ -30,13 +29,18 @@ test('the default pipeline explains how to review with a non-native model', asyn
 	env.RECODER_REVIEWER_MODE = reviewerMode({});
 
 	try {
-		expect(stageConfigs()).toHaveLength(1);
+		let reviewed = false;
+
+		stubFetch((init) => {
+			reviewed ||= isReviewer(init);
+
+			return modelReply(NOTHING);
+		});
 
 		const result = await runAdaptiveReview({ diff: DIFF, sandboxPath: null, subagentCap: 0 });
 
-		expect(result.error).toBe(
-			'Native review requires a supported reviewer CLI model. Set RECODER_REVIEWER_MODE=current to use the previous pipeline.'
-		);
+		expect(result.error).toBeUndefined();
+		expect(reviewed).toBe(true);
 	} finally {
 		env.RECODER_REVIEWER_MODE = saved;
 	}

@@ -81,15 +81,15 @@ export async function runAdaptiveReview(
 		if (input.signal?.aborted) run.controller.abort();
 		if (
 			env.RECODER_REVIEWER_MODE === 'native' &&
-			(!input.revision ||
-				(await nativeSandboxAvailable(
-					run.controller.signal,
-					process.env.RECODER_REVIEWER_MODE === 'native',
-					(message) => {
-						console.warn(`[review] ${message}`);
-						events?.onLog?.(message);
-					}
-				)))
+			input.revision &&
+			(await nativeSandboxAvailable(
+				run.controller.signal,
+				process.env.RECODER_REVIEWER_MODE === 'native',
+				(message) => {
+					console.warn(`[review] ${message}`);
+					events?.onLog?.(message);
+				}
+			))
 		)
 			return await runNativeReview(run);
 
