@@ -10,11 +10,17 @@ import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
+import { runScopedNativeReview } from './native-scoped-review.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
 import { understandChanges } from './understand.js';
 
 export async function runNativeReview(run: ReviewRun) {
+	const variant = env.RECODER_NATIVE_REVIEW_VARIANT;
+
+	if (variant === 'scoped' || variant === 'scoped-specialist')
+		return runScopedNativeReview(run, variant === 'scoped-specialist');
+
 	const { input, events } = run;
 	const config = configForOrchestrator();
 	const revision = input.revision;

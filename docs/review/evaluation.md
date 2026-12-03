@@ -178,11 +178,20 @@ for bounded file reads and searches.
 Set `RECODER_REVIEWER_MODE=native` to opt in on Linux with Bubblewrap and
 an authenticated Devin, Codex or Claude Code reviewer model. Unsupported CLIs
 fail explicitly. The default remains the current
-reviewer. Native review uses one CLI session, without a Recoder MCP server or
+reviewer. Whole-PR native review uses one CLI session, without a Recoder MCP server or
 independent verification; self-checked findings are marked unverified.
 Set `RECODER_NATIVE_REVIEW_VARIANT=compact` with native mode to use a 12,000
 character hunk preview, a 4 KiB output cap per shell command, and instructions
 to batch targeted, short reads. Unshown hunks remain available in `/diff`.
+
+For scoped experiments, use `RECODER_NATIVE_REVIEW_VARIANT=scoped` or
+`scoped-specialist`. Both group small changes and split larger files at hunk
+boundaries into at most four risk-ordered assignments. The Review model gives
+each assignment a focus and checks the resulting candidates before publication.
+The same-model variant uses the Review pick for each assignment;
+`scoped-specialist` uses the existing Specialist pick (which follows Review
+when unset). Each call is a separate isolated CLI session with no Recoder MCP
+or CLI delegation. The worker's `/diff` contains only its assigned hunks.
 
 ### Adjudications
 

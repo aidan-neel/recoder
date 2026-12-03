@@ -3,12 +3,13 @@ import { join } from 'node:path';
 import type { AgentStatus, ModelEntry } from '@recoder/shared';
 import { LlmError } from '../../models/llm/errors';
 import type { ChatOptions } from '../../models/llm/types';
+import { loadPriceLookup } from '../../models/model-prices';
 import { callDeadline, emptyDirectory, removeScratchDir, scratchDir, stopOnShutdown } from '../cli-process';
 import { promptText, systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, streamCli } from '../cli-stream';
 import { SessionCliAgent } from '../session-run';
 import type { AgentAdapter, AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
-import { parseDevinModels } from './devin-models';
+import { listsFreeDevinModel, parseDevinModels } from './devin-models';
 import { DEVIN_LOGIN, exitError, readExport, tokenUsage } from './devin-output';
 import { devinDataHome, devinEnv, findDevin, removeToolFreeHome, toolFreeHome } from './devin-process';
 import { DevinRun, DEVIN_PRINT_ARGS } from './devin-run';
@@ -41,7 +42,18 @@ const TOOL_RETRIES = 2;
  */
 export class DevinAgent extends SessionCliAgent {
 	readonly nativeReview: NonNullable<AgentAdapter['nativeReview']> = (call, parse) =>
-		nativeDevinReview(this.env, call, parse);
+		nativeDevinReview(this.env, call, parse, async () => {
+			const price = await loadPriceLookup();
+			const path = this.find();
+
+			if (!path || price(call.model) || call.model === 'gpt-6-1-terra-high') return price;
+
+			const listed = await this.output(path, ['models', 'list'], MODELS_TIMEOUT_MS, call.signal);
+
+			return listsFreeDevinModel(listed.stdout, call.model)
+				? (id) => (id === call.model ? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } : price(id))
+				: price;
+		});
 
 	readonly id = 'devin';
 	readonly stepGranularity = 'prompt' as const;
