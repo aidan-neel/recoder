@@ -3,6 +3,7 @@ import { benchmarkRollup, type BenchmarkUsage } from './benchmark-rollup';
 import { sumLows, type LowTotals } from './benchmark-lows';
 import type { BenchmarkReport, PrResult } from './benchmark-report';
 import { stageTotals, type DefectStage, type StageTotals } from './benchmark-stages';
+import type { subscriptionSnapshots } from './benchmark-ledger';
 
 /** A planted defect, as the dataset's label file describes it. */
 export interface LabeledDefect {
@@ -94,6 +95,7 @@ export interface PrRuns {
 }
 
 export interface BenchmarkSummary {
+	subscriptionSnapshots?: Awaited<ReturnType<typeof subscriptionSnapshots>>;
 	overall: Totals;
 	byCodebase: Record<string, Totals>;
 	byKind: Record<string, Totals>;

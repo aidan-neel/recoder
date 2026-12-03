@@ -73,6 +73,21 @@ export function catalogWithoutSubagents(output: string): string | null {
 	return JSON.stringify({ ...catalog.data, models });
 }
 
+/** Model-selected Code Mode and experimental tools can bypass the direct shell policy. */
+export function nativeToolCatalog(output: string): string {
+	const catalog = fullCatalogSchema.parse(parseJson(output));
+
+	const models = catalog.models.map((model) => ({
+		...model,
+		[SUBAGENT_VERSION_FIELD]: undefined,
+		apply_patch_tool_type: null,
+		experimental_supported_tools: [],
+		tool_mode: 'direct'
+	}));
+
+	return JSON.stringify({ ...catalog, models });
+}
+
 function modelEntry(model: z.infer<typeof modelSchema>): ModelEntry {
 	const efforts = (model.supported_reasoning_levels ?? []).map((level) => level.effort).filter(isEffort);
 	const listedDefault = model.default_reasoning_level;

@@ -1,4 +1,4 @@
-import { nativeDevinReview } from '../../../agents/devin/devin-native-review.js';
+import { agentById } from '../../../agents/registry.js';
 import { env } from '../../../env.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import { configForOrchestrator } from '../../../models/models.js';
@@ -21,7 +21,14 @@ export async function runNativeReview(run: ReviewRun) {
 	const signal = run.controller.signal;
 	const compact = env.RECODER_NATIVE_REVIEW_VARIANT === 'compact';
 
-	if (config.provider !== 'devin') throw new Error('Native review requires a Devin reviewer model.');
+	const agent = agentById(config.provider);
+
+	if (!agent?.nativeReview) {
+		if (agent) throw new Error(`Native review is not supported by ${agent.name}. Choose a supported reviewer CLI.`);
+
+		throw new Error('Native review requires a supported reviewer CLI model.');
+	}
+
 	if (!revision) throw new Error('Native review requires a local checkout of the head commit.');
 
 	run.execReason = 'Repository commands are limited to an isolated read-only checkout.';
@@ -36,7 +43,7 @@ export async function runNativeReview(run: ReviewRun) {
 	const unit: ReviewUnit = {
 		id: 'native',
 		title: 'Native review',
-		reason: 'One Devin session examines the changed hunks and checks its findings.',
+		reason: 'The reviewer CLI examines the changed hunks and checks its findings.',
 		scope: patch.files.map((file) => ({ path: file.path, hunkIds: file.hunks.map((hunk) => hunk.id) })),
 		lenses
 	};
@@ -56,9 +63,10 @@ export async function runNativeReview(run: ReviewRun) {
 	run.budget.spend();
 	publishBudget(run);
 
-	const output = await nativeDevinReview(
+	const output = await agent.nativeReview(
 		{
 			model: config.model,
+			reasoningEffort: config.reasoningEffort,
 			checkout: revision.checkoutPath,
 			headSha: revision.headSha,
 			prompt: nativePrompt(run, patch, lenses, compact),
@@ -70,7 +78,7 @@ export async function runNativeReview(run: ReviewRun) {
 			const raw = extractJsonValue(text);
 			const parsed = parseReviewerOutput(raw) ?? salvageReviewerOutput(raw);
 
-			if (!parsed) throw new Error('Devin did not return a valid native review result.');
+			if (!parsed) throw new Error(`${agent.name} did not return a valid native review result.`);
 
 			return parsed;
 		}

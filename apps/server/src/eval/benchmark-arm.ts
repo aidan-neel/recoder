@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { benchmarkLedger } from './benchmark-ledger';
+import { benchmarkLedger, subscriptionSnapshots } from './benchmark-ledger';
 import { taskIdOf } from './identity';
 import { readReport, type BenchmarkReport, type PrResult } from './benchmark-report';
 import { benchmarkSummary } from './benchmark-score';
@@ -76,6 +76,7 @@ const usage = await benchmarkLedger(ledger, new Set(labels.map((label) => `${arm
 
 const summary = {
 	...benchmarkSummary(prs, setName, usage),
+	subscriptionSnapshots: await subscriptionSnapshots(ledger, arm),
 	partial:
 		missing.length > 0 ||
 		prs.some((pr) => pr.staleHead || pr.runs.some((run) => !run.score)) ||

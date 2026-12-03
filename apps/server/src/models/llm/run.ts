@@ -1,5 +1,5 @@
 import type { TokenUsage } from '@recoder/shared';
-import { requireMeteredProvider } from '../../agents/devin/devin-spend';
+import { requireMeteredProvider } from '../../agents/benchmark-spend';
 import { promptPrefix } from '../prompt-prefix';
 import { trackTokenCall } from '../metrics';
 import { isRateLimitError, OutOfTimeError, TimedOutError } from './errors';

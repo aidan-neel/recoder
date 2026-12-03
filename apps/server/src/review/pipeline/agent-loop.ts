@@ -15,7 +15,7 @@ import { DELEGATE_SHAPE, commandsRun, executeTurn } from './agent-loop/delegatio
 import { agentDeadlines, callSettleAt, deadlineError, newAgentId, toolTurns } from './agent-loop/limits.js';
 import { runNativeAgent } from './agent-loop/native-engine.js';
 import { agentById } from '../../agents/registry.js';
-import { requireMeteredProvider } from '../../agents/devin/devin-spend.js';
+import { requireMeteredProvider } from '../../agents/benchmark-spend.js';
 import { withAgentSlot } from './agent-loop/agent-slots.js';
 import type { JsonAgentOptions } from './agent-loop/options.js';
 import { streamTurn, type TurnResult } from './agent-loop/stream-turn.js';

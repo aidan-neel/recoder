@@ -1,7 +1,7 @@
-import { copyFile, chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { callConfig, devinDataHome } from './devin-process';
+import type { NativeReviewCall } from '../../../agents/contract';
 
 const BWRAP = '/usr/bin/bwrap';
 
@@ -28,33 +28,11 @@ const SYSTEM = [
 	'/tmp'
 ];
 
-const BLOCKED = [
-	'write',
-	'edit',
-	'apply_patch',
-	'notebook_edit',
-	'webfetch',
-	'web_search',
-	'browser_preview',
-	'close_browser_preview',
-	'read_page_content',
-	'view_image',
-	'add_workspace_directory',
-	'run_subagent',
-	'read_subagent',
-	'skill',
-	'ask_user_question',
-	'request_scope',
-	'mcp_call_tool',
-	'mcp_list_servers',
-	'mcp_list_tools',
-	'mcp_read_resource'
-];
-
-/** The outer CLI can contact Devin. Only the wrapped system shell can run commands in the review. */
-function commandShell(outputLimit?: number): string {
+/** The outer CLI can contact its API. Only the wrapped shell can run reviewer commands. */
+function commandShell(outputLimit?: number, cliBlocksNetwork?: boolean): string {
 	const args = [
 		'--unshare-all',
+		...(cliBlocksNetwork ? ['--share-net'] : []),
 		'--die-with-parent',
 		'--clearenv',
 		...SYSTEM,
@@ -114,23 +92,23 @@ async function materialize(checkout: string, sha: string, head: string, signal: 
 	]);
 }
 
-export async function openNativeSandbox(
-	binary: string,
-	checkout: string,
-	sha: string,
-	prompt: string,
-	diff: string,
-	signal: AbortSignal,
-	outputLimit?: number
-) {
-	if (process.platform !== 'linux' || !(await Bun.file(BWRAP).exists()))
-		throw new Error('Native Devin review requires Linux and Bubblewrap.');
+interface NativeSandboxOptions {
+	binary: string;
+	name: string;
+	cwd?: '/head' | '/notes';
+	cliBlocksNetwork?: boolean;
+	prepareHome(home: string): Promise<void>;
+	env?: Record<string, string>;
+}
 
-	const root = await mkdtemp(join(tmpdir(), 'recoder-devin-native-'));
+export async function openNativeSandbox(call: NativeReviewCall, options: NativeSandboxOptions) {
+	if (process.platform !== 'linux' || !(await Bun.file(BWRAP).exists()))
+		throw new Error('Native review requires Linux and Bubblewrap.');
+
+	const root = await mkdtemp(join(tmpdir(), 'recoder-native-'));
 	const close = () => rm(root, { recursive: true, force: true });
 
 	try {
-		const env = process.env;
 		const head = join(root, 'head');
 		const home = join(root, 'home');
 		const notes = join(root, 'notes');
@@ -138,46 +116,17 @@ export async function openNativeSandbox(
 		const shell = join(root, 'shell');
 		const patch = join(root, 'diff');
 		const promptFile = join(root, 'prompt');
-		const auth = join(home, '.local', 'share', 'devin');
-		const config = join(home, '.config', 'devin');
-		const credentials = join(auth, 'credentials.toml');
+		const sandboxHome = `/home/${options.name}`;
+		const executable = `/runtime/${options.name}`;
 
-		const sandboxConfig = await callConfig(
-			env,
-			{
-				deny: [...BLOCKED, 'mcp__*', 'Read(/home/**)', 'Read(/proc/**)', 'Read(/runtime/**)', 'Read(/output/**)']
-			},
-			{
-				disabled_tools: BLOCKED,
-				subagents_enabled: false,
-				auto_update: false,
-				agent: { codex_tools: false, exec_shell: 'bash' },
-				hooks: {
-					PreToolUse: [
-						{
-							matcher: `^(?:${BLOCKED.join('|')}|mcp__.*|read|grep|glob|find_file_by_name|notebook_read|todo_write)$`,
-							hooks: [
-								{
-									type: 'command',
-									command: `echo '{"decision":"block","reason":"Use native exec for bounded file reads and searches."}'`,
-									timeout: 5
-								}
-							]
-						}
-					]
-				}
-			}
-		);
-
-		await Promise.all([head, auth, config, notes, output].map((path) => mkdir(path, { recursive: true, mode: 0o700 })));
+		await Promise.all([head, home, notes, output].map((path) => mkdir(path, { mode: 0o700 })));
 
 		const setup = await Promise.allSettled([
-			materialize(checkout, sha, head, signal),
-			copyFile(join(devinDataHome(env), 'credentials.toml'), credentials).then(() => chmod(credentials, 0o600)),
-			writeFile(join(config, 'config.json'), sandboxConfig, { mode: 0o600 }),
-			writeFile(shell, commandShell(outputLimit), { mode: 0o700 }),
-			writeFile(patch, diff, { mode: 0o600 }),
-			writeFile(promptFile, prompt, { mode: 0o600 })
+			materialize(call.checkout, call.headSha, head, call.signal),
+			options.prepareHome(home),
+			writeFile(shell, commandShell(call.outputLimit, options.cliBlocksNetwork), { mode: 0o700 }),
+			writeFile(patch, call.diff, { mode: 0o600 }),
+			writeFile(promptFile, call.prompt, { mode: 0o600 })
 		]);
 
 		for (const result of setup) if (result.status === 'rejected') throw result.reason;
@@ -187,7 +136,6 @@ export async function openNativeSandbox(
 			'--unshare-all',
 			'--share-net',
 			'--die-with-parent',
-			'--clearenv',
 			...SYSTEM,
 			'--ro-bind',
 			'/etc/ssl',
@@ -203,7 +151,7 @@ export async function openNativeSandbox(
 			'/head',
 			'--bind',
 			home,
-			'/home/devin',
+			sandboxHome,
 			'--bind',
 			notes,
 			'/notes',
@@ -217,8 +165,8 @@ export async function openNativeSandbox(
 			patch,
 			'/diff',
 			'--ro-bind',
-			await realpath(binary),
-			'/runtime/devin',
+			await realpath(options.binary),
+			executable,
 			'--ro-bind',
 			'/usr/bin/bash',
 			'/runtime/bash',
@@ -227,7 +175,7 @@ export async function openNativeSandbox(
 			'/usr/bin/bash',
 			'--setenv',
 			'HOME',
-			'/home/devin',
+			sandboxHome,
 			'--setenv',
 			'SHELL',
 			'/bin/bash',
@@ -238,11 +186,11 @@ export async function openNativeSandbox(
 			'XDG_RUNTIME_DIR',
 			'/tmp',
 			'--chdir',
-			'/head',
-			'/runtime/devin'
+			options.cwd ?? '/head',
+			executable
 		];
 
-		return { root, args, close, exportFile: join(output, 'export.json') };
+		return { root, args, close, env: options.env ?? {}, exportFile: join(output, 'export.json') };
 	} catch (error) {
 		await close();
 		throw error;

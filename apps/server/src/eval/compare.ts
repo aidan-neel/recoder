@@ -6,6 +6,7 @@ import { benchmarkRollup } from './benchmark-rollup';
 import { stageTotals, type StageTotals } from './benchmark-stages';
 import { allowDiffFields, checkCompatibility, compatibilityLines, EXPERIMENT } from './identity';
 import { mergeProblems } from './identity-merge';
+import { subscriptionUsage } from './subscription-usage';
 
 const USAGE =
 	'Usage: bun run --filter @recoder/server eval:compare -- <reportA.json> <reportB.json> [--allow-diff field,field]';
@@ -86,6 +87,16 @@ function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 	const left = rows(a);
 	const right = rows(b);
 
+	const subscriptions = [a, b].flatMap((report, index) => {
+		const rollup = benchmarkRollup(report.prs);
+
+		return subscriptionUsage(
+			report.summary.subscriptionSnapshots ?? [],
+			rollup.attemptedPrRuns,
+			rollup.confirmedBugs
+		).map((window) => ({ arm: index ? 'B' : 'A', ...window }));
+	});
+
 	const cell = (value: number | null | undefined) =>
 		value?.toLocaleString('en-US', { maximumFractionDigits: 6 }) ?? '-';
 
@@ -96,6 +107,21 @@ function rollupTable(a: BenchmarkReport, b: BenchmarkReport): string[] {
 		...left.map(
 			([label, value], index) =>
 				`  ${label.padEnd(27)} ${cell(value).padStart(16)} ${cell(right[index]?.[1]).padStart(16)}`
+		),
+		...subscriptions.map(
+			({
+				arm,
+				label,
+				startPercent,
+				endPercent,
+				startResetsAt,
+				endResetsAt,
+				reset,
+				armPercentagePoints,
+				percentagePointsPerPr,
+				percentagePointsPerBug
+			}) =>
+				`  ${arm} ${label}: ${startPercent}% → ${endPercent}% (reset ${startResetsAt ?? '?'} → ${endResetsAt ?? '?'}); ${reset ? 'window changed; totals unavailable' : `${cell(armPercentagePoints)} pp/arm · ${cell(percentagePointsPerPr)} pp/PR · ${cell(percentagePointsPerBug)} pp/bug`}`
 		)
 	];
 }

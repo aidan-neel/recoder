@@ -1,5 +1,5 @@
 import { chatCompletion } from '../models/llm';
-import { withDevinJudge } from '../agents/devin/devin-spend';
+import { withBenchmarkJudge } from '../agents/benchmark-spend';
 import { findingTier, type Finding, type ReasoningEffort } from '@recoder/shared';
 import { configForModel, configForOrchestrator, configForSubagent } from '../models/models';
 import type { CandidateOutcome } from '../review/pipeline/candidate-outcome';
@@ -53,7 +53,7 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined):
 				: configForModel(choice, effort);
 
 	const chat: JudgeChat = (system, user) =>
-		withDevinJudge(() =>
+		withBenchmarkJudge(() =>
 			chatCompletion({
 				provider: config.provider,
 				baseUrl: config.baseUrl,

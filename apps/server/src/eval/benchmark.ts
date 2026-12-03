@@ -1,3 +1,4 @@
+import { benchmarkLedger as ledgerConfig } from '../agents/benchmark-spend';
 import { basename, resolve } from 'node:path';
 import { REASONING_EFFORTS, type ReasoningEffort, type Repo } from '@recoder/shared';
 import {
@@ -382,8 +383,7 @@ async function main(): Promise<void> {
 	);
 
 	const report = async (records: ScoredRun[][]): Promise<BenchmarkReport> => {
-		const ledger = process.env.RECODER_DEVIN_LEDGER_PATH;
-		const ledgerRun = process.env.RECODER_DEVIN_LEDGER_RUN;
+		const { path: ledger, run: ledgerRun } = ledgerConfig(process.env);
 		const usage = ledger && ledgerRun ? await benchmarkLedger(ledger, new Set([ledgerRun])) : undefined;
 		const prs = labels.map((label, index) => prResult(label, records[index]!, bases));
 		const queued = prs.map((pr, index) => labelRuns(labels[index]!, pr.runs, adjudications).queued);

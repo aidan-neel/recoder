@@ -50,11 +50,11 @@ A reuse refuses a report of another repeat (`checkRepeat`). Pass the `--repeat` 
 The report is saved to `evals/benchmark-<dataset>-<startedAt>.json` under the harness's data directory (`writeEvalFile` in `apps/server/src/eval/report.ts`).
 It is rewritten after every run.
 
-### Devin spend ledger
+### Benchmark spend ledger
 
-Set `RECODER_DEVIN_LEDGER_PATH` to the same absolute JSONL path on the benchmark client and review server. Keep it in a private, persistent directory, and reuse it across benchmark runs. With the ledger enabled, these benchmark model paths reject non-Devin providers. Each Devin process invocation, including retries, reserves money before starting and records its stage, result, token usage and catalog-estimated cost. Devin exports session totals; resumed invocations record the delta.
+Set `RECODER_BENCHMARK_LEDGER_PATH` to the same absolute JSONL path on the benchmark client and review server. Keep it in a private, persistent directory, and reuse it across benchmark runs. Each metered invocation records its harness, stage, result, token usage and catalog-estimated cost. Devin exports session totals; resumed invocations record the delta. Native Codex and Claude Code reviews use their CLI's token exports and do not debit the Devin cap. The original `RECODER_DEVIN_LEDGER_*` settings remain aliases.
 
-Set the same `RECODER_DEVIN_LEDGER_RUN` on both processes to include that run's
+Set the same `RECODER_BENCHMARK_LEDGER_RUN` on both processes to include that run's
 usage in `summary.rollup`. For a blind arm run against one fresh server per case,
 tag each case `<arm>/<case-id>`, save its report under
 `<arm-dir>/<case-id>/client/evals/`, and combine the reports without new calls:
@@ -72,7 +72,21 @@ Catalog costs include judging and failed CLI invocations, with each subtotal
 reported separately. Cached input is a subset of input. Unknown or open ledger
 calls make cost incomplete; zero-denominator rates are null.
 
-Each invocation initially reserves $3 (override with `RECODER_DEVIN_RESERVATION_USD`), or the largest recorded invocation cost if higher. New calls are denied if settled cost plus open reservations plus the next reservation would exceed $50. An overrun is logged and raises the reservation for later calls. A missing model price prevents admission. A completed invocation without usable exported usage is logged with no actual cost and charged its full reservation; a process with no finish record retains an open reservation. An invocation is stopped after five minutes (override with `RECODER_DEVIN_ATTEMPT_TIMEOUT_MS`) or when its caller's deadline expires, whichever comes first. This admission policy cannot retroactively cap a call that overruns its reservation. The ledger estimates catalog dollars, not the fraction of a Devin subscription used.
+Each Devin invocation initially reserves $3 (override with `RECODER_BENCHMARK_RESERVATION_USD`), or the largest recorded Devin invocation cost if higher. New Devin calls are denied if settled cost plus open reservations plus the next reservation would exceed $50. An overrun is logged and raises the reservation for later calls. A missing model price prevents Devin admission. A completed invocation without usable exported usage is logged with no actual cost and charged its full reservation; a process with no finish record retains an open reservation. An invocation is stopped after five minutes (override with `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS`) or when its caller's deadline expires, whichever comes first. This admission policy cannot retroactively cap a call that overruns its reservation. Catalog estimates are not subscription charges.
+
+For Codex and Claude Code, tag subscription snapshots with the arm name (without
+`/<case-id>`). Snapshot at zero, after the final case, and about every ten cases:
+
+```sh
+bun run --filter @recoder/server eval:subscription -- codex 0
+bun run --filter @recoder/server eval:subscription -- claude-code 0 --probe
+```
+
+Each snapshot records the reported usage windows and reset times. Claude's
+`--probe` makes a metered, no-tools call and reads its CLI rate-limit events;
+without it, the command reads the usage endpoint. Not every account exposes every
+window. Arm comparisons show percentage-point deltas per arm, PR and bug only
+for windows with comparable endpoints; a window reset is not zero usage.
 
 ## Dataset Layout
 
@@ -162,7 +176,8 @@ did not expose a dedicated local read tool in the probe; use its native shell
 for bounded file reads and searches.
 
 Set `RECODER_REVIEWER_MODE=native` to opt in on Linux with Bubblewrap and
-an authenticated Devin reviewer model. The default remains the current
+an authenticated Devin, Codex or Claude Code reviewer model. Unsupported CLIs
+fail explicitly. The default remains the current
 reviewer. Native review uses one CLI session, without a Recoder MCP server or
 independent verification; self-checked findings are marked unverified.
 Set `RECODER_NATIVE_REVIEW_VARIANT=compact` with native mode to use a 12,000

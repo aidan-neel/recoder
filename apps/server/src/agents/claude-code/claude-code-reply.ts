@@ -204,6 +204,11 @@ export class ReplyReader {
 		return text;
 	}
 
+	/** Billing also counts failed calls when the CLI returned usage. */
+	billedUsage(): TokenUsage | null {
+		return this.result?.usage ? tokenUsage(this.result.usage) : null;
+	}
+
 	/**
 	 * A run that printed no result line. One that exited cleanly printed something this reader cannot parse, so
 	 * the error quotes its last output line (or stderr line); one that failed quotes its last stderr line.

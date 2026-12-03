@@ -14,13 +14,14 @@ import {
 } from '../cli-process';
 import { systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, LineSplitter, streamCli } from '../cli-stream';
-import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
+import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup, NativeReviewCall } from '../contract';
 import { claudeCodeEfforts, claudeCodeModels, effortArgs } from './claude-code-models';
 import { FailedCallDump } from './claude-code-debug';
 import { claudeCodeInput } from './claude-code-input';
-import { claudeCodeEnv, claudeConfigDir } from './claude-code-process';
+import { claudeCodeEnv, claudeConfigDir, claudeSubscriptionAuth } from './claude-code-process';
 import { ReplyReader } from './claude-code-reply';
 import { ClaudeCodeRun, CLAUDE_CODE_EMPTY_DIR } from './claude-code-run';
+import { nativeClaudeCodeReview } from './claude-code-native-review';
 import { sessionCall, sweepSessions, type SessionCall } from './claude-code-session';
 
 const INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash';
@@ -81,6 +82,15 @@ export class ClaudeCodeAgent extends CliAgent {
 	readonly readsImages = true;
 	readonly install = INSTALL;
 	readonly login = LOGIN;
+
+	async nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		const path = this.find();
+
+		if (!path) throw new LlmError(0, `Claude Code is not installed. Install it with: ${INSTALL}`);
+
+		return nativeClaudeCodeReview(this.env, path, call, parse);
+	}
+
 	/** Each call runs one CLI process, so eight run at once unless `RECODER_CLAUDE_CODE_CONCURRENCY` says otherwise. */
 	readonly processCeiling = { env: 'RECODER_CLAUDE_CODE_CONCURRENCY', fallback: 8 };
 	readonly signInFix = `Sign in with \`${LOGIN}\`, or pick another model in Recoder settings.`;
@@ -303,7 +313,10 @@ export class ClaudeCodeAgent extends CliAgent {
 		const proc = Bun.spawn([path, 'auth', 'status', '--json'], {
 			stdout: 'pipe',
 			stderr: 'ignore',
-			env: claudeCodeEnv(this.env)
+			env: {
+				...claudeCodeEnv(this.env),
+				...(this.env.RECODER_REVIEWER_MODE === 'native' && claudeSubscriptionAuth(this.env))
+			}
 		});
 
 		const timer = setTimeout(() => proc.kill(), STATUS_TIMEOUT_MS);

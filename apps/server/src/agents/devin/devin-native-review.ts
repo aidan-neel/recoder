@@ -1,37 +1,90 @@
+import { chmod, copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { trackTokenCall, withTokenStage } from '../../models/metrics';
+import { openNativeSandbox } from '../../review/pipeline/harness/native-sandbox';
 import { CLI_OUTPUT_CAP_BYTES, streamCli } from '../cli-stream';
+import type { NativeReviewCall } from '../contract';
 import { retainDevinExport, retainReviewerPrompt } from './devin-artifacts';
-import { openNativeSandbox } from './devin-native-sandbox';
 import { exitError, readExport, tokenUsage } from './devin-output';
-import { findDevin } from './devin-process';
+import { callConfig, devinDataHome, findDevin } from './devin-process';
 import { DevinSpend } from './devin-spend';
 
-interface NativeReviewCall {
-	model: string;
-	checkout: string;
-	headSha: string;
-	prompt: string;
-	diff: string;
-	signal: AbortSignal;
-	outputLimit?: number;
+const BLOCKED = [
+	'write',
+	'edit',
+	'apply_patch',
+	'notebook_edit',
+	'webfetch',
+	'web_search',
+	'browser_preview',
+	'close_browser_preview',
+	'read_page_content',
+	'view_image',
+	'add_workspace_directory',
+	'run_subagent',
+	'read_subagent',
+	'skill',
+	'ask_user_question',
+	'request_scope',
+	'mcp_call_tool',
+	'mcp_list_servers',
+	'mcp_list_tools',
+	'mcp_read_resource'
+];
+
+type Env = Record<string, string | undefined>;
+
+export function openDevinNativeSandbox(binary: string, env: Env, call: NativeReviewCall) {
+	return openNativeSandbox(call, {
+		binary,
+		name: 'devin',
+		async prepareHome(home) {
+			const auth = join(home, '.local', 'share', 'devin');
+			const config = join(home, '.config', 'devin');
+			const credentials = join(auth, 'credentials.toml');
+
+			const sandboxConfig = await callConfig(
+				env,
+				{
+					deny: [...BLOCKED, 'mcp__*', 'Read(/home/**)', 'Read(/proc/**)', 'Read(/runtime/**)', 'Read(/output/**)']
+				},
+				{
+					disabled_tools: BLOCKED,
+					subagents_enabled: false,
+					auto_update: false,
+					agent: { codex_tools: false, exec_shell: 'bash' },
+					hooks: {
+						PreToolUse: [
+							{
+								matcher: `^(?:${BLOCKED.join('|')}|mcp__.*|read|grep|glob|find_file_by_name|notebook_read|todo_write)$`,
+								hooks: [
+									{
+										type: 'command',
+										command: `echo '{"decision":"block","reason":"Use native exec for bounded file reads and searches."}'`,
+										timeout: 5
+									}
+								]
+							}
+						]
+					}
+				}
+			);
+
+			await Promise.all([auth, config].map((path) => mkdir(path, { recursive: true, mode: 0o700 })));
+			await copyFile(join(devinDataHome(env), 'credentials.toml'), credentials);
+			await chmod(credentials, 0o600);
+			await writeFile(join(config, 'config.json'), sandboxConfig, { mode: 0o600 });
+		}
+	});
 }
 
 /** One invocation and one session. No Recoder MCP lease, follow-up turn, or worker. */
-export async function nativeDevinReview<T>(call: NativeReviewCall, parse: (output: string) => T): Promise<T> {
-	const env = process.env;
+export async function nativeDevinReview<T>(env: Env, call: NativeReviewCall, parse: (output: string) => T): Promise<T> {
 	const binary = findDevin(env);
 
 	if (!binary) throw new Error('Native review requires the installed Devin CLI.');
 
-	const sandbox = await openNativeSandbox(
-		binary,
-		call.checkout,
-		call.headSha,
-		call.prompt,
-		call.diff,
-		call.signal,
-		call.outputLimit
-	);
+	const sandbox = await openDevinNativeSandbox(binary, env, call);
 
 	const spend = new DevinSpend(env, call.model, sandbox.exportFile, 'reviewer');
 	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, 'devin'));

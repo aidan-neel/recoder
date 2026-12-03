@@ -34,6 +34,12 @@ export function claudeCodeEnv(env: Env): Record<string, string> {
 	return cliEnv(env, STRIPPED);
 }
 
+export function claudeSubscriptionAuth(env: Env): Record<string, string> {
+	const token = env.CLAUDE_CODE_OAUTH_TOKEN;
+
+	return token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {};
+}
+
 /** The CLI's config dir, where it keeps sessions and, off macOS, its sign-in: `CLAUDE_CONFIG_DIR`, else `~/.claude`. */
 export function claudeConfigDir(env: Env): string {
 	return env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude');

@@ -7,7 +7,7 @@ import { callDeadline, emptyDirectory, removeScratchDir, scratchDir, stopOnShutd
 import { promptText, systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, streamCli } from '../cli-stream';
 import { SessionCliAgent } from '../session-run';
-import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
+import type { AgentAdapter, AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
 import { parseDevinModels } from './devin-models';
 import { DEVIN_LOGIN, exitError, readExport, tokenUsage } from './devin-output';
 import { devinDataHome, devinEnv, findDevin, removeToolFreeHome, toolFreeHome } from './devin-process';
@@ -15,6 +15,7 @@ import { DevinRun, DEVIN_PRINT_ARGS } from './devin-run';
 import { withDevinRetries } from './devin-retry';
 import { retainDevinExport } from './devin-artifacts';
 import { DevinSpend } from './devin-spend';
+import { nativeDevinReview } from './devin-native-review';
 
 const INSTALL = 'curl -fsSL https://cli.devin.ai/install.sh | bash';
 
@@ -39,6 +40,9 @@ const TOOL_RETRIES = 2;
  * in its environment and under a config that denies every tool, and reads what the CLI prints and exports.
  */
 export class DevinAgent extends SessionCliAgent {
+	readonly nativeReview: NonNullable<AgentAdapter['nativeReview']> = (call, parse) =>
+		nativeDevinReview(this.env, call, parse);
+
 	readonly id = 'devin';
 	readonly stepGranularity = 'prompt' as const;
 	readonly name = 'Devin';

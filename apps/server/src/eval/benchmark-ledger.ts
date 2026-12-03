@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { BenchmarkUsage, ModelUsageTotals } from './benchmark-rollup';
+import { subscriptionSnapshot } from './subscription-usage';
 
 const usage = z.object({
 	inputTokens: z.number().nonnegative().nullish(),
@@ -22,7 +23,8 @@ const event = z.discriminatedUnion('type', [
 		outcome: z.enum(['ok', 'failed']),
 		catalogUsd: z.number().nonnegative().nullable(),
 		tokens: usage.nullable()
-	})
+	}),
+	z.object({ type: z.literal('subscription') })
 ]);
 
 const empty = (): ModelUsageTotals => ({ calls: 0, catalogUsd: 0, input: 0, cached: 0, output: 0 });
@@ -64,6 +66,8 @@ export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): 
 		.filter(Boolean)) {
 		const row = event.parse(JSON.parse(line));
 
+		if (row.type === 'subscription') continue;
+
 		if (row.type === 'start') {
 			if (row.run && runs.has(row.run)) starts.set(row.id, row);
 
@@ -88,4 +92,18 @@ export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): 
 	result.openCalls = starts.size;
 
 	return result;
+}
+
+export async function subscriptionSnapshots(path: string, arm: string) {
+	const raw = await readFile(path, 'utf8');
+
+	return raw
+		.slice(0, raw.lastIndexOf('\n') + 1)
+		.split('\n')
+		.filter(Boolean)
+		.flatMap((line) => {
+			const row = subscriptionSnapshot.safeParse(JSON.parse(line));
+
+			return row.success && (row.data.run === arm || row.data.run.startsWith(`${arm}/`)) ? [row.data] : [];
+		});
 }

@@ -1,0 +1,64 @@
+import { chmod, copyFile, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { TokenUsage } from '@recoder/shared';
+import { runNativeJsonCli } from '../../review/pipeline/harness/native-json-cli';
+import { openNativeSandbox } from '../../review/pipeline/harness/native-sandbox';
+import type { NativeReviewCall } from '../contract';
+import { nativeToolCatalog } from './codex-models';
+import { CodexReader } from './codex-output';
+import { callArgs, codexHome } from './codex-process';
+
+export async function nativeCodexReview<T>(
+	env: NodeJS.ProcessEnv,
+	binary: string,
+	catalog: string,
+	call: NativeReviewCall,
+	parse: (text: string) => T
+): Promise<T> {
+	let usage: TokenUsage | null = null;
+
+	const reader = new CodexReader((event) => {
+		if (event.type === 'usage') usage = event.usage;
+	}, 'codex');
+
+	const sandbox = await openNativeSandbox(call, {
+		name: 'codex',
+		binary,
+		cwd: '/notes',
+		cliBlocksNetwork: true,
+		async prepareHome(home) {
+			const destination = join(home, 'auth.json');
+
+			await copyFile(join(codexHome(env), 'auth.json'), destination);
+			await chmod(destination, 0o600);
+			await writeFile(join(home, 'catalog.json'), nativeToolCatalog(await readFile(catalog, 'utf8')));
+		},
+		env: { CODEX_HOME: '/home/codex' }
+	});
+
+	const flags = callArgs({
+		model: call.model,
+		reasoningEffort: call.reasoningEffort,
+		systemFile: '/prompt',
+		catalogFile: '/home/codex/catalog.json',
+		lease: null,
+		native: true
+	});
+
+	return runNativeJsonCli(
+		env,
+		call,
+		sandbox,
+		{
+			harness: 'codex',
+			name: 'Codex',
+			args: ['exec', ...flags, '--ephemeral', '--add-dir', '/notes', '-'],
+			stdin:
+				'Follow the supplied system instructions. Use the native shell to read /diff for the proposed patch and /head for the resulting files as needed.',
+			line: reader.line,
+			finish: (exit) => reader.finish(exit),
+			usage: () => usage
+		},
+		parse
+	);
+}

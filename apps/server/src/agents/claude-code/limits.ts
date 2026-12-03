@@ -50,6 +50,9 @@ type Account = Pick<z.infer<typeof credentialsSchema>['claudeAiOauth'], 'subscri
  * SSH; Recoder does not read the Keychain, since a read there asks the person to allow it.
  */
 export async function readClaudeCodeLimits(env: Env): Promise<LimitsReading> {
+	if (env.CLAUDE_CODE_OAUTH_TOKEN)
+		return readOAuthLimits(env.CLAUDE_CODE_OAUTH_TOKEN, { rateLimitTier: null, subscriptionType: null });
+
 	const file = join(claudeConfigDir(env), '.credentials.json');
 
 	if (!existsSync(file) && process.platform === 'darwin') {
@@ -66,6 +69,10 @@ export async function readClaudeCodeLimits(env: Env): Promise<LimitsReading> {
 		throw new LimitsError('Claude Code’s sign-in has expired. Run `claude` once to renew it.');
 	}
 
+	return readOAuthLimits(accessToken, account);
+}
+
+async function readOAuthLimits(accessToken: string, account: Account): Promise<LimitsReading> {
 	const headers = { Authorization: `Bearer ${accessToken}`, 'anthropic-beta': OAUTH_BETA };
 
 	return claudeCodeLimits(await fetchUsage(USAGE_URL, headers, PROVIDER), account);
