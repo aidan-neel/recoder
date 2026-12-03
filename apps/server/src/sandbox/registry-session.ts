@@ -6,6 +6,7 @@ import { CARGO_ROUTE, cargoGateway } from './registry-cargo.js';
 import { npmRegistryGateway, type RegistryEgressPolicy } from './registry-egress.js';
 import { GO_ROUTE, goGateway } from './registry-go.js';
 import { PYPI_ROUTE, pypiGateway } from './registry-pypi.js';
+import { TOOLCHAIN_ROUTE, toolchainGateway } from './registry-toolchain.js';
 
 const active = new AsyncLocalStorage<string>();
 const port = 18765;
@@ -19,7 +20,8 @@ export const registryClientEnv = {
 	PIP_INDEX_URL: `${origin}${PYPI_ROUTE}simple/`,
 	CARGO_NET_OFFLINE: 'false',
 	CARGO_HOME: '/tmp/cargo',
-	GOPROXY: `${origin}${GO_ROUTE}`
+	GOPROXY: `${origin}${GO_ROUTE}`,
+	RECODER_TOOLCHAIN_MIRROR: `${origin}${TOOLCHAIN_ROUTE}`
 };
 export const registryCargoConfig = `[source.crates-io]\nreplace-with = "recoder"\n[source.recoder]\nregistry = "sparse+${origin}${CARGO_ROUTE}index/"\n`;
 export const nativeRegistrySocket = '/run/recoder-registry.sock';
@@ -50,6 +52,7 @@ export async function withRegistry<T>(
 			return pypiGateway(resolved, url, upstream, request.headers.get('accept') ?? '');
 		if (url.pathname.startsWith(CARGO_ROUTE)) return cargoGateway(resolved, url, upstream);
 		if (url.pathname.startsWith(GO_ROUTE)) return goGateway(resolved, url, upstream);
+		if (url.pathname.startsWith(TOOLCHAIN_ROUTE)) return toolchainGateway(resolved, url, upstream);
 
 		return npm(request);
 	};

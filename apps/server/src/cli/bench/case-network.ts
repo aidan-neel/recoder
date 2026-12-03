@@ -7,7 +7,7 @@ import { withRegistry } from '../../sandbox/registry-session.js';
 import type { RegistryEgressEvent } from '../../sandbox/registry-egress.js';
 import { goPackageBase } from '../../sandbox/registry-go.js';
 import { pythonPackageName } from '../../sandbox/registry-pypi.js';
-import { auditRegistryArchive } from './registry-archive-audit.js';
+import { auditRegistryArchive, auditToolchainArchive } from './registry-archive-audit.js';
 
 export async function validateNetworkDates(dataset: string, ids: readonly string[]) {
 	const { cases } = await readRealPrManifest(join(dataset, 'manifest.json'));
@@ -169,8 +169,12 @@ export async function withCaseNetwork<T>(
 			...packages,
 			...(unreadable && { denyReason: 'Cannot identify reviewed packages: unreadable package.json' }),
 			auditMetadata: audit,
-			async auditArtifact({ bytes, format }) {
-				await auditRegistryArchive(bytes, format, audit);
+			async auditArtifact({ bytes, format, registry }) {
+				if (registry === 'toolchain') {
+					const overlap = Math.max(...privateCaseMarkers(entry).map((marker) => marker.length));
+
+					await auditToolchainArchive(bytes, overlap, audit);
+				} else await auditRegistryArchive(bytes, format, audit);
 			},
 			async log(event) {
 				let row = event;

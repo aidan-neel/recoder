@@ -84,7 +84,8 @@ export async function mirrorResponse(
 					version: result.version,
 					sha256: event.sha256,
 					bytes: result.bytes,
-					format: result.format
+					format: result.format,
+					registry
 				});
 			} catch {
 				throw new Denied('Artifact leak audit failed');

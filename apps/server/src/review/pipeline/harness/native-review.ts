@@ -3,6 +3,7 @@ import { agentById } from '../../../agents/registry.js';
 import { env } from '../../../env.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import { configForOrchestrator } from '../../../models/models.js';
+import { withProductRegistry } from '../../../sandbox/product-registry.js';
 import { registrySocket } from '../../../sandbox/registry-session.js';
 import { reviewPausePoint } from '../../session/review-control.js';
 import { LENSES } from '../lenses/lenses.js';
@@ -27,12 +28,22 @@ export async function runNativeReview(run: ReviewRun) {
 		return runScopedNativeReview(run, variant === 'scoped-specialist');
 
 	const { input, events } = run;
-	const config = configForOrchestrator();
-	const revision = input.revision;
-	const signal = run.controller.signal;
 	const compact = variant !== 'full';
 	const execution = process.env.RECODER_EXEC !== 'off' && input.speed !== 'spark';
 
+	return execution
+		? withProductRegistry(
+				(message) => events?.onLog?.(message),
+				() => reviewWholePr(run, compact, true)
+			)
+		: reviewWholePr(run, compact, false);
+}
+
+async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolean) {
+	const { input, events } = run;
+	const config = configForOrchestrator();
+	const revision = input.revision;
+	const signal = run.controller.signal;
 	const agent = agentById(config.provider);
 
 	if (!agent?.nativeReview) {

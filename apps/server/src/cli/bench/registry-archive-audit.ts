@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { gunzip } from 'node:zlib';
+import { createGunzip, gunzip } from 'node:zlib';
 import { limited } from '../../sandbox/registry-egress';
 
 const inflate = promisify(gunzip);
@@ -45,5 +45,31 @@ export async function auditRegistryArchive(
 		}
 	} finally {
 		await rm(folder, { recursive: true, force: true });
+	}
+}
+
+export async function auditToolchainArchive(bytes: Uint8Array, overlap: number, audit: (text: string) => void) {
+	const stream = createGunzip();
+	const decoder = new TextDecoder();
+	let tail = '';
+	let expanded = 0;
+
+	stream.end(bytes);
+
+	try {
+		for await (const chunk of stream) {
+			expanded += chunk.length;
+
+			if (expanded > 1536 * 1024 * 1024) throw new Error('Toolchain archive exceeds audit size limit.');
+
+			const text = tail + decoder.decode(chunk, { stream: true });
+
+			audit(text);
+			tail = text.slice(-overlap);
+		}
+
+		audit(tail + decoder.decode());
+	} finally {
+		stream.destroy();
 	}
 }

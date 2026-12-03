@@ -119,6 +119,14 @@ a matching Go Index event by the cutoff; if the bounded lookup cannot prove avai
 Go uses existing `go.sum` checksums when present; direct repository access, automatic toolchain downloads, unpinned version
 discovery, and the public checksum database are not exposed. Other registries and the general web remain unavailable. Read each case's `egress.ndjson` for decisions
 and archive digests; the dashboard shows counts and recent decisions.
+Inside the execution shell, download an explicitly pinned toolchain archive from
+`${RECODER_TOOLCHAIN_MIRROR}<go|node|python|rust>/<version>.tar.gz`. The fixed catalog contains selected
+Linux x86-64 Go, Node, and standalone Rust distributions and Python source archives. It rejects unknown
+versions and uses the end of the publisher's release day (UTC) when only the date is known. It does not
+expose release discovery or redirect automatic toolchain installers.
+For ordinary whole-PR native reviews, operators can set `RECODER_REVIEW_NETWORK_ALLOWLIST` to a
+comma-separated selection of `npm,pypi,cargo,go,toolchain`. Unset means offline. This setting does not
+affect blind benchmarks or enable arbitrary web access.
 The CLI shows the run directory in dashboard help and the `report.json` path when it stops. With `-p`, the final result includes the full summary, `report`, `complete`, and a `resume` command if any cases remain. Add `--compare /path/to/previous/report.json` for a compact comparison or `--verbose` for the full rollup. Keep the dataset and run directories private; reports contain judge labels.
 
 ## MCP server

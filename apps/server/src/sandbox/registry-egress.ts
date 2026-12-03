@@ -7,7 +7,7 @@ const MAX_METADATA = 16 * 1024 * 1024;
 const MAX_ARTIFACT = 32 * 1024 * 1024;
 const REQUEST_TIMEOUT = 12_000;
 
-export type RegistryFamily = 'npm' | 'pypi' | 'cargo' | 'go';
+export type RegistryFamily = 'npm' | 'pypi' | 'cargo' | 'go' | 'toolchain';
 
 type Artifact = {
 	package: string;
@@ -15,6 +15,7 @@ type Artifact = {
 	sha256: string;
 	bytes: Uint8Array;
 	format?: 'gzip' | 'zip';
+	registry?: RegistryFamily;
 };
 
 export interface RegistryEgressEvent {
@@ -169,10 +170,10 @@ export function npmRegistryGateway(
 			({ name, version } = route);
 			kind = version ? 'artifact' : 'metadata';
 
-			if (policy.denyReason) {
+			if (policy.denyReason || policy.deniedRegistries?.npm) {
 				name = undefined;
 				version = undefined;
-				throw new Denied(policy.denyReason);
+				throw new Denied(policy.denyReason ?? policy.deniedRegistries?.npm);
 			}
 
 			try {
