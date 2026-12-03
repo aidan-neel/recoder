@@ -135,12 +135,14 @@ export class BenchmarkSpend {
 
 		if (!path) return run(signal);
 
-		const unpriced = this.harness === 'vllm';
+		const { catalogModel } = this;
+		const price = this.harness === 'vllm' ? undefined : (await this.loadPrices())(catalogModel);
+		const unpriced = this.harness === 'vllm' || (this.harness === 'opencode' && !price);
 		const capUsd = Number(this.env.RECODER_BENCHMARK_CAP_USD ?? DEFAULT_CAP_USD);
 		const minimum = Number(this.env.RECODER_BENCHMARK_RESERVATION_USD ?? this.env.RECODER_DEVIN_RESERVATION_USD ?? 3);
 
 		if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('Benchmark spend cap must be a positive amount.');
-		if (!Number.isFinite(minimum) || minimum <= 0 || minimum > capUsd)
+		if (!unpriced && (!Number.isFinite(minimum) || minimum <= 0 || minimum > capUsd))
 			throw new Error(`Benchmark spend reservation must be positive and no greater than $${capUsd}.`);
 
 		const timeoutMs = Number(
@@ -149,9 +151,6 @@ export class BenchmarkSpend {
 
 		if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
 			throw new Error('Invalid benchmark attempt timeout in milliseconds.');
-
-		const { catalogModel } = this;
-		const price = unpriced ? undefined : (await this.loadPrices())(catalogModel);
 
 		if (!price && this.harness === 'devin') throw new Error(`No catalog price for benchmark model ${this.model}.`);
 

@@ -21,6 +21,7 @@ export interface BenchCase {
 	verifying?: boolean;
 	tokens?: number;
 	cost?: number;
+	unpriced?: boolean;
 	events: string[];
 	result?: PrResult;
 	network?: { allowed: number; denied: number; recent: string[] };
@@ -101,6 +102,7 @@ async function refreshUsage(entry: BenchCase, ledger: string) {
 
 	entry.tokens = all.calls ? all.input + all.output : undefined;
 	entry.cost = all.calls && !unpricedCalls ? all.catalogUsd : undefined;
+	entry.unpriced = !!unpricedCalls;
 }
 
 export function cleanBenchText(line: string): string {

@@ -269,7 +269,12 @@ export function dashboardView(opts: DashboardOptions) {
 	).length;
 
 	const spend = entries.reduce((sum, entry) => sum + (entry.cost ?? 0), 0);
-	const fullSpend = config.reviewer.startsWith('vllm:') || config.judge.startsWith('vllm:') ? null : spend;
+
+	const fullSpend =
+		config.reviewer.startsWith('vllm:') || config.judge.startsWith('vllm:') || entries.some(({ unpriced }) => unpriced)
+			? null
+			: spend;
+
 	const rollup = benchmarkRollup(entries.flatMap((entry) => (entry.result ? [entry.result] : [])));
 
 	const state = control.signal.aborted
