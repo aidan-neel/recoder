@@ -9,6 +9,7 @@ import { unitRecord } from '../units.js';
 import { assignCoverage, updateAssignment } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
+import { withNativeOutputRetry } from './native-output.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { scopedUnits } from './native-scopes.js';
 import { completeReview } from './summary.js';
@@ -31,7 +32,7 @@ function nativeCaller(run: ReviewRun, config: ModelConfig, revision: NonNullable
 
 	if (!agent?.nativeReview) throw new Error(`${config.model} does not support native review.`);
 
-	return async <T>(prompt: string, diff: string, parse: (text: string) => T): Promise<T> => {
+	const invoke = async <T>(prompt: string, diff: string, parse: (text: string) => T): Promise<T> => {
 		const call: NativeReviewCall = {
 			model: config.model,
 			reasoningEffort: config.reasoningEffort,
@@ -50,6 +51,9 @@ function nativeCaller(run: ReviewRun, config: ModelConfig, revision: NonNullable
 
 		return agent.nativeReview!(call, parse);
 	};
+
+	return <T>(prompt: string, diff: string, parse: (text: string) => T): Promise<T> =>
+		withNativeOutputRetry(prompt, (attempt, decode) => invoke(attempt, diff, decode), parse);
 }
 
 function parseUnit(text: string) {
