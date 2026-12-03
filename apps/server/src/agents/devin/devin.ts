@@ -15,7 +15,7 @@ import { devinDataHome, devinEnv, findDevin, removeToolFreeHome, toolFreeHome } 
 import { DevinRun, DEVIN_PRINT_ARGS } from './devin-run';
 import { withDevinRetries } from './devin-retry';
 import { retainDevinExport } from './devin-artifacts';
-import { DevinSpend } from './devin-spend';
+import { devinCatalogModel, DevinSpend } from './devin-spend';
 import { nativeDevinReview } from './devin-native-review';
 
 const INSTALL = 'curl -fsSL https://cli.devin.ai/install.sh | bash';
@@ -46,7 +46,7 @@ export class DevinAgent extends SessionCliAgent {
 			const price = await loadPriceLookup();
 			const path = this.find();
 
-			if (!path || price(call.model) || call.model === 'gpt-6-1-terra-high') return price;
+			if (!path || price(devinCatalogModel(call.model))) return price;
 
 			const listed = await this.output(path, ['models', 'list'], MODELS_TIMEOUT_MS, call.signal);
 

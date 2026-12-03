@@ -17,7 +17,7 @@ afterEach(async () => {
 const signal = new AbortController().signal;
 const failed = (result: number) => result !== 0;
 
-function meter(bound: string | undefined, name = 'export', run?: string, cap?: string) {
+function meter(bound: string | undefined, name = 'export', run?: string, cap?: string, model = 'gpt-6-1-terra-high') {
 	const ledger = join(root, 'ledger.jsonl');
 	const exported = join(root, name);
 
@@ -28,10 +28,15 @@ function meter(bound: string | undefined, name = 'export', run?: string, cap?: s
 			RECODER_DEVIN_LEDGER_RUN: run,
 			RECODER_BENCHMARK_CAP_USD: cap
 		},
-		'gpt-6-1-terra-high',
+		model,
 		exported,
 		'verifier',
-		async () => (id) => (id === 'gpt-6.1-terra' ? { input: 1, cacheRead: 0.05, output: 5, cacheWrite: null } : null)
+		async () => (id) => {
+			if (id === 'gpt-6.1-terra') return { input: 1, cacheRead: 0.05, output: 5, cacheWrite: null };
+			if (id === 'claude-haiku-5.5') return { input: 0.1, cacheRead: 0.01, output: 0.5, cacheWrite: null };
+
+			return null;
+		}
 	);
 
 	const writeUsage = (input: number, cached: number, output: number) =>
@@ -167,4 +172,14 @@ test('an explicit cap admits more spend without resetting earlier ledger charges
 	await expect(raised.spend.attempt(signal, () => Promise.reject(new Error('started')), failed)).rejects.toThrow(
 		'would exceed the $75 benchmark cap'
 	);
+});
+
+test('a native Haiku High call uses the Haiku family catalog price', async () => {
+	const { spend, ledger, writeUsage } = meter(undefined, 'export', undefined, undefined, 'claude-haiku-5-5-high');
+
+	await spend.attempt(signal, async () => (await writeUsage(1_000_000, 0, 1_000_000), 0), failed);
+
+	const rows = (await Bun.file(ledger).text()).trim().split('\n');
+
+	expect(JSON.parse(rows[1]!).catalogUsd).toBeCloseTo(0.6);
 });

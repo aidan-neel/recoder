@@ -6,6 +6,16 @@ import { readExport, tokenUsage } from './devin-output';
 
 type Env = Record<string, string | undefined>;
 
+/** These non-priority Devin variants share the catalog price of their base model. */
+export function devinCatalogModel(model: string): string {
+	const match = /^(gpt-6-1-terra|claude-haiku-5-5)-(?:low|medium|high|xhigh|max)$/.exec(model);
+
+	if (match?.[1] === 'gpt-6-1-terra') return 'gpt-6.1-terra';
+	if (match?.[1] === 'claude-haiku-5-5') return 'claude-haiku-5.5';
+
+	return model;
+}
+
 function exportUsage(file: string) {
 	let previous: { session: string | undefined; usage: TokenUsage } | undefined;
 
@@ -26,14 +36,6 @@ function exportUsage(file: string) {
 /** Devin exports cumulative session usage, including when a failed turn is resumed. */
 export class DevinSpend extends BenchmarkSpend {
 	constructor(env: Env, model: string, file: string, stage?: string, loadPrices?: () => Promise<PriceLookup>) {
-		super(
-			env,
-			model,
-			model === 'gpt-6-1-terra-high' ? 'gpt-6.1-terra' : model,
-			exportUsage(file),
-			'devin',
-			stage,
-			loadPrices
-		);
+		super(env, model, devinCatalogModel(model), exportUsage(file), 'devin', stage, loadPrices);
 	}
 }
