@@ -68,6 +68,7 @@ test('network policy identifies BOM-prefixed names and flags unreadable package 
 	git(root, ['update-ref', 'refs/pull/1/head', 'HEAD']);
 	expect(packageNames(root)).toEqual({ reviewedPackages: ['reviewed'], unreadable: false });
 
+	git(root, ['switch', '-c', 'review-head']);
 	await writeFile(join(root, 'package.json'), '{');
 	git(root, ['add', 'package.json']);
 	git(root, commit);
