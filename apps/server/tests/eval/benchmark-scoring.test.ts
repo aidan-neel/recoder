@@ -1,7 +1,12 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { codex } from '../../src/agents/codex/codex';
+import { LlmError } from '../../src/models/llm';
 import { matchKey, type Adjudications } from '../../src/eval/benchmark-labels';
 import { matchLines } from '../../src/eval/benchmark-matches-report';
-import { rescoredRecords, scoreRun, type Judge } from '../../src/eval/benchmark-scoring';
+import { judgeModel, rescoredRecords, scoreRun, type Judge } from '../../src/eval/benchmark-scoring';
 import type { PoolCandidate } from '../../src/eval/benchmark-stages';
 import { claimHash } from '../../src/eval/claim';
 import type { EvalFinding } from '../../src/eval/metrics';
@@ -12,6 +17,52 @@ const originalFetch = globalThis.fetch;
 
 afterEach(() => {
 	globalThis.fetch = originalFetch;
+});
+
+test('a metered judge failure settles before a second call is attempted', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'judge-spend-'));
+	const ledger = join(root, 'usage.ndjson');
+
+	const env = {
+		RECODER_DATA_DIR: root,
+		RECODER_LLM_RETRIES: '5',
+		RECODER_BENCHMARK_LEDGER_PATH: ledger,
+		RECODER_BENCHMARK_ALL_HARNESSES: '1'
+	};
+
+	const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+	const fetch = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+
+	const complete = spyOn(codex, 'complete')
+		.mockRejectedValueOnce(new LlmError(502, 'Fixture upstream failed'))
+		.mockResolvedValueOnce('{}');
+
+	try {
+		Object.assign(process.env, env);
+
+		const judge = judgeModel('codex:gpt-6.1-terra', undefined);
+
+		await expect(judge.chat('system', 'user')).rejects.toThrow('Fixture upstream failed');
+		await expect(judge.chat('system', 'user')).resolves.toBe('{}');
+
+		const rows = (await Bun.file(ledger).text())
+			.trim()
+			.split('\n')
+			.map((line) => JSON.parse(line));
+
+		expect(rows.map(({ type, outcome }) => outcome ?? type)).toEqual(['start', 'failed', 'start', 'ok']);
+		expect(rows[1]).toMatchObject({ chargedUsd: 3 });
+	} finally {
+		fetch.mockRestore();
+		complete.mockRestore();
+
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+
+		await rm(root, { recursive: true, force: true });
+	}
 });
 
 const defect: LabeledDefect = {

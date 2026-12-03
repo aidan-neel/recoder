@@ -54,6 +54,7 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 
 	const chat: JudgeChat = (system, user) => {
 		let usage: TokenUsage | null = null;
+		const meteredApi = config.provider !== 'devin' && process.env.RECODER_BENCHMARK_ALL_HARNESSES === '1';
 
 		const call = (signal?: AbortSignal) =>
 			withBenchmarkJudge(() =>
@@ -71,6 +72,7 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 					temperature: 0,
 					seed: JUDGE_SEED,
 					timeoutMs: JUDGE_TIMEOUT_MS,
+					...(meteredApi && { maxRetries: 0 }),
 					signal,
 					onUsage: (value) => {
 						usage = value;
@@ -78,7 +80,7 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 				})
 			);
 
-		if (config.provider === 'devin' || process.env.RECODER_BENCHMARK_ALL_HARNESSES !== '1') return call(signal);
+		if (!meteredApi) return call(signal);
 
 		const meter = new BenchmarkSpend(
 			process.env,
