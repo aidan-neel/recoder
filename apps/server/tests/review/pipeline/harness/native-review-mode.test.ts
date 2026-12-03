@@ -67,3 +67,26 @@ test('implicit native fallback preflights the current verifier before reviewing'
 		env.RECODER_REVIEWER_MODE = saved;
 	}
 });
+
+test('explicit native mode rejects a patch-only target before calling a reviewer', async () => {
+	useTestModel();
+
+	const mode = env.RECODER_REVIEWER_MODE;
+	const requested = process.env.RECODER_REVIEWER_MODE;
+
+	env.RECODER_REVIEWER_MODE = process.env.RECODER_REVIEWER_MODE = 'native';
+
+	try {
+		stubFetch(() => {
+			throw new Error('A reviewer should not be called in explicit native mode without a checkout');
+		});
+
+		const result = await runAdaptiveReview({ diff: DIFF, sandboxPath: null, subagentCap: 0 });
+
+		expect(result.error).toContain('Native review requires a local checkout of the head commit.');
+	} finally {
+		env.RECODER_REVIEWER_MODE = mode;
+		if (requested === undefined) delete process.env.RECODER_REVIEWER_MODE;
+		else process.env.RECODER_REVIEWER_MODE = requested;
+	}
+});

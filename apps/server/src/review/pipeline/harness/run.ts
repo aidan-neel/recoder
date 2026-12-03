@@ -37,7 +37,7 @@ import { signedOutAgent, signedOutReason } from '../../../models/agent-sign-in.j
 import { stageConfigs } from '../../../models/models.js';
 import { ModelBlockedError } from '../agent-loop/budget.js';
 import { runNativeReview } from './native-review.js';
-import { nativeSandboxAvailable } from './native-sandbox.js';
+import { NATIVE_REVIEW_FALLBACK, nativeSandboxAvailable } from './native-sandbox.js';
 
 /**
  * Custom review harness. Reviewers never change the pull request:
@@ -82,21 +82,22 @@ export async function runAdaptiveReview(
 
 	try {
 		if (input.signal?.aborted) run.controller.abort();
-		if (
-			env.RECODER_REVIEWER_MODE === 'native' &&
-			input.revision &&
-			(await nativeSandboxAvailable(
-				run.controller.signal,
-				process.env.RECODER_REVIEWER_MODE === 'native',
-				(message) => {
-					console.warn(`[review] ${message}`);
-					events?.onLog?.(message);
-				}
-			))
-		)
-			return await runNativeReview(run);
 
 		if (env.RECODER_REVIEWER_MODE === 'native') {
+			const explicit = process.env.RECODER_REVIEWER_MODE === 'native';
+
+			if (!input.revision && explicit)
+				throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
+
+			if (
+				input.revision &&
+				(await nativeSandboxAvailable(run.controller.signal, explicit, (message) => {
+					console.warn(`[review] ${message}`);
+					events?.onLog?.(message);
+				}))
+			)
+				return await runNativeReview(run);
+
 			const signedOut = await signedOutAgent(stageConfigs('current'));
 
 			if (signedOut) throw new ModelBlockedError({ reason: signedOutReason(signedOut) });
