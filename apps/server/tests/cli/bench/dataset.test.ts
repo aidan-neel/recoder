@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import { pack, type Header } from 'tar-stream';
 import { parseBenchArgs } from '../../../src/cli/bench/bench-args';
-import { unpackDataset } from '../../../src/cli/bench/dataset-files';
+import { datasetArchive, unpackDataset } from '../../../src/cli/bench/dataset-files';
 import { readRealPrManifest } from '../../../src/eval/real-pr-manifest';
 
 let root: string;
@@ -43,6 +43,27 @@ async function compressed(entries: (Partial<Header> & { name: string; contents?:
 }
 
 describe('dataset archives', () => {
+	test('checks the externally supplied digest against downloaded archive bytes', async () => {
+		const chunks: Buffer[] = [];
+
+		for await (const chunk of await compressed([{ name: 'manifest.json', contents: '{}' }])) chunks.push(chunk);
+
+		const bytes = new Uint8Array(Buffer.concat(chunks));
+		const digest = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+		const download = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(bytes));
+
+		try {
+			const source = 'https://example.com/bundle.tar.gz';
+			const other = await mkdtemp(join(root, 'mismatch-'));
+
+			await expect(datasetArchive(source, other, '0'.repeat(64))).rejects.toThrow('SHA-256 does not match');
+			await datasetArchive(source, root, digest);
+			expect(await Bun.file(join(root, 'manifest.json')).text()).toBe('{}');
+		} finally {
+			download.mockRestore();
+		}
+	});
+
 	test('extracts benchmark data without unpacking the legacy relocation script', async () => {
 		const manifest = '{"version":1}';
 
@@ -113,9 +134,15 @@ describe('bench dataset arguments', () => {
 			source: join(root, 'bundle.tar.gz')
 		});
 
-		expect(parseBenchArgs(['dataset', 'add', 'https://example.com/bundle.tar.gz'], root)).toEqual({
+		const url = 'https://example.com/bundle.tar.gz';
+		const sha256 = 'a'.repeat(64);
+
+		expect(() => parseBenchArgs(['dataset', 'add', url], root)).toThrow('require --sha256');
+
+		expect(parseBenchArgs(['dataset', 'add', url, '--sha256', sha256], root)).toEqual({
 			kind: 'add',
-			source: 'https://example.com/bundle.tar.gz'
+			source: url,
+			sha256
 		});
 	});
 

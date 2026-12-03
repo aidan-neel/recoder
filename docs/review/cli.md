@@ -88,6 +88,7 @@ The status object has exactly these fields: `schemaVersion`, `runId`, `state` (`
 ## Run a blind benchmark locally
 
 Use a private dataset bundle and sign in to the registered agent CLIs you want to use. Native review needs Linux with Bubblewrap; the doctor can check your setup.
+For URL imports, pass `--sha256 <digest>` with the archive digest obtained from a trusted source.
 
 ```sh
 recoder doctor

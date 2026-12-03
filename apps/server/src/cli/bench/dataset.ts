@@ -209,7 +209,7 @@ async function exists(path: string) {
 	);
 }
 
-export async function addDataset(source: string): Promise<DatasetSummary> {
+export async function addDataset(source: string, sha256?: string): Promise<DatasetSummary> {
 	const directory = await lstat(source).then(
 		(entry) => entry.isDirectory(),
 		() => false
@@ -223,7 +223,7 @@ export async function addDataset(source: string): Promise<DatasetSummary> {
 
 	try {
 		if (directory) await copyDataset(source, staging);
-		else await datasetArchive(source, staging);
+		else await datasetArchive(source, staging, sha256);
 
 		const children = await readdir(staging);
 

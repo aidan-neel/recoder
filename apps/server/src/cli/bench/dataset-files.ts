@@ -134,14 +134,32 @@ export async function copyDataset(source: string, destination: string): Promise<
 	}
 }
 
-export async function datasetArchive(source: string, destination: string): Promise<void> {
+export async function datasetArchive(source: string, destination: string, sha256?: string): Promise<void> {
 	if (/^https?:\/\//i.test(source)) {
+		if (!sha256 || !/^[a-f0-9]{64}$/i.test(sha256))
+			throw new Error('Remote dataset archives require an expected SHA-256 digest from a trusted source.');
+
 		const response = await fetch(source, { signal: AbortSignal.timeout(10 * 60_000) });
 
 		if (!response.ok || !response.body)
 			throw new Error(`Could not download dataset archive (HTTP ${response.status}).`);
 
-		return unpackDataset(Readable.from(response.body as unknown as AsyncIterable<Uint8Array>), destination);
+		const body = response.body as unknown as AsyncIterable<Uint8Array>;
+		const hash = new Bun.CryptoHasher('sha256');
+		let length = 0;
+
+		async function* checked() {
+			for await (const chunk of body) {
+				length += chunk.byteLength;
+				if (length > MAX_BYTES) throw new Error('Dataset archive exceeds the size limit.');
+				hash.update(chunk);
+				yield chunk;
+			}
+
+			if (hash.digest('hex') !== sha256!.toLowerCase()) throw new Error('Dataset archive SHA-256 does not match.');
+		}
+
+		return unpackDataset(Readable.from(checked()), destination);
 	}
 
 	const { handle } = await openBackupFile(source, MAX_BYTES);
