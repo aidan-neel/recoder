@@ -3,7 +3,7 @@ import { BenchmarkSpend } from '../../../agents/benchmark-spend';
 import { CLI_OUTPUT_CAP_BYTES, LineSplitter, streamCli, type CliExit } from '../../../agents/cli-stream';
 import type { NativeReviewCall } from '../../../agents/contract';
 import { retainReviewerPrompt } from '../../../agents/reviewer-artifacts';
-import { observeReviewer } from '../../../agents/reviewer-observation';
+import { observeNativeTools } from '../../../agents/reviewer-observation';
 import { trackTokenCall, withTokenStage } from '../../../models/metrics';
 import type { openNativeSandbox } from './native-sandbox';
 
@@ -34,7 +34,7 @@ export async function runNativeJsonCli<T>(
 			call.signal,
 			async (signal) => {
 				const output = new LineSplitter((line) => {
-					observeReviewer(line, 'transcript');
+					observeNativeTools(session.harness, line);
 					session.line(line);
 				});
 

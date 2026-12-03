@@ -9,8 +9,10 @@ export function harnessEvents(progress: ProgressSink): HarnessEvents {
 		onLog: (message) => progress({ type: 'log', message }),
 		onAssignment: (assignment) => progress({ type: 'assignment', assignment }),
 		onBudget: (budget) => progress({ type: 'budget', budget }),
-		onTool: (tool) => observeReviewer(JSON.stringify(tool), 'tool'),
-		onReasoning: ({ text }) => observeReviewer(text, 'transcript'),
+		onTool: ({ input, status, cached }) => {
+			if (status !== 'running' && !cached && input?.action === 'run' && input.command)
+				observeReviewer(input.command, 'command');
+		},
 		onCandidates: (count) => progress({ type: 'candidates', count })
 	};
 }

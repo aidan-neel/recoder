@@ -30,8 +30,8 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 		const detect = await caseLookupDetector(root, id);
 		let lookup: LookupReason | undefined;
 
-		const inspect = (text: string, source: string) => {
-			lookup ??= detect(text, source);
+		const inspect = (...args: Parameters<typeof detect>) => {
+			lookup ??= detect(...args);
 		};
 
 		const reviewCase = () =>
@@ -44,7 +44,6 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 								event(progress.stage);
 								break;
 							case 'log':
-								inspect(progress.message, 'transcript');
 								event(progress.message);
 								break;
 							case 'assignment':
@@ -73,7 +72,6 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 				)
 			: await reviewCase();
 
-		inspect(JSON.stringify([review.findings, review.unconfirmed, review.recommendedChecks]), 'transcript');
 		if (review.outcome !== 'complete' && !lookup) throw new Error(review.error ?? review.summary);
 
 		await savePrivateJson(lookupFile, lookup ?? null);

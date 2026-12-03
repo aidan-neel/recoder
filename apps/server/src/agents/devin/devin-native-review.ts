@@ -6,7 +6,7 @@ import { openNativeSandbox } from '../../review/pipeline/harness/native-sandbox'
 import { CLI_OUTPUT_CAP_BYTES, streamCli } from '../cli-stream';
 import type { NativeReviewCall } from '../contract';
 import { retainReviewerPrompt } from '../reviewer-artifacts';
-import { observeReviewer, observingReviewer } from '../reviewer-observation';
+import { observeDevinTools, observingReviewer } from '../reviewer-observation';
 import { retainDevinExport } from './devin-artifacts';
 import { exitError, readExport, tokenUsage } from './devin-output';
 import { callConfig, devinDataHome, findDevin } from './devin-process';
@@ -136,7 +136,6 @@ export async function nativeDevinReview<T>(
 					name: 'Devin'
 				});
 
-				observeReviewer(stdout, 'transcript');
 				if (exit.code !== 0) throw exitError(exit, stdout);
 
 				return parse(stdout);
@@ -160,7 +159,7 @@ export async function nativeDevinReview<T>(
 					throw error;
 				});
 
-				observeReviewer(file, 'transcript');
+				observeDevinTools(file);
 			}
 
 			if (exported?.final_metrics) metric.usage(tokenUsage(exported.final_metrics));

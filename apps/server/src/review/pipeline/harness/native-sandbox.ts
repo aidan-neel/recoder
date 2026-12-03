@@ -148,8 +148,6 @@ const OFFLINE_ENV = {
 };
 
 export async function runNativeCheck(checkout: string, sha: string, command: string, signal: AbortSignal) {
-	observeReviewer(command, 'tool');
-
 	const sandbox = await openNativeSandbox(
 		{ checkout, headSha: sha, model: '', prompt: '', diff: '', signal, execution: true },
 		{ binary: '/usr/bin/true', name: 'verifier', prepareHome: async () => {} }
@@ -160,6 +158,8 @@ export async function runNativeCheck(checkout: string, sha: string, command: str
 			[...sandbox.args.slice(0, -1), '/bin/bash', '-c', 'cd /notes/work && eval "$1"', 'recoder', command],
 			{ env: {}, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', signal }
 		);
+
+		observeReviewer(command, 'command');
 
 		return await processOutput(proc);
 	} finally {
