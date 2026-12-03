@@ -126,7 +126,9 @@ export class ProviderSwitchedOffError extends ModelConfigError {
 /** Which stage pick is being resolved. */
 type StageRole = 'orchestrator' | 'subagent' | 'verifier';
 
-function reviewResolvers(mode = env.RECODER_REVIEWER_MODE): readonly [() => ModelConfig, ...(() => ModelConfig)[]] {
+function reviewResolvers(
+	mode = env.RECODER_REVIEWER_MODE
+): readonly [review: () => ModelConfig, worker?: () => ModelConfig, verifier?: () => ModelConfig] {
 	if (mode === 'current') return [configForOrchestrator, configForSubagent, configForVerifier];
 	if (env.RECODER_NATIVE_REVIEW_VARIANT === 'scoped-specialist') return [configForOrchestrator, configForSubagent];
 
@@ -150,7 +152,7 @@ export function isReviewRunnable(): boolean {
 function stagePickErrors(): unknown[] {
 	return reviewResolvers().map((configFor) => {
 		try {
-			configFor();
+			configFor?.();
 
 			return null;
 		} catch (error) {

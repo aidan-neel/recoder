@@ -7,16 +7,16 @@ import { localOpenCodeEndpoint } from '../../src/agents/opencode/opencode-endpoi
 import { benchmarkLedger } from '../../src/eval/benchmark-ledger';
 
 test.each([
-	['http://127.0.0.1:8000/v1', true],
-	['http://192.168.1.10:8000/v1', true],
-	['http://[fd00::1]:8000/v1', true],
-	['https://localhost.example.com/v1', false],
-	['https://paid.example.com/v1', false],
+	['http://127.0.0.1:8000/v1', true, 'opencode', false],
+	['http://192.168.1.10:8000/v1', true, 'opencode', false],
+	['http://[fd00::1]:8000/v1', true, 'opencode', false],
+	['https://localhost.example.com/v1', false, 'opencode', false],
+	['https://paid.example.com/v1', false, 'opencode', false],
 	['http://127.0.0.1:8000/v1', true, 'opencode', true],
 	['http://127.0.0.1:8000/v1', true, 'vllm', true]
 ] as const)(
 	'OpenCode at %s applies catalog pricing before considering the local exemption',
-	async (baseURL, local, harness = 'opencode', priced = false) => {
+	async (baseURL, local, harness, priced) => {
 		const directory = await mkdtemp(join(tmpdir(), 'opencode-unpriced-'));
 		const ledger = join(directory, 'spend.ndjson');
 		const run = 'bench/local';
