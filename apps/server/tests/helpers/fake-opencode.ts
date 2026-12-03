@@ -128,6 +128,8 @@ async function chat(session, body, signal) {
 				const outcome = await callTool(session, body, { tool: name.split('_').at(-1), args: JSON.parse(args) });
 				messages.push({ role: 'tool', tool_call_id: id, content: outcome.text });
 			}
+			await stepPart(session, 'step-start');
+			await stepPart(session, 'step-finish');
 			const last = await complete();
 			result = {
 				choices: last.choices,
