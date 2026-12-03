@@ -1,7 +1,7 @@
 import { Denied, type RegistryEgressPolicy } from './registry-egress';
 import { fetchBytes, mirrorResponse, publishedBy, type RegistryFetch } from './registry-mirror';
 
-const CRATE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const CRATE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.+-]+)?$/;
 const INDEX = 'https://index.crates.io';
 const API = 'https://crates.io/api/v1/crates';
@@ -20,19 +20,21 @@ async function crateReleases(name: string, cutoff: number, get: RegistryFetch) {
 		versions?: { crate?: string; num: string; created_at: string; checksum: string }[];
 	};
 
-	if (project.crate?.id?.toLowerCase() !== name) throw new Denied('Registry returned a different package');
+	const canonical = project.crate?.id;
 
-	return new Map(
+	if (!canonical || !CRATE.test(canonical) || canonical.toLowerCase() !== name)
+		throw new Denied('Registry returned a different package');
+
+	const releases = new Map(
 		(project.versions ?? [])
 			.filter(
 				({ crate, num, created_at, checksum }) =>
-					crate?.toLowerCase() === name &&
-					VERSION.test(num) &&
-					publishedBy(created_at, cutoff) &&
-					/^[a-f0-9]{64}$/.test(checksum)
+					crate === canonical && VERSION.test(num) && publishedBy(created_at, cutoff) && /^[a-f0-9]{64}$/.test(checksum)
 			)
 			.map((release) => [release.num, release.checksum])
 	);
+
+	return { canonical, releases };
 }
 
 export function cargoGateway(policy: RegistryEgressPolicy, url: URL, get: RegistryFetch) {
@@ -55,14 +57,15 @@ export function cargoGateway(policy: RegistryEgressPolicy, url: URL, get: Regist
 		const name = artifact?.[1]?.toLowerCase() ?? index?.split('/').at(-1);
 		const version = artifact?.[2];
 
-		if (!name || !CRATE.test(name) || (version ? !VERSION.test(version) : index !== indexKey(name))) return;
+		if (!name || !CRATE.test(name) || (version ? !VERSION.test(version) : index !== indexKey(name.toLowerCase())))
+			return;
 
 		return {
 			name,
 			version,
 			kind: version ? 'artifact' : 'metadata',
 			async lookup() {
-				const releases = await crateReleases(name, Date.parse(policy.cutoff), get);
+				const { canonical, releases } = await crateReleases(name, Date.parse(policy.cutoff), get);
 
 				if (version) {
 					const digest = releases.get(version);
@@ -70,7 +73,7 @@ export function cargoGateway(policy: RegistryEgressPolicy, url: URL, get: Regist
 					if (!digest) throw new Denied('Release has no permitted publication proof');
 
 					return {
-						bytes: await fetchBytes(get, `${DOWNLOAD}/${name}/${name}-${version}.crate`, true),
+						bytes: await fetchBytes(get, `${DOWNLOAD}/${canonical}/${canonical}-${version}.crate`, true),
 						digest,
 						version,
 						format: 'gzip'

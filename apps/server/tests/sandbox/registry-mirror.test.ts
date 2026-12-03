@@ -102,7 +102,7 @@ test('PyPI filters each file by its own upload date and denies blocked routes be
 
 test('Cargo sparse index and downloads require matching checksums and publication proof', async () => {
 	const { policy, events, requests } = fixture();
-	const release = (num: string, created_at: string) => ({ crate: 'fixture', num, created_at, checksum: digest });
+	const release = (num: string, created_at: string) => ({ crate: 'Fixture', num, created_at, checksum: digest });
 
 	const request = (path: string) =>
 		cargoGateway(policy, new URL(path, origin), async (url) => {
@@ -113,7 +113,7 @@ test('Cargo sparse index and downloads require matching checksums and publicatio
 					['1.0.0', '2.0.0'].map((vers) => JSON.stringify({ name: 'fixture', vers, cksum: digest })).join('\n')
 				);
 
-			return Response.json({ crate: { id: 'fixture' }, versions: [release('1.0.0', old), release('2.0.0', late)] });
+			return Response.json({ crate: { id: 'Fixture' }, versions: [release('1.0.0', old), release('2.0.0', late)] });
 		});
 
 	expect((await request('/cargo/files/own/1.0.0')).status).toBe(403);
@@ -125,10 +125,10 @@ test('Cargo sparse index and downloads require matching checksums and publicatio
 	]);
 
 	expect((await request('/cargo/files/fixture/2.0.0')).status).toBe(403);
-	expect((await request('/cargo/files/fixture/1.0.0')).status).toBe(200);
+	expect((await request('/cargo/files/Fixture/1.0.0')).status).toBe(200);
 
 	expect(requests.filter((url) => url.endsWith('.crate'))).toEqual([
-		'https://static.crates.io/crates/fixture/fixture-1.0.0.crate'
+		'https://static.crates.io/crates/Fixture/Fixture-1.0.0.crate'
 	]);
 
 	expect(events.at(-1)).toMatchObject({ registry: 'cargo', allowed: true, sha256: digest });
