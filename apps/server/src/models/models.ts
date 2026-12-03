@@ -216,14 +216,12 @@ export function configForVerifier(): ModelConfig {
  * (sign-in checks, doctor) reads this list, so a new stage cannot be missed in one copy.
  */
 export function stageConfigs(
-	mode?: typeof env.RECODER_REVIEWER_MODE
+	mode?: typeof env.RECODER_REVIEWER_MODE,
+	includeWorker = true
 ): readonly [review: ModelConfig, ...other: ModelConfig[]] {
 	const [review, worker, verifier] = reviewResolvers(mode);
 
-	if (worker && verifier) return [review(), worker(), verifier()];
-	if (worker) return [review(), worker()];
-
-	return [review()];
+	return [review(), ...(worker && includeWorker ? [worker()] : []), ...(verifier ? [verifier()] : [])];
 }
 
 /**

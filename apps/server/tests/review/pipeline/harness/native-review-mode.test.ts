@@ -22,8 +22,9 @@ test('an unavailable sandbox permits implicit fallback but rejects explicit nati
 	expect(warnings).toHaveLength(1);
 });
 
-test('a patch-only target uses the current reviewer even in default native mode', async () => {
+test('a patch-only target falls back without preflighting a disabled worker that cannot run', async () => {
 	useTestModel(4);
+	setReviewOverrides({ ...getStoredSettings(), specialistModelId: 'codex:gpt-5', disabledProviders: ['cli:codex'] });
 
 	const saved = env.RECODER_REVIEWER_MODE;
 

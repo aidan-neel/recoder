@@ -2,6 +2,7 @@ import { reviewNow } from '../../session/review-control.js';
 import { ReviewAbortedError } from '../agent-loop.js';
 import { assertLensSelection, assertSameSelection } from '../lenses/lenses.js';
 import { changeModelStage } from './change-model-stage.js';
+import { FINISHED } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import {
 	createRun,
@@ -98,7 +99,8 @@ export async function runAdaptiveReview(
 			)
 				return await runNativeReview(run);
 
-			const signedOut = await signedOutAgent(stageConfigs('current'));
+			const includeWorker = currentMayUseWorker(run);
+			const signedOut = await signedOutAgent(stageConfigs('current', includeWorker));
 
 			if (signedOut) throw new ModelBlockedError({ reason: signedOutReason(signedOut) });
 		}
@@ -119,6 +121,18 @@ export async function runAdaptiveReview(
 		input.signal?.removeEventListener('abort', onAbort);
 		await closeWorkspace(run);
 	}
+}
+
+function currentMayUseWorker(run: ReviewRun): boolean {
+	const { input, subagents, obligations } = run;
+
+	if (reviewersRunCode()) return true;
+	if (obligations && !obligations.derived && obligations.cap > 0 && (input.revision || input.sandboxPath)) return true;
+	if (!subagents.units && input.subagentCap !== 0) return true;
+
+	const finished = new Set(input.resume?.assignments.filter(({ status }) => FINISHED.has(status)).map(({ id }) => id));
+
+	return [subagents.units ?? [], obligations?.units ?? []].some((units) => units.some(({ id }) => !finished.has(id)));
 }
 
 /** Every stage in order; throws when the review is blocked, cancelled or out of time. */
