@@ -13,7 +13,9 @@ function snapshot(cases: number, usedPercent: number, resetsAt = '2026-12-07T19:
 }
 
 test('subscription usage calculates arm, PR and bug deltas in the same window', () => {
-	expect(subscriptionUsage([snapshot(0, 11), snapshot(10, 14), snapshot(20, 17)], 20, 5)[0]).toMatchObject({
+	expect(
+		subscriptionUsage([snapshot(0, 2), snapshot(0, 11), snapshot(10, 14), snapshot(20, 17)], 20, 5)[0]
+	).toMatchObject({
 		reset: false,
 		armPercentagePoints: 6,
 		percentagePointsPerPr: 0.3,

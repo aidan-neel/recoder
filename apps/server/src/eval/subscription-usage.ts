@@ -20,7 +20,9 @@ type Snapshot = z.infer<typeof subscriptionSnapshot>;
 /** Only report complete deltas when both endpoints of the arm share an uninterrupted window. */
 export function subscriptionUsage(snapshots: Snapshot[], prs: number, bugs: number) {
 	const scopes = new Map<string, { window: UsageWindow; index: number }[]>();
-	const checkpoints = snapshots.filter((snapshot) => snapshot.cases !== null);
+	const recorded = snapshots.filter((snapshot) => snapshot.cases !== null);
+	const start = recorded.map((snapshot) => snapshot.cases).lastIndexOf(0);
+	const checkpoints = recorded.slice(Math.max(0, start));
 	const last = checkpoints.length - 1;
 
 	for (const [index, snapshot] of checkpoints.entries()) {
