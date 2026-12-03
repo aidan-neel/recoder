@@ -1,0 +1,203 @@
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { benchmarkLedger } from '../../eval/benchmark-ledger.js';
+import type { PrResult } from '../../eval/benchmark-report.js';
+import { selfCommand } from '../self-command.js';
+import type { BenchConfig } from './run-state.js';
+import { readCaseResult } from './run-state.js';
+
+export interface BenchCase {
+	id: string;
+	status: 'queued' | 'reviewing' | 'judging' | 'adjudicating' | 'done' | 'failed';
+	step: string;
+	started?: number;
+	ended?: number;
+	findings?: number;
+	tokens?: number;
+	cost?: number;
+	events: string[];
+	result?: PrResult;
+}
+
+export interface RunControl {
+	signal: AbortSignal;
+	draining: boolean;
+	paused: boolean;
+}
+
+interface CaseRun {
+	directory: string;
+	dataset: string;
+	config: BenchConfig;
+	control: RunControl;
+	ledger: string;
+	onChange: (entry: BenchCase) => void;
+}
+
+export async function restoreCases(directory: string, ids: string[], ledger: string): Promise<BenchCase[]> {
+	return Promise.all(
+		ids.map(async (id) => {
+			const result = await readCaseResult(directory, id);
+
+			const log = await readFile(join(directory, id, 'events.log'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+				if (error.code === 'ENOENT') return '';
+				throw error;
+			});
+
+			const entry: BenchCase = {
+				id,
+				status: result ? 'done' : 'queued',
+				step: result ? 'Checkpoint restored' : 'Waiting',
+				findings: result?.runs[0]?.findings.length,
+				result: result ?? undefined,
+				events: log.trimEnd().split('\n').filter(Boolean).slice(-100)
+			};
+
+			await refreshUsage(entry, ledger);
+
+			return entry;
+		})
+	);
+}
+
+async function refreshUsage(entry: BenchCase, ledger: string) {
+	const { all } = await benchmarkLedger(ledger, new Set([`bench/${entry.id}`]));
+
+	entry.tokens = all.calls ? all.input + all.output : undefined;
+	entry.cost = all.calls ? all.catalogUsd : undefined;
+}
+
+function clean(line: string): string {
+	return Array.from(line.slice(0, 500), (character) => {
+		const code = character.charCodeAt(0);
+
+		return code < 32 || (code >= 127 && code <= 159) ? ' ' : character;
+	})
+		.join('')
+		.trim();
+}
+
+async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score') {
+	const { directory, ledger, config, control } = run;
+	const { id } = entry;
+	const folder = join(directory, id);
+
+	const env = {
+		...process.env,
+		RECODER_EVAL_BLIND: '1',
+		RECODER_EXEC: config.execution ? 'on' : 'off',
+		RECODER_REVIEWER_TOOLS: 'none',
+		RECODER_REVIEWER_MODE: config.mode === 'current' ? 'current' : 'native',
+		RECODER_NATIVE_REVIEW_VARIANT: config.mode === 'current' || config.mode === 'native' ? 'compact' : config.mode,
+		RECODER_WORKDIR: join(folder, 'work'),
+		RECODER_BENCHMARK_LEDGER_PATH: ledger,
+		RECODER_BENCHMARK_LEDGER_RUN: `bench/${id}`,
+		RECODER_BENCHMARK_CAP_USD: String(config.budgetCap),
+		RECODER_BENCHMARK_RESERVATION_USD: String(Math.min(3, config.budgetCap / config.concurrency)),
+		RECODER_BENCHMARK_ALL_HARNESSES: '1'
+	};
+
+	const child = Bun.spawn([...selfCommand(Bun.main), '--bench-worker', phase, directory, run.dataset, id], {
+		cwd: folder,
+		env,
+		stdin: 'ignore',
+		stdout: 'ignore',
+		stderr: 'pipe',
+		signal: control.signal
+	});
+
+	const decoder = new TextDecoder();
+	let pending = '';
+
+	const log = async (line: string) => {
+		let event: { step: string; findings?: number } | undefined;
+
+		try {
+			event = JSON.parse(line).benchEvent;
+		} catch {}
+
+		const text = clean(event?.step ?? line);
+
+		if (!text) return;
+		if (event?.step === 'Adjudicating') entry.status = 'adjudicating';
+		if (event?.findings !== undefined) entry.findings = event.findings;
+		entry.step = text;
+		entry.events = [...entry.events.slice(-99), text];
+		run.onChange(entry);
+		await appendFile(join(folder, 'events.log'), `${text}\n`, { mode: 0o600 });
+	};
+
+	for await (const chunk of child.stderr) {
+		const lines = (pending + decoder.decode(chunk, { stream: true })).split('\n');
+
+		pending = lines.pop()!.slice(0, 4_096);
+		for (const line of lines) await log(line);
+	}
+
+	await log(pending + decoder.decode());
+
+	const code = await child.exited;
+
+	if (code !== 0) throw new Error(`${phase} exited with code ${code}; see events.log.`);
+}
+
+export async function runCases(run: CaseRun, entries: BenchCase[]) {
+	const pending = entries.filter((entry) => !entry.result);
+
+	for (const entry of entries) {
+		const { all } = await benchmarkLedger(run.ledger, new Set([`bench/${entry.id}`]));
+
+		entry.tokens = all.calls ? all.input + all.output : undefined;
+		entry.cost = all.calls ? all.catalogUsd : undefined;
+	}
+
+	let cursor = 0;
+
+	const consume = async () => {
+		while (cursor < pending.length && !run.control.signal.aborted && !run.control.draining) {
+			if (run.control.paused) {
+				await Bun.sleep(100);
+				continue;
+			}
+
+			const entry = pending[cursor++]!;
+			const folder = join(run.directory, entry.id);
+
+			entry.started = Date.now();
+
+			try {
+				await mkdir(folder, { recursive: true, mode: 0o700 });
+
+				if (!(await Bun.file(join(folder, 'review.json')).exists())) {
+					entry.status = 'reviewing';
+					entry.step = 'Preparing blind snapshot';
+					run.onChange(entry);
+					await worker(run, entry, 'review');
+					await refreshUsage(entry, run.ledger);
+				}
+
+				if (run.control.signal.aborted) break;
+
+				entry.status = 'judging';
+				entry.step = 'Matching published findings';
+				run.onChange(entry);
+				await worker(run, entry, 'score');
+				entry.result = (await readCaseResult(run.directory, entry.id)) ?? undefined;
+				if (!entry.result) throw new Error('No score was saved.');
+
+				entry.status = 'done';
+				entry.step = 'Score saved';
+			} catch (error) {
+				entry.status = run.control.signal.aborted ? 'queued' : 'failed';
+				entry.step = error instanceof Error ? error.message : String(error);
+			} finally {
+				entry.ended = Date.now();
+
+				await refreshUsage(entry, run.ledger);
+				run.onChange(entry);
+			}
+		}
+	};
+
+	await Promise.all(Array.from({ length: run.config.concurrency }, consume));
+}

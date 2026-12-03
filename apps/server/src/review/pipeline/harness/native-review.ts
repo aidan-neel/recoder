@@ -1,17 +1,20 @@
+import { findingKind } from '@recoder/shared';
 import { agentById } from '../../../agents/registry.js';
 import { env } from '../../../env.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import { configForOrchestrator } from '../../../models/models.js';
 import { reviewPausePoint } from '../../session/review-control.js';
 import { LENSES } from '../lenses/lenses.js';
+import { publishHeldBack } from '../consolidate.js';
 import { parseReviewerOutput, salvageReviewerOutput } from '../reviewer.js';
 import type { ReviewUnit } from '../units.js';
 import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
-import { checkNativeSandbox, NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
+import { checkNativeSandbox, NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
+import { nativeRepros, verifyNativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
 import { understandChanges } from './understand.js';
@@ -27,6 +30,7 @@ export async function runNativeReview(run: ReviewRun) {
 	const revision = input.revision;
 	const signal = run.controller.signal;
 	const compact = variant !== 'full';
+	const execution = process.env.RECODER_EXEC !== 'off' && input.speed !== 'spark';
 
 	const agent = agentById(config.provider);
 
@@ -43,7 +47,12 @@ export async function runNativeReview(run: ReviewRun) {
 
 	await checkNativeSandbox(signal);
 
-	run.execReason = 'Repository commands are limited to an isolated read-only checkout.';
+	run.execReason = execution ? null : 'Repository commands are limited to an isolated read-only checkout.';
+
+	events?.onLog?.(
+		run.execReason ?? 'Targeted functional tests can run offline in a writable sandbox copy of the head.'
+	);
+
 	await understandChanges(run, true);
 
 	const patch = nativePatch(run.inventory);
@@ -75,24 +84,26 @@ export async function runNativeReview(run: ReviewRun) {
 	run.budget.spend();
 	publishBudget(run);
 
-	const output = await agent.nativeReview(
+	const { output, repros } = await agent.nativeReview(
 		{
 			model: config.model,
 			reasoningEffort: config.reasoningEffort,
 			checkout: revision.checkoutPath,
 			headSha: revision.headSha,
-			prompt: nativePrompt(run, patch, lenses, compact),
+			prompt: nativePrompt(run, patch, lenses, compact, undefined, execution),
 			diff: patch.diff,
 			signal,
-			outputLimit: compact ? 4096 : undefined
+			outputLimit: compact ? 4096 : undefined,
+			execution
 		},
 		(text) => {
 			const raw = extractJsonValue(text);
-			const parsed = parseReviewerOutput(raw) ?? salvageReviewerOutput(raw);
+			const parsed = parseReviewerOutput(raw);
+			const output = parsed ?? salvageReviewerOutput(raw);
 
-			if (!parsed) throw new Error(`${agent.name} did not return a valid native review result.`);
+			if (!output) throw new Error(`${agent.name} did not return a valid native review result.`);
 
-			return parsed;
+			return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
 		}
 	);
 
@@ -112,6 +123,48 @@ export async function runNativeReview(run: ReviewRun) {
 				outcome: 'not-run',
 				reason: 'Not verified: the native reviewer self-checked it without an independent verifier.'
 			};
+	}
+
+	if (execution && repros.some(Boolean)) {
+		events?.onStage?.('verify');
+
+		let remaining = 3;
+
+		for (const [index, repro] of repros.entries()) {
+			const candidate = run.candidates[index];
+
+			if (!repro || !candidate?.valid || candidate.category === 'security' || findingKind(candidate.category) !== 'bug')
+				continue;
+			if (!remaining--) break;
+			await reviewPausePoint(signal);
+
+			try {
+				events?.onLog?.(`Checking functional repro for ${candidate.candidateId}`);
+
+				candidate.verification = await verifyNativeRepro(
+					repro,
+					(tree, command) =>
+						runNativeCheck(
+							revision.checkoutPath,
+							tree === 'head' ? revision.headSha : revision.mergeBaseSha,
+							command,
+							signal
+						),
+					(command, content, code) => run.evidence.recordRun(command, content, code)
+				);
+
+				events?.onLog?.(`Functional repro: ${candidate.verification.reason}`);
+				publishHeldBack(candidate, run.ledger);
+			} catch {
+				signal.throwIfAborted();
+
+				candidate.verification = {
+					status: 'unverified',
+					outcome: 'not-run',
+					reason: 'The native verification sandbox could not rerun the check.'
+				};
+			}
+		}
 	}
 
 	publishCoverage(run);

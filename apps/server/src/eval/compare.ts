@@ -186,6 +186,21 @@ function main(): number {
 
 	const [a, b] = positionals.map((path) => ({ path: resolve(path), report: readReport(resolve(path)) }));
 
+	const result = compareReports(a!, b!, allow);
+
+	console.log(result.lines.join('\n'));
+
+	return result.comparable ? 0 : 1;
+}
+
+interface ComparedReport {
+	path: string;
+	report: BenchmarkReport;
+}
+
+export function compareReports(a: ComparedReport, b: ComparedReport, allow: readonly string[] = []) {
+	const lines: string[] = [];
+
 	const reports = [a!, b!].map(({ report }, index) => ({
 		name: 'AB'[index]!,
 		identity: report.identity,
@@ -198,51 +213,48 @@ function main(): number {
 	const merge = mergeProblems(reports);
 	const merged = declaredAtMerge([a!.report, b!.report], allow);
 
-	console.log(
-		[
-			...[a!, b!].map(
-				({ path, report }, index) =>
-					`${'AB'[index]}  ${basename(path)} · report ${report.reportId ?? 'id not recorded'} · ${report.prs.length} PRs × ${report.runsPerPr} runs · ${identityLine(report)}${mergeNotes(report).mark}`
-			),
-			...merged.lines,
-			'',
-			...compatibilityLines(result),
-			...(result.unrecorded.length || !result.compatible || merged.undeclared.length
-				? []
-				: ['Compatible: every checked field matches, or differs as declared or expected.']),
-			`Merge: ${merge.length ? `refused, ${merge.join('; ')}` : 'possible'}`
-		].join('\n')
+	lines.push(
+		...[a!, b!].map(
+			({ path, report }, index) =>
+				`${'AB'[index]}  ${basename(path)} · report ${report.reportId ?? 'id not recorded'} · ${report.prs.length} PRs × ${report.runsPerPr} runs · ${identityLine(report)}${mergeNotes(report).mark}`
+		),
+		...merged.lines,
+		'',
+		...compatibilityLines(result),
+		...(result.unrecorded.length || !result.compatible || merged.undeclared.length
+			? []
+			: ['Compatible: every checked field matches, or differs as declared or expected.']),
+		`Merge: ${merge.length ? `refused, ${merge.join('; ')}` : 'possible'}`
 	);
 
 	if (result.undeclarable.length) {
-		console.log('\n--allow-diff names a field neither report has; their counts are not compared.');
+		lines.push('\n--allow-diff names a field neither report has; their counts are not compared.');
 
-		return 1;
+		return { comparable: false, lines };
 	}
 
 	if (merged.undeclared.length) {
-		console.log(
+		lines.push(
 			`\nA merged report's sources differ in ${merged.undeclared.join(', ')}, declared at the merge; pass --allow-diff ${merged.names.join(',')} to compare its counts.`
 		);
 
-		return 1;
+		return { comparable: false, lines };
 	}
 
 	if (result.refused.length || result.unverifiable.length) {
-		console.log(
+		lines.push(
 			`\nThe reports ${result.refused.length ? 'differ in' : 'cannot be checked on'} undeclared fields; their counts are not compared.`
 		);
 
-		return 1;
+		return { comparable: false, lines };
 	}
 
 	if (result.unrecorded.length)
-		console.warn('\nWarning: identity not recorded, so these counts may come from different experiments.');
+		lines.push('\nWarning: identity not recorded, so these counts may come from different experiments.');
 
-	console.log(stageTable(a!.report, b!.report).join('\n'));
-	console.log(rollupTable(a!.report, b!.report).join('\n'));
+	lines.push(...stageTable(a.report, b.report), ...rollupTable(a.report, b.report));
 
-	return 0;
+	return { comparable: true, lines };
 }
 
-process.exit(main());
+if (import.meta.main) process.exit(main());

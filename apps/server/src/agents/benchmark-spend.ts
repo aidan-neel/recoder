@@ -21,7 +21,9 @@ export function withBenchmarkJudge<T>(run: () => T): T {
 }
 
 export function requireMeteredProvider(provider: string | undefined): void {
-	if (benchmarkLedger(process.env).path && provider !== 'devin')
+	const meteredJudge = process.env.RECODER_BENCHMARK_ALL_HARNESSES === '1' && judge.getStore();
+
+	if (benchmarkLedger(process.env).path && provider !== 'devin' && !meteredJudge)
 		throw new Error('This model call is not metered by the benchmark spend ledger.');
 }
 
@@ -62,7 +64,7 @@ async function append(path: string, row: object): Promise<void> {
 	}
 }
 
-async function committedSpend(path: string, minimum: number) {
+async function committedSpend(path: string, minimum: number, allHarnesses: boolean) {
 	const lines = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
 		if (error.code !== 'ENOENT') throw error;
 
@@ -80,7 +82,7 @@ async function committedSpend(path: string, minimum: number) {
 		const attempt = attempts.get(row.id);
 
 		if (row.type === 'start' && !attempt) {
-			attempts.set(row.id, { reserve: row.reserveUsd, devin: (row.harness ?? 'devin') === 'devin' });
+			attempts.set(row.id, { reserve: row.reserveUsd, devin: allHarnesses || (row.harness ?? 'devin') === 'devin' });
 		} else if (row.type === 'finish' && attempt && attempt.cost === undefined) {
 			attempt.cost = row.catalogUsd ?? attempt.reserve;
 			if (attempt.devin) reserveUsd = Math.max(reserveUsd, row.catalogUsd ?? 0);
@@ -160,8 +162,10 @@ export class BenchmarkSpend {
 		try {
 			reserveUsd = minimum;
 
-			if (this.harness === 'devin') {
-				const spend = await committedSpend(path, minimum);
+			const allHarnesses = this.env.RECODER_BENCHMARK_ALL_HARNESSES === '1';
+
+			if (this.harness === 'devin' || allHarnesses) {
+				const spend = await committedSpend(path, minimum, allHarnesses);
 
 				reserveUsd = spend.reserveUsd;
 				if (spend.committed + reserveUsd > capUsd)

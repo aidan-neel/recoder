@@ -6,6 +6,15 @@ All eval CLIs live in `apps/server/src/eval/`. Most have a script in `apps/serve
 
 ## Running a Benchmark
 
+For local runs of a packaged blind dataset, see [the interactive benchmark CLI](cli.md#run-a-blind-benchmark-locally).
+It installs the validated dataset under `RECODER_DATA_DIR/bench/datasets` and keeps checkpoints, the spend ledger and the report under `RECODER_DATA_DIR/bench/runs`.
+Run `recoder bench dataset verify <name>` to recheck each installed case's checksum and sanitized forge.
+Checksums detect corruption; they do not authenticate a download. Only import bundles from a trusted source.
+
+The CLI prefers named `recall-subset-dev` and `recall-subset-heldout` task sets when a bundle supplies them. Otherwise dev and held-out follow the labels' holdout flags. The original `real-pr-curated` archive has no held-out cases; use full or `--only` unless you have a bundle with a split.
+
+For server-oriented benchmark runs, use:
+
 ```sh
 bun run --filter @recoder/server eval:benchmark -- --dataset <dir> [flags]
 ```

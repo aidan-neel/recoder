@@ -111,6 +111,10 @@ export class EvidenceStore {
 		return this.records.get(id);
 	}
 
+	recordRun(command: string, content: string, exitCode: number): string {
+		return this.remember(runRecord(command, content, false, exitCode)).id;
+	}
+
 	/** Discover optional regular files before issuing observable read requests. */
 	existingFiles(revision: RevisionAlias, paths: readonly string[], signal?: AbortSignal): Promise<string[]> {
 		return existingFiles(this, revision, paths, signal);

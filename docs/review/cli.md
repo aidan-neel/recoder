@@ -85,6 +85,33 @@ A review takes 5 to 40 minutes, which is longer than the time limit of most shel
 
 The status object has exactly these fields: `schemaVersion`, `runId`, `state` (`running`, `complete`, `failed`, `cancelled`), `stage`, `startedAt`, `finishedAt`, `repoPath`, `targetKind`, `findings`, `unconfirmed`, `exitCode`, `error`, `reportFile` and `logFile`. `findings` and `unconfirmed` are null until the review ends. `cancel` adds `stopRequested`.
 
+## Run a blind benchmark locally
+
+Use a private dataset bundle and sign in to the registered agent CLIs you want to use. Native review needs Linux with Bubblewrap; the doctor can check your setup.
+
+```sh
+recoder doctor
+recoder bench dataset add ./recoder-real-pr-v1.tar.gz
+recoder bench dataset list
+recoder bench dataset verify real-pr-curated
+recoder bench dataset audit real-pr-curated case-001
+recoder bench run
+```
+
+`dataset add` also accepts a dataset directory or an HTTP(S) archive URL. The interactive run asks for the dataset, subset, reviewer mode, harness and model for each applicable role, concurrency and spend cap. In the dashboard, use ↑/↓ to select a case, Enter to see its events, Space to pause or resume scheduling, C to cancel active work, and Q to stop scheduling and let active cases finish.
+
+For automation, set the reviewer and judge to installed CLI model IDs:
+
+```sh
+recoder -p bench run --dataset real-pr-curated --only case-001 \
+  --mode native --reviewer codex:gpt-6.1-terra --judge claude-code:sonnet \
+  --concurrency 1 --budget-cap 50 --yes
+recoder bench run --resume /path/to/run-directory --yes
+```
+
+Whole-PR native runs default to offline functional tests and verification; pass `--no-exec` for the read-only baseline. Case details show the verification steps.
+The CLI prints the run directory at startup and the `report.json` path when it stops. With `-p`, the final result includes `report`, `complete`, and a `resume` command if any cases remain. Add `--compare /path/to/previous/report.json` to compare results. Keep the dataset and run directories private; reports contain judge labels.
+
 ## MCP server
 
 `recoder mcp` serves the same commands as MCP tools, for an agent that calls tools and has no shell. The code is `apps/server/src/cli/mcp/`. It speaks MCP on standard input and output, one JSON-RPC message or one batch (a JSON array of messages) per line, and uses no SDK. The client sends `initialize` first: before it only `ping` is answered, and every other request gets an Invalid Request error. An agent starts it as an MCP server with the command `recoder` and the argument `mcp`:

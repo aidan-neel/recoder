@@ -90,6 +90,8 @@ export interface NativeReviewCall {
 	diff: string;
 	signal: AbortSignal;
 	outputLimit?: number;
+	/** Give shell commands a writable scratch snapshot for time-bounded offline tests. */
+	execution?: boolean;
 }
 
 /** A concurrency cap of its own: the env var that sets it, and the cap when that is unset. */

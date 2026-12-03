@@ -83,6 +83,7 @@ export async function runScopedNativeReview(run: ReviewRun, specialist: boolean)
 	await checkNativeSandbox(run.controller.signal);
 
 	run.execReason = 'Repository commands are limited to an isolated read-only checkout.';
+	run.events?.onLog?.(run.execReason);
 	await understandChanges(run, true);
 
 	const patch = nativePatch(run.inventory);

@@ -1,6 +1,6 @@
 import { chatCompletion } from '../models/llm';
-import { withBenchmarkJudge } from '../agents/benchmark-spend';
-import { findingTier, type Finding, type ReasoningEffort } from '@recoder/shared';
+import { BenchmarkSpend, withBenchmarkJudge } from '../agents/benchmark-spend';
+import { findingTier, type Finding, type ReasoningEffort, type TokenUsage } from '@recoder/shared';
 import { configForModel, configForOrchestrator, configForSubagent } from '../models/models';
 import type { CandidateOutcome } from '../review/pipeline/candidate-outcome';
 import { initReviewSettings } from '../review/session/review-settings';
@@ -42,7 +42,7 @@ const JUDGE_TIMEOUT_MS = 5 * 60_000;
  * the connection fields go to the call; the config itself, which holds the
  * API key, is never logged or written.
  */
-export function judgeModel(choice: string, effort: ReasoningEffort | undefined): Judge {
+export function judgeModel(choice: string, effort: ReasoningEffort | undefined, signal?: AbortSignal): Judge {
 	initReviewSettings();
 
 	const config =
@@ -52,24 +52,45 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined):
 				? configForSubagent()
 				: configForModel(choice, effort);
 
-	const chat: JudgeChat = (system, user) =>
-		withBenchmarkJudge(() =>
-			chatCompletion({
-				provider: config.provider,
-				baseUrl: config.baseUrl,
-				apiKey: config.apiKey,
-				model: config.model,
-				reasoningEffort: config.reasoningEffort,
-				messages: [
-					{ role: 'system', content: system },
-					{ role: 'user', content: user }
-				],
-				jsonMode: true,
-				temperature: 0,
-				seed: JUDGE_SEED,
-				timeoutMs: JUDGE_TIMEOUT_MS
-			})
+	const chat: JudgeChat = (system, user) => {
+		let usage: TokenUsage | null = null;
+
+		const call = (signal?: AbortSignal) =>
+			withBenchmarkJudge(() =>
+				chatCompletion({
+					provider: config.provider,
+					baseUrl: config.baseUrl,
+					apiKey: config.apiKey,
+					model: config.model,
+					reasoningEffort: config.reasoningEffort,
+					messages: [
+						{ role: 'system', content: system },
+						{ role: 'user', content: user }
+					],
+					jsonMode: true,
+					temperature: 0,
+					seed: JUDGE_SEED,
+					timeoutMs: JUDGE_TIMEOUT_MS,
+					signal,
+					onUsage: (value) => {
+						usage = value;
+					}
+				})
+			);
+
+		if (config.provider === 'devin' || process.env.RECODER_BENCHMARK_ALL_HARNESSES !== '1') return call(signal);
+
+		const meter = new BenchmarkSpend(
+			process.env,
+			config.model,
+			config.model,
+			() => usage,
+			config.provider ?? 'api',
+			'judge'
 		);
+
+		return meter.attempt(signal ?? new AbortController().signal, call, () => false);
+	};
 
 	return {
 		chat,

@@ -30,7 +30,7 @@ function excerpt(repo: string, sha: string, path: string, anchors: readonly numb
 export function adjudicationContext(
 	label: PrLabel,
 	entry: RealPrCase,
-	sources: string,
+	sources: string | null,
 	anchors: ReadonlyMap<string, readonly number[]>
 ) {
 	if (!/^[a-f0-9]{40,64}$/.test(label.headSha)) throw new Error(`${label.id}: expected a full snapshot SHA`);
@@ -41,7 +41,7 @@ export function adjudicationContext(
 	const paths = [...anchors.keys()];
 
 	const fix =
-		entry.kind === 'bug'
+		entry.kind === 'bug' && sources
 			? git(join(sources, entry.source.repo), [
 					'diff',
 					'--no-ext-diff',
@@ -49,7 +49,9 @@ export function adjudicationContext(
 					entry.fix.base,
 					entry.fix.head
 				])
-			: '(control: no known fix)';
+			: entry.kind === 'control'
+				? '(control: no known fix)'
+				: '(upstream fix snapshot not included in this dataset)';
 
 	return {
 		headContext: paths.map((path) => ({

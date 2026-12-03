@@ -35,6 +35,11 @@ There is no automatic fallback.
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
 
+Whole-PR native reviews can run bounded functional tests in a writable snapshot by default; the head stays read-only.
+Recoder reruns a supplied functional repro against separate clean head and base snapshots before marking it reproduced.
+Commands run offline and use installed or vendored dependencies. Set `RECODER_EXEC=off` or pass `--no-exec` to skip execution.
+If needed, `RECODER_NATIVE_TOOLCHAIN_DIR` points to a trusted toolchain-only directory mounted read-only as `/tools` with `/tools/bin` on PATH.
+
 ## Model fallback
 
 Saved model settings win. These variables are the fallback, read by `effectiveReviewEnv` in `apps/server/src/review/session/review-settings.ts`.
