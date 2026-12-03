@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseBenchRunArgs } from '../../../src/cli/bench/bench-run-args';
-import { packageNames, validateNetworkDates } from '../../../src/cli/bench/case-network';
+import { otherPackageNames, packageNames, validateNetworkDates } from '../../../src/cli/bench/case-network';
 import { git } from '../../../src/eval/real-pr-git';
 import { orderedCases } from '../../../src/cli/bench/dashboard-view';
 import { restoreCases, type BenchCase } from '../../../src/cli/bench/run-cases';
@@ -74,6 +74,28 @@ test('network policy identifies BOM-prefixed names and flags unreadable package 
 	git(root, commit);
 	git(root, ['update-ref', 'refs/pull/1/head', 'HEAD']);
 	expect(packageNames(root)).toEqual({ reviewedPackages: ['reviewed'], unreadable: true });
+});
+
+test('registry policy keeps renamed crates and Python packages blocked on both snapshots', async () => {
+	git(root, ['init', '-b', 'main']);
+
+	const commit = ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture'];
+
+	await writeFile(join(root, 'Cargo.toml'), '[package]\nname = "old-crate"\n');
+	await writeFile(join(root, 'pyproject.toml'), '[project]\nname = "Old_Package"\n');
+	git(root, ['add', '-A']);
+	git(root, commit);
+	git(root, ['switch', '-c', 'review-head']);
+	await writeFile(join(root, 'Cargo.toml'), '[package]\nname = "new-crate"\n');
+	await writeFile(join(root, 'pyproject.toml'), '[project]\nname = "New.Package"\n');
+	git(root, ['add', '-A']);
+	git(root, commit);
+	git(root, ['update-ref', 'refs/pull/1/head', 'HEAD']);
+
+	expect(otherPackageNames(root)).toEqual({
+		reviewedByRegistry: { pypi: ['old-package', 'new-package'], cargo: ['old-crate', 'new-crate'] },
+		deniedRegistries: {}
+	});
 });
 
 test('a failed case counts its labeled bug as missed, but a queued case does not', () => {

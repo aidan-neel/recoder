@@ -1,0 +1,109 @@
+import { Denied, type RegistryEgressPolicy } from './registry-egress';
+import { fetchBytes, mirrorResponse, publishedBy, type RegistryFetch } from './registry-mirror';
+
+const PYPI = 'https://pypi.org';
+const ARTIFACTS = 'files.pythonhosted.org';
+const FILE = /^[a-zA-Z0-9][a-zA-Z0-9_.+-]*\.(?:whl|tar\.gz|zip)$/;
+
+export function pythonPackageName(name: string) {
+	return name.toLowerCase().replace(/[-_.]+/g, '-');
+}
+
+interface PythonFile {
+	filename: string;
+	url: string;
+	upload_time_iso_8601?: string;
+	digests?: { sha256?: string };
+	yanked?: boolean;
+	requires_python?: string | null;
+}
+
+async function pythonReleases(name: string, cutoff: number, get: RegistryFetch) {
+	const project = JSON.parse((await fetchBytes(get, `${PYPI}/pypi/${name}/json`)).toString('utf8')) as {
+		info?: { name?: string };
+		releases?: Record<string, PythonFile[]>;
+	};
+
+	if (pythonPackageName(project.info?.name ?? '') !== name) throw new Denied('Registry returned a different package');
+
+	return Object.entries(project.releases ?? {}).flatMap(([version, files]) =>
+		files.flatMap((file) => {
+			if (
+				!FILE.test(file.filename) ||
+				!publishedBy(file.upload_time_iso_8601, cutoff) ||
+				!file.digests?.sha256 ||
+				!/^[a-f0-9]{64}$/.test(file.digests.sha256)
+			)
+				return [];
+
+			const url = new URL(file.url);
+
+			if (
+				url.origin !== `https://${ARTIFACTS}` ||
+				url.username ||
+				url.password ||
+				url.search ||
+				url.hash ||
+				!/^\/packages\/[a-zA-Z0-9/]+\/[a-zA-Z0-9_.+%-]+$/.test(url.pathname) ||
+				decodeURIComponent(url.pathname.split('/').at(-1)!) !== file.filename
+			)
+				return [];
+
+			return [{ ...file, version, url: url.href, digest: file.digests.sha256 }];
+		})
+	);
+}
+
+export function pypiGateway(policy: RegistryEgressPolicy, url: URL, get: RegistryFetch) {
+	return mirrorResponse(policy, 'pypi', url, () => {
+		const match = /^\/pypi\/(simple|files)\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\/([^/]+))?\/?$/.exec(url.pathname);
+
+		if (!match) return;
+
+		const kind = match[1];
+		const name = match[2]!;
+		const segment = match[3];
+		const file = segment && decodeURIComponent(segment);
+
+		if (kind === 'simple' ? file : !file || !FILE.test(file)) return;
+
+		return {
+			name,
+			kind: file ? 'artifact' : 'metadata',
+			async lookup() {
+				const releases = await pythonReleases(name, Date.parse(policy.cutoff), get);
+
+				if (file) {
+					const matches = releases.filter((entry) => entry.filename === file);
+					const match = matches[0];
+
+					if (matches.length !== 1 || !match) throw new Denied('Release has no permitted publication proof');
+
+					return {
+						bytes: await fetchBytes(get, match.url, true),
+						digest: match.digest,
+						format: file.endsWith('.tar.gz') ? 'gzip' : 'zip',
+						version: match.version
+					};
+				}
+
+				if (!releases.length) throw new Denied('No permitted releases with publication proof');
+
+				return {
+					contentType: 'application/vnd.pypi.simple.v1+json',
+					text: JSON.stringify({
+						meta: { 'api-version': '1.0' },
+						name,
+						files: releases.map((release) => ({
+							filename: release.filename,
+							url: `${policy.origin}/pypi/files/${name}/${encodeURIComponent(release.filename)}`,
+							hashes: { sha256: release.digest },
+							'requires-python': release.requires_python ?? null,
+							yanked: !!release.yanked
+						}))
+					})
+				};
+			}
+		};
+	});
+}

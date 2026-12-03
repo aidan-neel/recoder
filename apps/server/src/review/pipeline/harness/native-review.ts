@@ -53,7 +53,7 @@ export async function runNativeReview(run: ReviewRun) {
 	events?.onLog?.(
 		run.execReason ??
 			(registrySocket()
-				? 'Targeted functional tests can use the date-filtered npm mirror in the writable sandbox.'
+				? 'Targeted functional tests can use the date-filtered package mirrors in the writable sandbox.'
 				: 'Targeted functional tests can run offline in a writable sandbox copy of the head.')
 	);
 

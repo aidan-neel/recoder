@@ -98,7 +98,7 @@ export function nativePrompt(
 				? OFFLINE_EXECUTION.replace(
 						'networking, downloads and installs are unavailable',
 						registrySocket()
-							? 'only the configured date-filtered npm mirror is available; use npm ci --ignore-scripts only if needed and do not override the registry'
+							? 'only the configured date-filtered npm, PyPI and crates.io mirrors are available; install only what a targeted check needs, use npm ci --ignore-scripts for npm, and do not override the registry'
 							: 'networking, downloads and installs are unavailable'
 					)
 				: 'Do not execute repository code.'

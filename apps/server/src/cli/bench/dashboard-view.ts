@@ -296,7 +296,7 @@ export function dashboardView(opts: DashboardOptions) {
 			badge(config.mode),
 			badge(config.reviewer),
 			badge(config.execution ? 'Exec on' : 'Exec off', config.execution ? paint.pillOn : paint.pillOff),
-			config.network ? badge('Network npm', paint.pillOn) : badge('Network off', paint.pillOff)
+			config.network ? badge('Network filtered', paint.pillOn) : badge('Network off', paint.pillOff)
 		].join(' '),
 		'',
 		...meterGrid(surface, [

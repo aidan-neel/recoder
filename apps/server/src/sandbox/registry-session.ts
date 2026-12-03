@@ -2,13 +2,24 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { cargoGateway } from './registry-cargo.js';
 import { npmRegistryGateway, type RegistryEgressPolicy } from './registry-egress.js';
+import { pypiGateway } from './registry-pypi.js';
 
 const active = new AsyncLocalStorage<string>();
 const port = 18765;
 const origin = `http://127.0.0.1:${port}`;
 
 export const nativeNpmRegistry = `${origin}/`;
+export const registryClientEnv = {
+	NPM_CONFIG_OFFLINE: 'false',
+	NPM_CONFIG_REGISTRY: nativeNpmRegistry,
+	PIP_NO_INDEX: '0',
+	PIP_INDEX_URL: `${origin}/pypi/simple/`,
+	CARGO_NET_OFFLINE: 'false',
+	CARGO_HOME: '/tmp/cargo'
+};
+export const registryCargoConfig = `[source.crates-io]\nreplace-with = "recoder"\n[source.recoder]\nregistry = "sparse+${origin}/cargo/index/"\n`;
 export const nativeRegistrySocket = '/run/recoder-registry.sock';
 export const nativeRegistryRelay = '/usr/bin/socat';
 export const nativeRegistryListener = `TCP4-LISTEN:${port},bind=127.0.0.1,reuseaddr,fork`;
@@ -25,7 +36,20 @@ export async function withRegistry<T>(
 	if (!(await Bun.file(nativeRegistryRelay).exists()))
 		throw new Error(`Registry networking requires socat at ${nativeRegistryRelay}.`);
 
-	const handler = npmRegistryGateway({ ...policy, origin }, get);
+	const resolved = { ...policy, origin };
+	const npm = npmRegistryGateway(resolved, get);
+	const upstream = get ?? fetch;
+
+	const handler = (request: Request) => {
+		const url = new URL(request.url);
+
+		if (request.method !== 'GET' || url.search) return npm(request);
+		if (url.pathname.startsWith('/pypi/')) return pypiGateway(resolved, url, upstream);
+		if (url.pathname.startsWith('/cargo/')) return cargoGateway(resolved, url, upstream);
+
+		return npm(request);
+	};
+
 	const directory = await mkdtemp(join(tmpdir(), 'recoder-registry-'));
 	const socket = join(directory, 'registry.sock');
 

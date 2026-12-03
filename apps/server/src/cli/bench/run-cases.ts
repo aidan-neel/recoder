@@ -92,7 +92,7 @@ function recordNetwork(entry: BenchCase, event: RegistryEgressEvent) {
 
 	network.recent = [
 		...network.recent.slice(-2),
-		cleanBenchText(`${status} · ${name || event.request} · ${event.reason}`)
+		cleanBenchText(`${status} · ${event.registry ?? 'npm'} · ${name || event.request} · ${event.reason}`)
 	];
 }
 

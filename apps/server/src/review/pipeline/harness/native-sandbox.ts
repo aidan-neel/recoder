@@ -7,6 +7,8 @@ import {
 	nativeRegistryListener,
 	nativeRegistryRelay,
 	nativeRegistrySocket,
+	registryCargoConfig,
+	registryClientEnv,
 	registrySocket
 } from '../../../sandbox/registry-session.js';
 import { processOutput } from '../../../util/process.js';
@@ -93,12 +95,7 @@ function commandShell(
 					'--ro-bind',
 					nativeRegistrySocket,
 					nativeRegistrySocket,
-					'--setenv',
-					'NPM_CONFIG_OFFLINE',
-					'false',
-					'--setenv',
-					'NPM_CONFIG_REGISTRY',
-					nativeNpmRegistry
+					...Object.entries(registryClientEnv).flatMap(([key, value]) => ['--setenv', key, value])
 				]
 			: []),
 		'--chdir',
@@ -120,7 +117,8 @@ function commandShell(
 									'  if ! kill -0 "$relay" 2>/dev/null; then exit 1; fi',
 									'  sleep 0.01',
 									'done',
-									'if ((attempt == 100)); then echo "Registry relay failed to start" >&2; exit 1; fi'
+									'if ((attempt == 100)); then echo "Registry relay failed to start" >&2; exit 1; fi',
+									`mkdir -p "$CARGO_HOME" && printf %s ${shellWord(registryCargoConfig)} > "$CARGO_HOME/config.toml" || exit 1`
 								]
 							: []),
 						outputLimit

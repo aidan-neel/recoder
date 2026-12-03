@@ -7,9 +7,18 @@ const MAX_METADATA = 16 * 1024 * 1024;
 const MAX_ARTIFACT = 32 * 1024 * 1024;
 const REQUEST_TIMEOUT = 12_000;
 
-type Artifact = { package: string; version: string; sha256: string; bytes: Uint8Array };
+export type RegistryFamily = 'npm' | 'pypi' | 'cargo';
+
+type Artifact = {
+	package: string;
+	version: string;
+	sha256: string;
+	bytes: Uint8Array;
+	format?: 'gzip' | 'zip';
+};
 
 export interface RegistryEgressEvent {
+	registry?: RegistryFamily;
 	package?: string;
 	version?: string;
 	request: 'metadata' | 'artifact' | 'unsupported';
@@ -21,6 +30,8 @@ export interface RegistryEgressEvent {
 export interface RegistryEgressPolicy {
 	cutoff: string;
 	reviewedPackages: readonly string[];
+	reviewedByRegistry?: Partial<Record<RegistryFamily, readonly string[]>>;
+	deniedRegistries?: Partial<Record<RegistryFamily, string>>;
 	denyReason?: string;
 	origin: string;
 	auditMetadata(text: string): void;
@@ -47,9 +58,9 @@ function target(path: string) {
 	if (PACKAGE.test(name) && (!file || (version && VERSION.test(version)))) return { name, version };
 }
 
-class Denied extends Error {}
+export class Denied extends Error {}
 
-async function limited(response: Response, limit: number) {
+export async function limited(response: Response, limit: number) {
 	if (!response.ok || !response.body) throw new Denied('Registry response unavailable or redirected');
 
 	const reader = response.body.getReader();
