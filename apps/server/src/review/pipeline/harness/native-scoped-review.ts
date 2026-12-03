@@ -11,6 +11,7 @@ import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { withNativeOutputRetry } from './native-output.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
+import { checkNativeSandbox, NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
 import { scopedUnits } from './native-scopes.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
@@ -30,7 +31,8 @@ function stringAt(value: unknown, key: string): string | undefined {
 function nativeCaller(run: ReviewRun, config: ModelConfig, revision: NonNullable<ReviewRun['input']['revision']>) {
 	const agent = agentById(config.provider);
 
-	if (!agent?.nativeReview) throw new Error(`${config.model} does not support native review.`);
+	if (!agent?.nativeReview)
+		throw new Error(`${config.model} does not support native review. ${NATIVE_REVIEW_FALLBACK}`);
 
 	const invoke = async <T>(prompt: string, diff: string, parse: (text: string) => T): Promise<T> => {
 		const call: NativeReviewCall = {
@@ -70,12 +72,15 @@ export async function runScopedNativeReview(run: ReviewRun, specialist: boolean)
 	const { input, events } = run;
 	const { revision } = input;
 
-	if (!revision) throw new Error('Native review requires a local checkout of the head commit.');
+	if (!revision)
+		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
 
 	const config = configForOrchestrator();
 	const workerConfig = specialist ? configForSubagent() : config;
 	const lead = nativeCaller(run, config, revision);
 	const worker = nativeCaller(run, workerConfig, revision);
+
+	await checkNativeSandbox(run.controller.signal);
 
 	run.execReason = 'Repository commands are limited to an isolated read-only checkout.';
 	await understandChanges(run, true);

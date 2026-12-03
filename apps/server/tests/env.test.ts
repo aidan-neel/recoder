@@ -1,8 +1,13 @@
 import { expect, test } from 'bun:test';
-import { oauthClientId, reviewVariant } from '../src/env';
+import { oauthClientId, reviewerMode, reviewVariant } from '../src/env';
 import { restoreEnvAfterEach } from './helpers/env';
 
 restoreEnvAfterEach(['RECODER_REVIEW_VARIANT', 'RECODER_GITHUB_CLIENT_ID']);
+
+test('the reviewer defaults to native and accepts the explicit current pipeline fallback', () => {
+	expect(reviewerMode({})).toBe('native');
+	expect(reviewerMode({ RECODER_REVIEWER_MODE: 'current' })).toBe('current');
+});
 
 test('an unset or empty review variant runs the baseline', () => {
 	delete process.env.RECODER_REVIEW_VARIANT;

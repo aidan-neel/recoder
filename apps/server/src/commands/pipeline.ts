@@ -299,7 +299,7 @@ function cancelReason(signal: AbortSignal): string {
 	return signal.reason instanceof Error ? signal.reason.message : REVIEW_CANCELLED;
 }
 
-/** Every stage always runs, so an agent CLI that is signed out fails now, not after a long checkout. */
+/** Check only the CLIs the selected reviewer mode will use, before checkout. */
 async function assertAgentsSignedIn(): Promise<void> {
 	const signedOut = await signedOutAgent(stageConfigs());
 

@@ -40,3 +40,6 @@ isolateStorage();
 isolateGit();
 keepRealAgentsOut();
 failFast();
+
+/** Tests with synthetic model endpoints exercise the previous reviewer explicitly. */
+process.env.RECODER_REVIEWER_MODE ??= 'current';

@@ -201,6 +201,7 @@ Uninstalling a PostgreSQL release leaves the external database and its Secret un
 ## Runtime limits
 
 The supplied image supports remote OpenAI-compatible model endpoints and read-only reviews.
+Set `server.env.RECODER_REVIEWER_MODE=current` to use that pipeline; the default native reviewer requires a supported CLI and nested Bubblewrap namespaces.
 The chart sets `RECODER_EXEC=off`. Linux code execution needs bubblewrap and a runtime that allows its user and mount namespaces.
 The supplied image does not install bubblewrap, and the chart grants no privileged mode or extra capabilities.
 Sandboxed test execution, overlay mounts, local model servers, and distributed workers are unsupported by this chart.

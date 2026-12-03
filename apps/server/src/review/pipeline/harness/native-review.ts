@@ -10,6 +10,7 @@ import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
+import { checkNativeSandbox, NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
@@ -25,17 +26,22 @@ export async function runNativeReview(run: ReviewRun) {
 	const config = configForOrchestrator();
 	const revision = input.revision;
 	const signal = run.controller.signal;
-	const compact = env.RECODER_NATIVE_REVIEW_VARIANT === 'compact';
+	const compact = variant !== 'full';
 
 	const agent = agentById(config.provider);
 
 	if (!agent?.nativeReview) {
-		if (agent) throw new Error(`Native review is not supported by ${agent.name}. Choose a supported reviewer CLI.`);
+		const reason = agent
+			? `Native review is not supported by ${agent.name}.`
+			: 'Native review requires a supported reviewer CLI model.';
 
-		throw new Error('Native review requires a supported reviewer CLI model.');
+		throw new Error(`${reason} ${NATIVE_REVIEW_FALLBACK}`);
 	}
 
-	if (!revision) throw new Error('Native review requires a local checkout of the head commit.');
+	if (!revision)
+		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
+
+	await checkNativeSandbox(signal);
 
 	run.execReason = 'Repository commands are limited to an isolated read-only checkout.';
 	await understandChanges(run, true);

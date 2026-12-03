@@ -5,6 +5,24 @@ import type { NativeReviewCall } from '../../../agents/contract';
 
 const BWRAP = '/usr/bin/bwrap';
 
+export const NATIVE_REVIEW_FALLBACK = 'Set RECODER_REVIEWER_MODE=current to use the previous pipeline.';
+
+async function requireBubblewrap() {
+	if (process.platform !== 'linux' || !(await Bun.file(BWRAP).exists()))
+		throw new Error(`Native review requires Linux and Bubblewrap at ${BWRAP}. ${NATIVE_REVIEW_FALLBACK}`);
+}
+
+/** Probe before spending a model call; some container runtimes deny nesting despite having Bubblewrap installed. */
+export async function checkNativeSandbox(signal: AbortSignal) {
+	await requireBubblewrap();
+
+	const launch = [BWRAP, '--unshare-all', '--die-with-parent', ...SYSTEM];
+	const probe = Bun.spawn([...launch, ...launch, '/usr/bin/true'], { signal, stdout: 'ignore', stderr: 'ignore' });
+
+	if ((await probe.exited) !== 0 && !signal.aborted)
+		throw new Error(`Native review requires working nested Bubblewrap namespaces. ${NATIVE_REVIEW_FALLBACK}`);
+}
+
 const SYSTEM = [
 	'--ro-bind',
 	'/usr',
@@ -102,8 +120,7 @@ interface NativeSandboxOptions {
 }
 
 export async function openNativeSandbox(call: NativeReviewCall, options: NativeSandboxOptions) {
-	if (process.platform !== 'linux' || !(await Bun.file(BWRAP).exists()))
-		throw new Error('Native review requires Linux and Bubblewrap.');
+	await requireBubblewrap();
 
 	const root = await mkdtemp(join(tmpdir(), 'recoder-native-'));
 	const close = () => rm(root, { recursive: true, force: true });

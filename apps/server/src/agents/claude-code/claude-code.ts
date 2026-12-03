@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { supportedEffort, within, type AgentStatus, type ModelEntry, type ReasoningEffort } from '@recoder/shared';
+import { reviewerMode } from '../../env';
 import { LlmError } from '../../models/llm/errors';
 import type { ChatOptions } from '../../models/llm/types';
 import {
@@ -315,7 +316,7 @@ export class ClaudeCodeAgent extends CliAgent {
 			stderr: 'ignore',
 			env: {
 				...claudeCodeEnv(this.env),
-				...(this.env.RECODER_REVIEWER_MODE === 'native' && claudeSubscriptionAuth(this.env))
+				...(reviewerMode(this.env) === 'native' && claudeSubscriptionAuth(this.env))
 			}
 		});
 

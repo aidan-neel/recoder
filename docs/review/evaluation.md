@@ -175,14 +175,18 @@ in the exported session, not assertions from the model alone. This CLI build
 did not expose a dedicated local read tool in the probe; use its native shell
 for bounded file reads and searches.
 
-Set `RECODER_REVIEWER_MODE=native` to opt in on Linux with Bubblewrap and
-an authenticated Devin, Codex or Claude Code reviewer model. Unsupported CLIs
-fail explicitly. The default remains the current
-reviewer. Whole-PR native review uses one CLI session, without a Recoder MCP server or
-independent verification; self-checked findings are marked unverified.
-Set `RECODER_NATIVE_REVIEW_VARIANT=compact` with native mode to use a 12,000
-character hunk preview, a 4 KiB output cap per shell command, and instructions
-to batch targeted, short reads. Unshown hunks remain available in `/diff`.
+The default is tuned whole-PR native review. It needs Linux with working
+nested Bubblewrap namespaces and an authenticated Devin, Codex or Claude Code
+Review model. It uses one CLI session with no Recoder MCP, Specialist passes
+or independent verification; self-checked findings are marked unverified.
+If the harness or runtime is unsupported, the review fails explicitly. Set
+`RECODER_REVIEWER_MODE=current` to run the previous pipeline (including for the
+saved Current benchmark arm).
+
+The default native variant, `compact`, uses a 12,000-character hunk preview, a
+4 KiB output cap per shell command, and targeted reads. Unshown hunks remain
+available in `/diff`. Set `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the
+earlier noncompact whole-PR arm.
 
 For scoped experiments, use `RECODER_NATIVE_REVIEW_VARIANT=scoped` or
 `scoped-specialist`. Both group small changes and split larger files at hunk
