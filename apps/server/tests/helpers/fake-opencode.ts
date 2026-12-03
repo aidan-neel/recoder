@@ -108,18 +108,33 @@ async function answerLater(session, body, text) {
 async function chat(session, body, signal) {
 	const text = body.parts[0].text;
 	if (body.model.providerID === 'recoder-vllm') {
-		if (Object.values(body.tools).some(Boolean)) throw new Error('Unexpected enabled tool');
 		const provider = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider['recoder-vllm'];
 		const model = body.model.modelID;
 		if (!provider.models[model] || provider.npm !== '@ai-sdk/openai-compatible') throw new Error('Missing provider');
-		const result = await fetch(provider.options.baseURL + '/chat/completions', {
+		const tools = Object.keys(body.tools).filter((name) => body.tools[name]);
+		const messages = [{ role: 'user', content: text }];
+		const complete = async () => (await fetch(provider.options.baseURL + '/chat/completions', {
 			method: 'POST',
 			headers: { authorization: 'Bearer ' + provider.options.apiKey, 'content-type': 'application/json' },
-			body: JSON.stringify({ model, messages: [{ role: 'user', content: text }] }),
+			body: JSON.stringify({ model, messages, ...(tools.length && { tools }) }),
 			signal
-		});
-		const { choices, usage } = await result.json();
-		return { info: { tokens: { input: usage.prompt_tokens, output: usage.completion_tokens, reasoning: 0, cache: { read: 0, write: 0 } } }, parts: [{ type: 'text', text: choices[0].message.content }] };
+		})).json();
+		let result = await complete();
+		const first = result.choices[0].message;
+		if (first.tool_calls?.length) {
+			messages.push(first);
+			for (const { id, function: { name, arguments: args } } of first.tool_calls) {
+				if (!tools.includes(name)) throw new Error('Unexpected tool');
+				const outcome = await callTool(session, body, { tool: 'exec', args: JSON.parse(args) });
+				messages.push({ role: 'tool', tool_call_id: id, content: outcome.text });
+			}
+			const last = await complete();
+			result = {
+				choices: last.choices,
+				usage: { prompt_tokens: result.usage.prompt_tokens + last.usage.prompt_tokens, completion_tokens: result.usage.completion_tokens + last.usage.completion_tokens }
+			};
+		}
+		return { info: { tokens: { input: result.usage.prompt_tokens, output: result.usage.completion_tokens, reasoning: 0, cache: { read: 0, write: 0 } } }, parts: [{ type: 'text', text: result.choices[0].message.content }] };
 	}
 	if (scripts[session]) return answerLater(session, body, text);
 	if (text.startsWith('{"steps"')) return runAgent(session, body, (scripts[session] = JSON.parse(text)));

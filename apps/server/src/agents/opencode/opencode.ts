@@ -20,7 +20,14 @@ import { outOfUsage } from '../../models/out-of-usage';
 import { withUsageResources } from '../../models/usage-resources';
 import type { ChatOptions } from '../../models/llm/types';
 import { vllmOutputTokens } from '../../models/vllm/vllm-models';
-import type { AgentAdapter, AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
+import type {
+	AgentAdapter,
+	AgentModelSettings,
+	AgentRun,
+	AgentRunOptions,
+	AgentSetup,
+	NativeReviewCall
+} from '../contract';
 import { childEnv } from '../cli-process';
 import { openCodeDataDir } from './opencode-credentials';
 import { OAUTH_TIMEOUT_MS } from './api/types';
@@ -28,6 +35,7 @@ import { OpenCodeAgentRun, refusesStructuredOutput } from './opencode-agent-sess
 import { openCodeChat } from './opencode-chat';
 import { normalizeCatalog, normalizeModels, normalizeProviders, type CatalogProvider } from './opencode-catalog';
 import { OpenCodeError } from './opencode-error';
+import { nativeOpenCodeReview } from './opencode-native-review';
 import { OpenCodeServer, findOpenCode, probeVersion, type ServerRequest } from './opencode-server';
 
 export { normalizeModels, normalizeProviders } from './opencode-catalog';
@@ -221,15 +229,14 @@ export class OpenCodeAgent implements AgentAdapter {
 		return withFieldFallback(opts, opts.model, this.noStructuredOutput, refusesStructuredOutput, run);
 	}
 
-	async completeVllm(
+	private async withVllmProvider<T>(
 		target: Pick<ModelConfig, 'baseUrl' | 'apiKey' | 'model' | 'reasoningEffort' | 'contextWindow'>,
-		stage: 'reviewer' | 'judge',
-		opts: Pick<ChatOptions, 'messages' | 'jsonMode' | 'signal' | 'timeoutMs'>
-	): Promise<string> {
+		run: (agent: OpenCodeAgent, model: string) => Promise<T>
+	): Promise<T> {
 		const { baseUrl, apiKey, model, reasoningEffort, contextWindow } = target;
 		const provider = 'recoder-vllm';
 
-		const server = new OpenCodeServer({
+		const agent = new OpenCodeAgent({
 			...this.env,
 			OPENCODE_CONFIG_CONTENT: JSON.stringify({
 				provider: {
@@ -249,20 +256,47 @@ export class OpenCodeAgent implements AgentAdapter {
 			})
 		});
 
+		try {
+			return await withUsageResources(randomUUID(), () => run(agent, `${provider}/${model}`));
+		} catch (error) {
+			// eslint-disable-next-line preserve-caught-error -- the original error can contain endpoint credentials
+			throw new Error(providerErrorText(error, [apiKey]));
+		} finally {
+			agent.stop();
+		}
+	}
+
+	nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		return nativeOpenCodeReview(this.env, 'opencode', call, (options) => this.openRun(options), parse);
+	}
+
+	nativeVllmReview<T>(target: ModelConfig, call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		return this.withVllmProvider(target, (agent, model) =>
+			nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), parse, [
+				target.apiKey
+			])
+		);
+	}
+
+	async completeVllm(
+		target: Pick<ModelConfig, 'baseUrl' | 'apiKey' | 'model' | 'reasoningEffort' | 'contextWindow'>,
+		opts: Pick<ChatOptions, 'messages' | 'jsonMode' | 'signal' | 'timeoutMs'>
+	): Promise<string> {
+		const { apiKey, model, reasoningEffort } = target;
 		let usage: TokenUsage | null = null;
-		const meter = new BenchmarkSpend(this.env, model, model, () => usage, 'vllm', stage);
-		const metric = withTokenStage(stage === 'reviewer' ? stage : 'other', () => trackTokenCall(model, this.id));
+		const meter = new BenchmarkSpend(this.env, model, model, () => usage, 'vllm', 'judge');
+		const metric = withTokenStage('other', () => trackTokenCall(model, this.id));
 
 		try {
 			const reply = await meter.attempt(
 				opts.signal ?? new AbortController().signal,
 				(signal) =>
-					withUsageResources(randomUUID(), () =>
+					this.withVllmProvider(target, (agent, routed) =>
 						openCodeChat(
-							{ server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
+							{ server: agent.server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
 							{
 								...opts,
-								model: `${provider}/${model}`,
+								model: routed,
 								reasoningEffort,
 								signal,
 								onUsage(value) {
@@ -279,10 +313,8 @@ export class OpenCodeAgent implements AgentAdapter {
 			return reply;
 		} catch (error) {
 			metric.fail(error, [apiKey]);
-			// eslint-disable-next-line preserve-caught-error -- the original error can contain endpoint credentials
-			throw new Error(providerErrorText(error, [apiKey]));
+			throw error;
 		} finally {
-			server.stop();
 			if (usage) metric.usage(usage);
 			await metric.flush();
 		}

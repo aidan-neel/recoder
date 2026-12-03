@@ -15,7 +15,7 @@ import type { ReviewUnit } from '../units.js';
 import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
-import { nativePatch, nativePrompt, vllmNativePrompt } from './native-prompt.js';
+import { nativePatch, nativePrompt } from './native-prompt.js';
 import { checkNativeSandbox, NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { nativeRepros, verifyNativeRepro } from './native-verification.js';
@@ -46,17 +46,10 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const config = configForOrchestrator();
 	const revision = input.revision;
 	const signal = run.controller.signal;
-	const agent = agentById(config.provider);
+	const agent = config.vllm ? opencode : agentById(config.provider);
 
 	const review = config.vllm
-		? async <T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> =>
-				parse(
-					await opencode.completeVllm(config, 'reviewer', {
-						messages: [{ role: 'user', content: call.prompt }],
-						jsonMode: true,
-						signal: call.signal
-					})
-				)
+		? <T>(call: NativeReviewCall, parse: (text: string) => T) => opencode.nativeVllmReview(config, call, parse)
 		: agent?.nativeReview?.bind(agent);
 
 	if (!review) {
@@ -70,13 +63,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
 
-	if (!config.vllm || execution) await checkNativeSandbox(signal);
+	await checkNativeSandbox(signal);
 
-	run.execReason = execution
-		? null
-		: config.vllm
-			? 'vLLM reviews the supplied diff without shell tools.'
-			: 'Repository commands are limited to an isolated read-only checkout.';
+	run.execReason = execution ? null : 'Repository commands are limited to an isolated read-only checkout.';
 
 	events?.onLog?.(
 		run.execReason ??
@@ -92,26 +81,12 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	if (!patch.files.length) return completeReview(run, consolidate(run));
 
 	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
-	const vllm = config.vllm ? vllmNativePrompt(run, patch, lenses, execution, config.contextWindow) : null;
-
-	if (vllm?.omission) events?.onLog?.(vllm.omission);
 
 	const unit: ReviewUnit = {
 		id: 'native',
 		title: 'Native review',
-		reason: config.vllm
-			? 'OpenCode reviews the supplied numbered diff with tools disabled.'
-			: 'The reviewer CLI examines the changed hunks and checks its findings.',
-		scope: patch.files.flatMap((file) => {
-			const hunkIds = file.hunks.flatMap(({ id }) => {
-				if (!vllm || vllm.included.has(id)) return [id];
-				run.coverage.exclude(id, file.path, 'omitted to fit the vLLM context window');
-
-				return [];
-			});
-
-			return hunkIds.length || !vllm || vllm.includedFiles.has(file.path) ? [{ path: file.path, hunkIds }] : [];
-		}),
+		reason: 'The reviewer CLI examines the changed hunks and checks its findings.',
+		scope: patch.files.map((file) => ({ path: file.path, hunkIds: file.hunks.map(({ id }) => id) })),
 		lenses
 	};
 
@@ -136,7 +111,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			reasoningEffort: config.reasoningEffort,
 			checkout: revision.checkoutPath,
 			headSha: revision.headSha,
-			prompt: vllm?.prompt ?? nativePrompt(run, patch, lenses, compact, undefined, execution),
+			prompt: nativePrompt(run, patch, lenses, compact, undefined, execution),
 			diff: patch.diff,
 			signal,
 			outputLimit: compact ? 4096 : undefined,
@@ -147,7 +122,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			const parsed = parseReviewerOutput(raw);
 			const output = parsed ?? salvageReviewerOutput(raw);
 
-			if (!output) throw new Error(`${agent?.name ?? 'vLLM'} did not return a valid native review result.`);
+			if (!output) throw new Error(`${agent?.name ?? config.model} did not return a valid native review result.`);
 
 			return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
 		}
@@ -215,7 +190,5 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 	publishCoverage(run);
 
-	const result = completeReview(run, consolidate(run));
-
-	return vllm?.omission ? { ...result, summary: `${result.summary} ${vllm.omission}` } : result;
+	return completeReview(run, consolidate(run));
 }

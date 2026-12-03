@@ -56,7 +56,7 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 
 	const chat: JudgeChat = (system, user) => {
 		if (config.vllm)
-			return opencode.completeVllm(config, 'judge', {
+			return opencode.completeVllm(config, {
 				messages: [
 					{ role: 'system', content: system },
 					{ role: 'user', content: user }

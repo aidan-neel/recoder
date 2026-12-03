@@ -138,28 +138,41 @@ Install OpenCode and make `opencode` available on `PATH` (or set `RECODER_OPENCO
 On the machine running vLLM, start an OpenAI-compatible endpoint:
 
 ```sh
-vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --served-model-name local-review
+vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --served-model-name local-review \
+  --enable-auto-tool-choice --tool-call-parser hermes
 ```
 
-From the Recoder checkout, start `bun run dev`, sign in to the local Recoder app, and connect
-`http://127.0.0.1:8000/v1` in Settings → Agent. For an authenticated or LAN endpoint, use its URL
-and key there instead. In another terminal, use the same `RECODER_DATA_DIR` if you override it:
+Choose the tool-call parser for the served model. In your OpenCode configuration
+(`~/.config/opencode/opencode.json`), add the endpoint as an OpenAI-compatible provider:
+
+```json
+{
+  "provider": {
+    "local-vllm": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local vLLM",
+      "options": { "baseURL": "http://127.0.0.1:8000/v1" },
+      "models": { "local-review": { "name": "Qwen3 8B" } }
+    }
+  }
+}
+```
+
+From the Recoder checkout:
 
 ```sh
-model=$(bun run recoder models -p --search local-review |
-  jq -er '[.models[].id | select(startswith("vllm:") and endswith("/local-review"))] | if length == 1 then .[0] else error("select the vLLM model ID") end')
+bun run recoder models --search local-review
+model=opencode:local-vllm/local-review
 bun run recoder bench run --dataset real-pr-curated --only case-001 \
   --mode native --reviewer "$model" --judge "$model" --concurrency 1 --budget-cap 5 --yes
 ```
 
-In interactive benchmark setup, choose **vLLM via OpenCode** for the reviewer or judge. To use an
-independent judge, pass its model ID instead. OpenCode has no tools on this route. Recoder sends
-the highest-priority hunks that fit the model's context window and lists omissions in the report.
-The per-model context setting overrides the window returned by vLLM (`max_model_len`); if neither
-is set, Recoder uses its default context window. With execution enabled, Recoder can independently replay eligible non-security checks
-in the isolated sandbox; shell commands do not get the model endpoint credentials. Reports record
-endpoint and model identity and token counts. Full dollar rates are unavailable for runs with unpriced
-vLLM calls; the cap still applies to metered paid calls.
+In interactive benchmark setup, select **OpenCode** and then choose the model. Existing
+`vllm:<server>/<model>` IDs from Settings → Agent also route through OpenCode.
+To use an independent judge, pass its model ID instead. The reviewer can inspect the
+full diff and run functional checks through the isolated shell tool. Add `--network`
+for date-filtered dependency mirrors or `--no-exec` for read-only review. Endpoint keys
+are not available to the shell. Full dollar rates are unavailable for unpriced calls.
 
 ## MCP server
 

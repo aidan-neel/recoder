@@ -101,24 +101,20 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 			.filter((status) => agentReady(status) && (!native || agentById(status.id)?.nativeReview))
 			.map((status) => ({ value: status.id, label: status.name }));
 
-		if (
-			local.length &&
-			statuses.some((status) => status.id === 'opencode' && agentReady(status)) &&
-			(role === 'Judge' || (role === 'Reviewer' && mode === 'native'))
-		)
-			options.push({ value: 'vllm', label: 'vLLM via OpenCode' });
-
 		if (allowFollow) options.unshift({ value: '', label: 'Follow reviewer' });
 
 		const selected = await pick(`${role} harness`, options);
 
 		if (!selected) return undefined;
 
-		const models = selected === 'vllm' ? local : await agentById(selected)!.models(AbortSignal.timeout(15_000));
+		const models = await agentById(selected)!.models(AbortSignal.timeout(15_000));
+
+		const aliases =
+			selected === 'opencode' && (role === 'Judge' || (role === 'Reviewer' && mode === 'native')) ? local : [];
 
 		return pick(
 			`${role} model`,
-			models.map(({ id, label }) => ({ value: id, label, hint: id }))
+			[...models, ...aliases].map(({ id, label }) => ({ value: id, label, hint: id }))
 		);
 	};
 

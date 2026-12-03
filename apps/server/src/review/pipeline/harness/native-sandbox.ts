@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -152,23 +153,48 @@ const OFFLINE_ENV = {
 };
 
 export async function runNativeCheck(checkout: string, sha: string, command: string, signal: AbortSignal) {
-	const sandbox = await openNativeSandbox(
-		{ checkout, headSha: sha, model: '', prompt: '', diff: '', signal, execution: true },
-		{ binary: '/usr/bin/true', name: 'verifier', prepareHome: async () => {} }
-	);
+	const sandbox = await openNativeCommandSession({
+		checkout,
+		headSha: sha,
+		model: '',
+		prompt: '',
+		diff: '',
+		signal,
+		execution: true
+	});
 
 	try {
-		const proc = Bun.spawn(
-			[...sandbox.args.slice(0, -1), '/bin/bash', '-c', 'cd /notes/work && eval "$1"', 'recoder', command],
-			{ env: {}, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', signal }
-		);
-
-		observeReviewer(command, 'command');
-
-		return await processOutput(proc);
+		return await sandbox.run(command, signal, '/notes/work');
 	} finally {
 		await sandbox.close();
 	}
+}
+
+export async function openNativeCommandSession(call: NativeReviewCall) {
+	const observe = AsyncLocalStorage.bind(observeReviewer);
+
+	const sandbox = await openNativeSandbox(
+		{ ...call, outputLimit: call.outputLimit ?? 4096 },
+		{ binary: '/usr/bin/true', name: 'review', prepareHome: async () => {} }
+	);
+
+	return {
+		close: sandbox.close,
+		run(command: string, signal: AbortSignal, cwd: '/head' | '/notes/work' = '/head') {
+			signal.throwIfAborted();
+			observe(command, 'command');
+
+			return processOutput(
+				Bun.spawn([...sandbox.args.slice(0, -1), '/bin/bash', '-c', `cd ${cwd} && eval "$1"`, 'recoder', command], {
+					env: {},
+					stdin: 'ignore',
+					stdout: 'pipe',
+					stderr: 'pipe',
+					signal: AbortSignal.any([signal, AbortSignal.timeout(22_000)])
+				})
+			);
+		}
+	};
 }
 
 /** A tracked snapshot has no remotes, Git objects, local worktree files, or agent configuration. */

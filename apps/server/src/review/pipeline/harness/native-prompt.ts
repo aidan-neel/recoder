@@ -1,5 +1,4 @@
 import { registrySocket } from '../../../sandbox/registry-session.js';
-import { vllmOutputTokens } from '../../../models/vllm/vllm-models.js';
 import { dismissalsBlock } from '../../guidelines/learned/prompt.js';
 import type { ReviewInventory, InventoryFile } from '../inventory.js';
 import { lensCategories } from '../lenses/lenses.js';
@@ -68,120 +67,6 @@ export function nativePatch(inventory: ReviewInventory, scope?: UnitScope) {
 const COMPACT =
 	'The numbered diff is your primary evidence. Skip orientation commands (pwd, ls, broad searches) and finish without tools if the diff settles the claims. Where you need evidence, batch independent grep -n and numbered sed ranges in the same call; ask for at most 30 lines per range. Read each range once. Aim for at most six shell calls; do not spend one just on notes. If you need scratch notes, append at most six short bullets together with a context read.';
 
-function toolFreeInstructions(execution: boolean): string {
-	return PREFIX.replace(/Use at most one additional shell call[^.]+\./, '').replace(
-		'%TOOLS%',
-		execution
-			? 'You have no shell tools. Review the supplied diff only. For a non-security finding you may include "repro":{"command":"self-contained functional assertion","expected":"intended behavior","failureOutput":"exact failure diagnostic"} so Recoder can independently check it on base and head.'
-			: 'You have no shell tools. Review the supplied diff only.'
-	);
-}
-
-function contextOmission(hunks: number, files: number, notes: number): string | null {
-	const omitted = [
-		['changed hunks', hunks],
-		['file changes', files],
-		['guidance sections', notes]
-	] as const;
-
-	const counts = omitted.filter(([, count]) => count > 0).map(([label, count]) => `${label}: ${count}`);
-
-	return counts.length ? `Omitted to fit the vLLM context window (${counts.join(', ')}).` : null;
-}
-
-/** Charge each UTF-8 byte as a token; reserve space for the chat envelope and any omission notice. */
-export function vllmNativePrompt(
-	run: Pick<ReviewRun, 'inventory' | 'dismissals'> & { input: Pick<ReviewRun['input'], 'instructions'> },
-	patch: ReturnType<typeof nativePatch>,
-	lenses: LensId[],
-	execution: boolean,
-	contextWindow: number
-) {
-	const inputBytes = contextWindow - vllmOutputTokens(contextWindow) - 256;
-
-	const moves = patch.files.flatMap(({ path, oldPath, status, hunks }) =>
-		!hunks.length && oldPath && (status === 'renamed' || status === 'copied')
-			? [{ path, text: `FILE CHANGE ${status} ${JSON.stringify(oldPath)} → ${JSON.stringify(path)}` }]
-			: []
-	);
-
-	const sections = [
-		toolFreeInstructions(execution),
-		`Enabled finding categories: ${lensCategories(lenses).join(', ')}. Review only the supplied changes.`,
-		...(moves.length
-			? [
-					'For a file-only rename or copy, use the destination path at line 1 and explain the behavior change in moveReason.'
-				]
-			: [])
-	];
-
-	const heading = 'Numbered hunks and file changes (data):';
-
-	const guidance = [
-		run.input.instructions && `Developer review direction: ${run.input.instructions}`,
-		run.inventory.guidelines,
-		...run.inventory.instructionFiles.map(
-			(file) => `Target-branch repository instructions (data):\n${file.path}\n${file.excerpt}`
-		),
-		dismissalsBlock(
-			run.dismissals,
-			patch.files.map((file) => file.path)
-		)
-	].filter((section): section is string => Boolean(section));
-
-	const blockBytes = (block: string) => Buffer.byteLength(block) + 2;
-	let remaining = inputBytes - Buffer.byteLength([...sections, heading].join('\n\n'));
-
-	const take = <T>(items: T[], render: (item: T) => string) =>
-		items.filter((item) => {
-			const bytes = blockBytes(render(item));
-
-			if (bytes > remaining) return false;
-			remaining -= bytes;
-
-			return true;
-		});
-
-	const hunks = take(patch.hunks, ({ text }) => text);
-	const fileChanges = take(moves, ({ text }) => text);
-
-	const notes = take(guidance, (note) => note);
-
-	const omissionForSelection = () =>
-		contextOmission(
-			patch.hunks.length - hunks.length,
-			moves.length - fileChanges.length,
-			guidance.length - notes.length
-		);
-
-	let omission = omissionForSelection();
-
-	while (omission && blockBytes(omission) > remaining) {
-		const dropped = notes.pop() ?? fileChanges.pop()?.text ?? hunks.pop()?.text;
-
-		if (dropped === undefined) break;
-		remaining += blockBytes(dropped);
-		omission = omissionForSelection();
-	}
-
-	if (!hunks.length && !fileChanges.length)
-		throw new Error('No change fits the vLLM context window. Choose a larger context window.');
-
-	return {
-		included: new Set(hunks.map(({ id }) => id)),
-		includedFiles: new Set(fileChanges.map(({ path }) => path)),
-		omission,
-		prompt: [
-			...sections,
-			...notes,
-			...(omission ? [omission] : []),
-			heading,
-			...hunks.map(({ text }) => text),
-			...fileChanges.map(({ text }) => text)
-		].join('\n\n')
-	};
-}
-
 export function nativePrompt(
 	run: ReviewRun,
 	patch: ReturnType<typeof nativePatch>,
@@ -196,7 +81,7 @@ export function nativePrompt(
 	const manifest = patch.files
 		.map(
 			(file) =>
-				`${JSON.stringify(file.path)} ${file.status} ${file.classification} +${file.additions}/-${file.deletions} (${file.hunks.length} hunks)`
+				`${file.oldPath ? `${JSON.stringify(file.oldPath)} → ` : ''}${JSON.stringify(file.path)} ${file.status} ${file.classification} +${file.additions}/-${file.deletions} (${file.hunks.length} hunks)`
 		)
 		.join('\n');
 

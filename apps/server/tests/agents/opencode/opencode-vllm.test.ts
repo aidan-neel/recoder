@@ -1,14 +1,112 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenCodeAgent } from '../../../src/agents/opencode/opencode';
 import { benchmarkLedger } from '../../../src/eval/benchmark-ledger';
 import { benchmarkRollup } from '../../../src/eval/benchmark-rollup';
 import { withUsageResources } from '../../../src/models/usage-resources';
+import { checkNativeSandbox } from '../../../src/review/pipeline/harness/native-sandbox';
 import { fakeOpenCode } from '../../helpers/fake-opencode';
 
-test('OpenCode routes vLLM benchmark calls to the registered endpoint and records tokens without a price', async () => {
+const sandboxAvailable = await checkNativeSandbox(new AbortController().signal).then(
+	() => true,
+	() => false
+);
+
+test.skipIf(!sandboxAvailable)(
+	'a vLLM reviewer can execute in the OpenCode sandbox without endpoint secrets',
+	async () => {
+		const directory = await mkdtemp(join(tmpdir(), 'opencode-native-'));
+		const ledger = join(directory, 'spend.ndjson');
+		const responses: unknown[] = [];
+		const usage = { prompt_tokens: 11, completion_tokens: 5 };
+
+		const endpoint = Bun.serve({
+			hostname: '127.0.0.1',
+			port: 0,
+			async fetch(request) {
+				const { tools, messages } = await request.json();
+
+				if (messages.length === 1) {
+					const tool = tools.find((name: string) => name.endsWith('_exec'));
+
+					const command =
+						'test -z "${OPENCODE_CONFIG_CONTENT:-}" && test ! -e /head/.git && cd /notes/work && printf ok > probe && cat src.txt probe /diff';
+
+					return Response.json({
+						usage,
+						choices: [
+							{
+								message: {
+									role: 'assistant',
+									tool_calls: [
+										{ id: '1', type: 'function', function: { name: tool, arguments: JSON.stringify({ command }) } }
+									]
+								}
+							}
+						]
+					});
+				}
+
+				responses.push(messages.at(-1)?.content);
+
+				return Response.json({ usage, choices: [{ message: { content: '{"findings":[]}' } }] });
+			}
+		});
+
+		try {
+			const git = (...args: string[]) => {
+				const result = Bun.spawnSync(['git', '-C', directory, ...args]);
+
+				if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+
+				return result.stdout.toString().trim();
+			};
+
+			git('init');
+			await writeFile(join(directory, 'src.txt'), 'tracked ');
+			git('add', 'src.txt');
+			git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture');
+
+			const agent = new OpenCodeAgent({
+				...(await fakeOpenCode()),
+				RECODER_BENCHMARK_LEDGER_PATH: ledger,
+				RECODER_BENCHMARK_LEDGER_RUN: 'bench/example'
+			});
+
+			const model = 'org/local';
+
+			const result = await agent.nativeVllmReview(
+				{ model, baseUrl: endpoint.url.origin, apiKey: 'fixture-key', contextWindow: 32768 },
+				{
+					model,
+					checkout: directory,
+					headSha: git('rev-parse', 'HEAD'),
+					prompt: 'blind review',
+					diff: ' diff',
+					signal: new AbortController().signal,
+					execution: true
+				},
+				JSON.parse
+			);
+
+			expect(result).toEqual({ findings: [] });
+			expect(responses).toEqual(['Exit 0\ntracked ok diff']);
+			expect(await Bun.file(join(directory, 'probe')).exists()).toBe(false);
+
+			expect(await benchmarkLedger(ledger, new Set(['bench/example']))).toMatchObject({
+				review: { calls: 1, input: 22, output: 10 },
+				unpricedCalls: 1
+			});
+		} finally {
+			await endpoint.stop(true);
+			await rm(directory, { recursive: true, force: true });
+		}
+	}
+);
+
+test('OpenCode routes vLLM judging to the registered endpoint and records tokens without a price', async () => {
 	const directory = await mkdtemp(join(tmpdir(), 'opencode-vllm-'));
 	const ledger = join(directory, 'spend.ndjson');
 	const requests: unknown[] = [];
@@ -42,19 +140,17 @@ test('OpenCode routes vLLM benchmark calls to the registered endpoint and record
 
 		const opts = { messages: [{ role: 'user' as const, content: 'blind numbered diff' }], jsonMode: true };
 
-		expect(JSON.parse(await agent.completeVllm(target, 'reviewer', opts))).toEqual({ findings: [] });
-		await agent.completeVllm(target, 'judge', opts);
+		expect(JSON.parse(await agent.completeVllm(target, opts))).toEqual({ findings: [] });
 
-		expect(requests).toEqual(
-			Array(2).fill(['/v1/chat/completions', 'Bearer fixture-key', { model: 'org/local', messages: opts.messages }])
-		);
+		expect(requests).toEqual([
+			['/v1/chat/completions', 'Bearer fixture-key', { model: 'org/local', messages: opts.messages }]
+		]);
 
 		const usage = await benchmarkLedger(ledger, new Set(['bench/example']));
 
 		expect(usage).toMatchObject({
-			review: { calls: 1, input: 11, output: 5 },
 			judge: { calls: 1, input: 11, output: 5 },
-			unpricedCalls: 2,
+			unpricedCalls: 1,
 			reservationChargesUsd: 0
 		});
 
@@ -90,8 +186,8 @@ test('OpenCode routes vLLM benchmark calls to the registered endpoint and record
 
 		expect(rollup.usage?.perPr).toMatchObject({
 			usd: null,
-			input: 22,
-			output: 10
+			input: 11,
+			output: 5
 		});
 	} finally {
 		await endpoint.stop(true);
@@ -119,7 +215,6 @@ test('vLLM deletes its cache session before stopping OpenCode even inside an out
 		await withUsageResources('outer-vllm-review', () =>
 			agent.completeVllm(
 				{ baseUrl: endpoint.url.origin, apiKey: '', model: 'test', contextWindow: 32768 },
-				'reviewer',
 				{
 					messages: [{ role: 'user', content: 'review' }]
 				}
