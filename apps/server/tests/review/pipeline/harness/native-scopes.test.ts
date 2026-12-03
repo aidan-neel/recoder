@@ -38,7 +38,7 @@ test('vLLM keeps a hunk that only fits without optional guidance', () => {
 	const patch = nativePatch(inventory);
 	const run = { inventory, input: { instructions: undefined }, dismissals: [] };
 	const unbounded = vllmNativePrompt(run, patch, [], false, 32768);
-	const contextWindow = 4 * Math.ceil((Buffer.byteLength(unbounded.prompt) + 272) / 3);
+	const contextWindow = 4 * Math.ceil((Buffer.byteLength(unbounded.prompt) + 256 + 120) / 3);
 
 	inventory.guidelines = 'Optional guideline. '.repeat(20);
 
@@ -48,6 +48,22 @@ test('vLLM keeps a hunk that only fits without optional guidance', () => {
 	expect(omission).toContain('guidance sections: 1');
 	expect(prompt).toContain(omission!);
 	expect(prompt).not.toContain(inventory.guidelines);
+});
+
+test('vLLM fits the omission notice inside the input budget', () => {
+	const inventory = buildInventory(file('src/index.ts', [3500]) + '\n');
+	const patch = nativePatch(inventory);
+	const run = { inventory, input: {}, dismissals: [] };
+	const unbounded = vllmNativePrompt(run, patch, [], false, 32768);
+	const contextWindow = 4 * Math.ceil((Buffer.byteLength(unbounded.prompt) + 256 + 120) / 3);
+
+	inventory.guidelines = 'a'.repeat(100);
+	inventory.instructionFiles.push({ path: 'AGENTS.md', excerpt: 'b'.repeat(500), truncated: false });
+
+	const { omission, prompt } = vllmNativePrompt(run, patch, [], false, contextWindow);
+
+	expect(omission).not.toBeNull();
+	expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual((contextWindow / 4) * 3 - 256);
 });
 
 test('vLLM reviews paths in a pure rename or copy without requiring text hunks', () => {

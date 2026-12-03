@@ -77,6 +77,18 @@ function toolFreeInstructions(execution: boolean): string {
 	);
 }
 
+function contextOmission(hunks: number, files: number, notes: number): string | null {
+	const omitted = [
+		['changed hunks', hunks],
+		['file changes', files],
+		['guidance sections', notes]
+	] as const;
+
+	const counts = omitted.filter(([, count]) => count > 0).map(([label, count]) => `${label}: ${count}`);
+
+	return counts.length ? `Omitted to fit the vLLM context window (${counts.join(', ')}).` : null;
+}
+
 /** Charge each UTF-8 byte as a token; reserve space for the chat envelope and any omission notice. */
 export function vllmNativePrompt(
 	run: Pick<ReviewRun, 'inventory' | 'dismissals'> & { input: Pick<ReviewRun['input'], 'instructions'> },
@@ -117,11 +129,21 @@ export function vllmNativePrompt(
 		)
 	].filter((section): section is string => Boolean(section));
 
+	const blockBytes = (block: string) => Buffer.byteLength(block) + 2;
 	let remaining = inputBytes - Buffer.byteLength([...sections, heading].join('\n\n'));
+
+	const fullBytes = [...patch.hunks.map(({ text }) => text), ...moves.map(({ text }) => text), ...guidance].reduce(
+		(total, text) => total + blockBytes(text),
+		0
+	);
+
+	const maxOmission = contextOmission(patch.hunks.length, moves.length, guidance.length);
+
+	if (fullBytes > remaining && maxOmission) remaining -= blockBytes(maxOmission);
 
 	const take = <T>(items: T[], render: (item: T) => string) =>
 		items.filter((item) => {
-			const bytes = Buffer.byteLength(render(item)) + 2;
+			const bytes = blockBytes(render(item));
 
 			if (bytes > remaining) return false;
 			remaining -= bytes;
@@ -137,14 +159,11 @@ export function vllmNativePrompt(
 
 	const notes = take(guidance, (note) => note);
 
-	const omitted = [
-		['changed hunks', patch.hunks.length - hunks.length],
-		['file changes', moves.length - fileChanges.length],
-		['guidance sections', guidance.length - notes.length]
-	] as const;
-
-	const counts = omitted.filter(([, count]) => count > 0).map(([label, count]) => `${label}: ${count}`);
-	const omission = counts.length ? `Omitted to fit the vLLM context window (${counts.join(', ')}).` : null;
+	const omission = contextOmission(
+		patch.hunks.length - hunks.length,
+		moves.length - fileChanges.length,
+		guidance.length - notes.length
+	);
 
 	return {
 		included: new Set(hunks.map(({ id }) => id)),
