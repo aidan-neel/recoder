@@ -9,8 +9,13 @@ import {
 
 export type RegistryFetch = (url: string, init: RequestInit) => Promise<Response>;
 
-export async function fetchBytes(get: RegistryFetch, url: string, artifact = false) {
-	const response = await get(url, { redirect: 'error', signal: AbortSignal.timeout(12_000) });
+export async function fetchBytes(
+	get: RegistryFetch,
+	url: string,
+	artifact = false,
+	signal = AbortSignal.timeout(12_000)
+) {
+	const response = await get(url, { redirect: 'error', signal });
 
 	return limited(response, (artifact ? 32 : 16) * 1024 * 1024);
 }
@@ -25,12 +30,13 @@ interface MirrorRequest {
 	name?: string;
 	version?: string;
 	kind: 'metadata' | 'artifact';
+	blocked?: boolean;
 	lookup: () => Promise<MirrorResponse>;
 }
 
 type MirrorResponse =
 	| { text: string; contentType: string }
-	| { bytes: Uint8Array; digest: string; format: 'zip' | 'gzip'; version: string };
+	| { bytes: Uint8Array; digest?: string; format: 'zip' | 'gzip'; version: string };
 
 export async function mirrorResponse(
 	policy: RegistryEgressPolicy,
@@ -53,7 +59,7 @@ export async function mirrorResponse(
 		if (denied) throw new Denied(denied);
 
 		try {
-			policy.auditMetadata(decodeURIComponent(request.pathname));
+			policy.auditMetadata(JSON.stringify([decodeURIComponent(request.pathname), route.name, route.version]));
 		} catch {
 			throw new Denied('Audit rejected request metadata');
 		}
@@ -61,7 +67,7 @@ export async function mirrorResponse(
 		event.package = route.name;
 		event.version = route.version;
 
-		if (route.name && policy.reviewedByRegistry?.[registry]?.includes(route.name))
+		if (route.blocked || (route.name && policy.reviewedByRegistry?.[registry]?.includes(route.name)))
 			throw new Denied('Reviewed package is blocked');
 
 		const result = await route.lookup();
@@ -70,7 +76,7 @@ export async function mirrorResponse(
 			event.version = result.version;
 			event.sha256 = createHash('sha256').update(result.bytes).digest('hex');
 
-			if (event.sha256 !== result.digest) throw new Denied('Archive integrity mismatch');
+			if (result.digest !== undefined && event.sha256 !== result.digest) throw new Denied('Archive integrity mismatch');
 
 			try {
 				await policy.auditArtifact({

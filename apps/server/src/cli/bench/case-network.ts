@@ -5,6 +5,7 @@ import { git } from '../../eval/real-pr-git.js';
 import { readRealPrManifest, type RealPrCase } from '../../eval/real-pr-manifest.js';
 import { withRegistry } from '../../sandbox/registry-session.js';
 import type { RegistryEgressEvent } from '../../sandbox/registry-egress.js';
+import { goPackageBase } from '../../sandbox/registry-go.js';
 import { pythonPackageName } from '../../sandbox/registry-pypi.js';
 import { auditRegistryArchive } from './registry-archive-audit.js';
 
@@ -67,15 +68,17 @@ function pythonName(file: string, text: string): string | undefined {
 export function otherPackageNames(repo: string) {
 	const pypi = new Set<string>();
 	const cargo = new Set<string>();
-	const denied: { pypi?: string; cargo?: string } = {};
+	const go = new Set<string>();
+	const denied: { pypi?: string; cargo?: string; go?: string } = {};
 
 	for (const tree of ['refs/heads/main', 'refs/pull/1/head']) {
 		const pythonProjects = new Map<string, { setup: boolean; name: boolean }>();
 
 		for (const blob of git(repo, ['ls-tree', '-rz', tree]).split('\0')) {
-			const match = /^(\d+) blob ([a-f0-9]+)\t((?:[\s\S]*\/)?)(Cargo\.toml|pyproject\.toml|setup\.cfg|setup\.py)$/.exec(
-				blob
-			);
+			const match =
+				/^(\d+) blob ([a-f0-9]+)\t((?:[\s\S]*\/)?)(Cargo\.toml|go\.mod|pyproject\.toml|setup\.cfg|setup\.py)$/.exec(
+					blob
+				);
 
 			if (!match) continue;
 
@@ -90,7 +93,15 @@ export function otherPackageNames(repo: string) {
 				} else {
 					const text = git(repo, ['cat-file', 'blob', sha!]).replace(/^\uFEFF/, '');
 
-					if (file === 'Cargo.toml') {
+					if (file === 'go.mod') {
+						const token = /^\s*module[ \t]+("(?:[^"\\]|\\.)+"|[^ \t\r\n]+)[ \t]*(?:\/\/[^\r\n]*)?$/m.exec(text)?.[1];
+						const name = token?.startsWith('"') ? JSON.parse(token) : token;
+
+						if (typeof name !== 'string' || !/^[a-zA-Z0-9_~./-]+$/.test(name))
+							throw new Error('Unknown Go module path');
+
+						go.add(goPackageBase(name));
+					} else if (file === 'Cargo.toml') {
 						const manifest = Bun.TOML.parse(text) as { package?: { name?: string }; workspace?: unknown };
 						const name = manifest.package?.name;
 
@@ -107,17 +118,18 @@ export function otherPackageNames(repo: string) {
 				}
 			} catch {
 				if (file === 'Cargo.toml') denied.cargo = 'Cannot identify reviewed crates: unreadable Cargo.toml';
+				else if (file === 'go.mod') denied.go = 'Cannot identify reviewed Go modules: unreadable go.mod';
 				else denied.pypi = 'Cannot identify reviewed Python packages: unreadable project metadata';
 			}
 
-			if (file !== 'Cargo.toml') pythonProjects.set(dir, project);
+			if (file !== 'Cargo.toml' && file !== 'go.mod') pythonProjects.set(dir, project);
 		}
 
 		if ([...pythonProjects.values()].some(({ setup, name }) => setup && !name))
 			denied.pypi = 'Cannot identify reviewed Python packages: no static project name';
 	}
 
-	return { reviewedByRegistry: { pypi: [...pypi], cargo: [...cargo] }, deniedRegistries: denied };
+	return { reviewedByRegistry: { pypi: [...pypi], cargo: [...cargo], go: [...go] }, deniedRegistries: denied };
 }
 
 function checkMarkers(entry: RealPrCase) {
@@ -146,12 +158,15 @@ export async function withCaseNetwork<T>(
 	const audit = checkMarkers(entry);
 	const forge = join(dataset, 'forges', `${id}.git`);
 	const { reviewedPackages, unreadable } = packageNames(forge);
+	const packages = otherPackageNames(forge);
+
+	packages.reviewedByRegistry.go.push(goPackageBase(`github.com/${entry.source.repo}`));
 
 	return withRegistry(
 		{
 			cutoff: entry.headCommittedAt,
 			reviewedPackages,
-			...otherPackageNames(forge),
+			...packages,
 			...(unreadable && { denyReason: 'Cannot identify reviewed packages: unreadable package.json' }),
 			auditMetadata: audit,
 			async auditArtifact({ bytes, format }) {

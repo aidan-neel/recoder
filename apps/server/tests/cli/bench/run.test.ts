@@ -83,17 +83,23 @@ test('registry policy keeps renamed crates and Python packages blocked on both s
 
 	await writeFile(join(root, 'Cargo.toml'), '[package]\nname = "old-crate"\n');
 	await writeFile(join(root, 'pyproject.toml'), '[project]\nname = "Old_Package"\n');
+	await writeFile(join(root, 'go.mod'), 'module "example.org/old/v2" // fixture\n');
 	git(root, ['add', '-A']);
 	git(root, commit);
 	git(root, ['switch', '-c', 'review-head']);
 	await writeFile(join(root, 'Cargo.toml'), '[package]\nname = "new-crate"\n');
 	await writeFile(join(root, 'pyproject.toml'), '[project]\nname = "New.Package"\n');
+	await writeFile(join(root, 'go.mod'), 'module example.org/New/v3\n');
 	git(root, ['add', '-A']);
 	git(root, commit);
 	git(root, ['update-ref', 'refs/pull/1/head', 'HEAD']);
 
 	expect(otherPackageNames(root)).toEqual({
-		reviewedByRegistry: { pypi: ['old-package', 'new-package'], cargo: ['old-crate', 'new-crate'] },
+		reviewedByRegistry: {
+			pypi: ['old-package', 'new-package'],
+			cargo: ['old-crate', 'new-crate'],
+			go: ['example.org/old', 'example.org/new']
+		},
 		deniedRegistries: {}
 	});
 });

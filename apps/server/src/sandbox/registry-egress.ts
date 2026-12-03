@@ -7,7 +7,7 @@ const MAX_METADATA = 16 * 1024 * 1024;
 const MAX_ARTIFACT = 32 * 1024 * 1024;
 const REQUEST_TIMEOUT = 12_000;
 
-export type RegistryFamily = 'npm' | 'pypi' | 'cargo';
+export type RegistryFamily = 'npm' | 'pypi' | 'cargo' | 'go';
 
 type Artifact = {
 	package: string;

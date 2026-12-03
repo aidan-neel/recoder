@@ -111,10 +111,13 @@ recoder bench run --resume /path/to/run-directory --yes
 ```
 
 Whole-PR native runs default to offline functional tests and verification; pass `--no-exec` for the read-only baseline. Case details show the verification steps.
-Pass `--network` for the experimental npm, PyPI and crates.io mirrors on Linux with `socat`. It requires the original head date in the private
+Pass `--network` for the experimental npm, PyPI, crates.io and pinned Go module mirrors on Linux with `socat`. It requires the original head date in the private
 manifest, denies the reviewed packages on both snapshots, and verifies downloaded archive integrity and private leak markers
 before serving a file. PyPI wheels and ZIPs also require `/usr/bin/unzip` for auditing. Projects with dynamic Python package names
-or unreadable manifests may be denied access when the reviewed package cannot be identified safely. Other registries and the general web remain unavailable. Read each case's `egress.ndjson` for decisions
+or unreadable manifests may be denied access when the reviewed package cannot be identified safely. Pinned Go modules require
+a matching Go Index event by the cutoff; if the bounded lookup cannot prove availability, the mirror denies the version.
+Go uses existing `go.sum` checksums when present; direct repository access, automatic toolchain downloads, unpinned version
+discovery, and the public checksum database are not exposed. Other registries and the general web remain unavailable. Read each case's `egress.ndjson` for decisions
 and archive digests; the dashboard shows counts and recent decisions.
 The CLI shows the run directory in dashboard help and the `report.json` path when it stops. With `-p`, the final result includes the full summary, `report`, `complete`, and a `resume` command if any cases remain. Add `--compare /path/to/previous/report.json` for a compact comparison or `--verbose` for the full rollup. Keep the dataset and run directories private; reports contain judge labels.
 
