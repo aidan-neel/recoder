@@ -4,6 +4,7 @@ import { EXIT } from '../exit.js';
 import { abortOnSignal } from '../signals/abort-on-signal.js';
 import { writeStderrLine } from '../output/streams.js';
 import type { ReviewReport } from '../report/report.js';
+import { bootHeadless } from '../run/boot.js';
 import { caseLookupDetector, type LookupReason } from './case-lookups.js';
 import { withCaseNetwork } from './case-network.js';
 import { benchReviewOptions } from './run-identity.js';
@@ -80,6 +81,8 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 		await savePrivateJson(reviewFile, review);
 		event('Review saved', review.findings.length);
 	} else if (phase === 'score') {
+		bootHeadless();
+
 		const fileLookup = Bun.file(lookupFile);
 
 		const recorded: LookupReason | { lookup?: LookupReason; suspectedLookup?: LookupReason } | null =

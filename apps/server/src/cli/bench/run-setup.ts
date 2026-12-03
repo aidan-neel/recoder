@@ -2,8 +2,11 @@ import { join } from 'node:path';
 import { agentReady } from '@recoder/shared';
 import { agentById, agentForModel, agentStatuses } from '../../agents/registry.js';
 import { readLabels, readTaskSet } from '../../eval/task-set.js';
+import { providerSwitches } from '../../models/provider-switches.js';
+import { vllmEntries } from '../../models/vllm/vllm-models.js';
 import { CliError, EXIT, notReadyError, usageError } from '../exit.js';
 import { writeStderrLine } from '../output/streams.js';
+import { bootHeadless } from '../run/boot.js';
 import { confirmPrompt } from '../terminal/prompt/confirm.js';
 import { ask, canPrompt } from '../terminal/prompt/prompt.js';
 import { selectPrompt, type SelectOption } from '../terminal/prompt/select.js';
@@ -43,6 +46,8 @@ function caseIds(dataset: DatasetSummary, subset: BenchConfig['subset'], only?: 
 }
 
 export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?: BenchState) {
+	bootHeadless();
+
 	const interactive = !args.yes && terminal.out.isInteractive && canPrompt(terminal);
 
 	const pick = async <T>(message: string, options: readonly SelectOption<T>[]) => {
@@ -90,9 +95,18 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 			: 'native');
 
 	const selectModel = async (role: string, native: boolean, allowFollow = false) => {
+		const local = providerSwitches().onlyPickable(vllmEntries().filter(({ unavailable }) => !unavailable));
+
 		const options = statuses
 			.filter((status) => agentReady(status) && (!native || agentById(status.id)?.nativeReview))
 			.map((status) => ({ value: status.id, label: status.name }));
+
+		if (
+			local.length &&
+			statuses.some((status) => status.id === 'opencode' && agentReady(status)) &&
+			(role === 'Judge' || (role === 'Reviewer' && mode === 'native'))
+		)
+			options.push({ value: 'vllm', label: 'vLLM via OpenCode' });
 
 		if (allowFollow) options.unshift({ value: '', label: 'Follow reviewer' });
 
@@ -100,8 +114,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 
 		if (!selected) return undefined;
 
-		const adapter = agentById(selected)!;
-		const models = await adapter.models(AbortSignal.timeout(15_000));
+		const models = selected === 'vllm' ? local : await agentById(selected)!.models(AbortSignal.timeout(15_000));
 
 		return pick(
 			`${role} model`,
@@ -197,6 +210,21 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 		['Judge', config.judge, false]
 	] as const) {
 		if (!model) continue;
+
+		if (model.startsWith('vllm:')) {
+			if (!statuses.some((status) => status.id === 'opencode' && agentReady(status)))
+				throw notReadyError('Install OpenCode before using a vLLM endpoint in the benchmark.');
+			if (role !== 'Judge' && (role !== 'Reviewer' || mode !== 'native'))
+				throw usageError('A vLLM reviewer requires whole-PR native mode.');
+			if (
+				!providerSwitches()
+					.onlySwitchedOn(vllmEntries())
+					.some(({ id, unavailable }) => id === model && !unavailable)
+			)
+				throw notReadyError(`Model ${model} needs a connected vLLM endpoint serving that model.`);
+
+			continue;
+		}
 
 		const adapter = agentForModel(model)?.agent;
 		const status = statuses.find(({ id }) => id === adapter?.id);

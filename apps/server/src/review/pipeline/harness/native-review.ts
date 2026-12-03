@@ -1,4 +1,6 @@
 import { findingKind } from '@recoder/shared';
+import { opencode } from '../../../agents/opencode/opencode.js';
+import type { NativeReviewCall } from '../../../agents/contract.js';
 import { agentById } from '../../../agents/registry.js';
 import { env } from '../../../env.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
@@ -46,7 +48,18 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const signal = run.controller.signal;
 	const agent = agentById(config.provider);
 
-	if (!agent?.nativeReview) {
+	const review = config.vllm
+		? async <T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> =>
+				parse(
+					await opencode.completeVllm(config, 'reviewer', {
+						messages: [{ role: 'user', content: call.prompt }],
+						jsonMode: true,
+						signal: call.signal
+					})
+				)
+		: agent?.nativeReview?.bind(agent);
+
+	if (!review) {
 		const reason = agent
 			? `Native review is not supported by ${agent.name}.`
 			: 'Native review requires a supported reviewer CLI model.';
@@ -57,9 +70,13 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
 
-	await checkNativeSandbox(signal);
+	if (!config.vllm || execution) await checkNativeSandbox(signal);
 
-	run.execReason = execution ? null : 'Repository commands are limited to an isolated read-only checkout.';
+	run.execReason = execution
+		? null
+		: config.vllm
+			? 'vLLM reviews the supplied diff without shell tools.'
+			: 'Repository commands are limited to an isolated read-only checkout.';
 
 	events?.onLog?.(
 		run.execReason ??
@@ -79,7 +96,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const unit: ReviewUnit = {
 		id: 'native',
 		title: 'Native review',
-		reason: 'The reviewer CLI examines the changed hunks and checks its findings.',
+		reason: config.vllm
+			? 'OpenCode reviews the supplied numbered diff with tools disabled.'
+			: 'The reviewer CLI examines the changed hunks and checks its findings.',
 		scope: patch.files.map((file) => ({ path: file.path, hunkIds: file.hunks.map((hunk) => hunk.id) })),
 		lenses
 	};
@@ -99,13 +118,13 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	run.budget.spend();
 	publishBudget(run);
 
-	const { output, repros } = await agent.nativeReview(
+	const { output, repros } = await review(
 		{
 			model: config.model,
 			reasoningEffort: config.reasoningEffort,
 			checkout: revision.checkoutPath,
 			headSha: revision.headSha,
-			prompt: nativePrompt(run, patch, lenses, compact, undefined, execution),
+			prompt: nativePrompt(run, patch, lenses, compact, undefined, execution, !config.vllm),
 			diff: patch.diff,
 			signal,
 			outputLimit: compact ? 4096 : undefined,
@@ -116,7 +135,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			const parsed = parseReviewerOutput(raw);
 			const output = parsed ?? salvageReviewerOutput(raw);
 
-			if (!output) throw new Error(`${agent.name} did not return a valid native review result.`);
+			if (!output) throw new Error(`${agent?.name ?? 'vLLM'} did not return a valid native review result.`);
 
 			return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
 		}

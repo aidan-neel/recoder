@@ -17,14 +17,15 @@ export interface BenchmarkUsage {
 	failedAttempts: ModelUsageTotals;
 	reservationChargesUsd: number;
 	unknownCalls: number;
+	unpricedCalls?: number;
 	openCalls: number;
 }
 
 const rate = (value: number, denominator: number) => (denominator ? value / denominator : null);
 
-function unitUsage(usage: ModelUsageTotals, denominator: number) {
+function unitUsage(usage: ModelUsageTotals, denominator: number, unpriced?: number) {
 	return {
-		usd: rate(usage.catalogUsd, denominator),
+		usd: unpriced ? null : rate(usage.catalogUsd, denominator),
 		input: rate(usage.input, denominator),
 		cached: rate(usage.cached, denominator),
 		output: rate(usage.output, denominator)
@@ -124,8 +125,8 @@ export function benchmarkRollup(prs: readonly PrResult[], usage?: BenchmarkUsage
 			usage: {
 				...usage,
 				complete: usage.unknownCalls === 0 && usage.openCalls === 0,
-				perPr: unitUsage(usage.all, attempted),
-				perBug: unitUsage(usage.all, confirmedBugs),
+				perPr: unitUsage(usage.all, attempted, usage.unpricedCalls),
+				perBug: unitUsage(usage.all, confirmedBugs, usage.unpricedCalls),
 				measuredUsd: usage.all.catalogUsd - usage.reservationChargesUsd,
 				measuredUsdPerPr: rate(usage.all.catalogUsd - usage.reservationChargesUsd, attempted),
 				measuredUsdPerBug: rate(usage.all.catalogUsd - usage.reservationChargesUsd, confirmedBugs)

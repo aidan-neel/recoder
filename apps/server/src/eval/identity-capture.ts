@@ -116,6 +116,7 @@ export function judgeIdentity(judge: JudgeModel): RunIdentity['judge'] {
 	return {
 		model: judge.model,
 		provider: judge.provider,
+		...(judge.endpoint && { endpoint: judge.endpoint }),
 		effort: judge.effort ?? 'default',
 		version: JUDGE_VERSION,
 		seed: JUDGE_SEED

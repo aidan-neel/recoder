@@ -7,8 +7,13 @@ import type {
 	AgentStatus,
 	ModelEntry,
 	ModelFailure,
-	ReasoningEffort
+	ReasoningEffort,
+	TokenUsage
 } from '@recoder/shared';
+import { BenchmarkSpend } from '../benchmark-spend';
+import { providerErrorText } from '../../models/error-text';
+import { trackTokenCall, withTokenStage } from '../../models/metrics';
+import type { ModelConfig } from '../../models/models';
 import { LlmError, UsageLimitError } from '../../models/llm/errors';
 import { withFieldFallback } from '../../models/llm/request-fields';
 import { outOfUsage } from '../../models/out-of-usage';
@@ -212,6 +217,71 @@ export class OpenCodeAgent implements AgentAdapter {
 		const run = () => openCodeChat(host, this.noStructuredOutput.has(opts.model) ? plainJson(opts) : opts, onToken);
 
 		return withFieldFallback(opts, opts.model, this.noStructuredOutput, refusesStructuredOutput, run);
+	}
+
+	async completeVllm(
+		target: Pick<ModelConfig, 'baseUrl' | 'apiKey' | 'model' | 'reasoningEffort' | 'contextWindow'>,
+		stage: 'reviewer' | 'judge',
+		opts: Pick<ChatOptions, 'messages' | 'jsonMode' | 'signal' | 'timeoutMs'>
+	): Promise<string> {
+		const { baseUrl, apiKey, model, reasoningEffort, contextWindow } = target;
+		const provider = 'recoder-vllm';
+
+		const server = new OpenCodeServer({
+			...this.env,
+			OPENCODE_CONFIG_CONTENT: JSON.stringify({
+				provider: {
+					[provider]: {
+						npm: '@ai-sdk/openai-compatible',
+						name: 'Recoder vLLM',
+						options: { baseURL: baseUrl, apiKey: apiKey || 'local' },
+						models: {
+							[model]: {
+								name: model,
+								...(contextWindow && { limit: { context: contextWindow, output: Math.min(8192, contextWindow) } }),
+								...(reasoningEffort && { variants: { [reasoningEffort]: { reasoningEffort } } })
+							}
+						}
+					}
+				}
+			})
+		});
+
+		let usage: TokenUsage | null = null;
+		const meter = new BenchmarkSpend(this.env, model, model, () => usage, 'vllm', stage);
+		const metric = withTokenStage(stage === 'reviewer' ? stage : 'other', () => trackTokenCall(model, this.id));
+
+		try {
+			const reply = await meter.attempt(
+				opts.signal ?? new AbortController().signal,
+				(signal) =>
+					openCodeChat(
+						{ server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
+						{
+							...opts,
+							model: `${provider}/${model}`,
+							reasoningEffort,
+							signal,
+							onUsage(value) {
+								usage = value;
+							}
+						}
+					),
+				() => false
+			);
+
+			metric.complete();
+
+			return reply;
+		} catch (error) {
+			metric.fail(error, [apiKey]);
+			// eslint-disable-next-line preserve-caught-error -- the original error can contain endpoint credentials
+			throw new Error(providerErrorText(error, [apiKey]));
+		} finally {
+			server.stop();
+			if (usage) metric.usage(usage);
+			await metric.flush();
+		}
 	}
 
 	/**

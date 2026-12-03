@@ -132,6 +132,33 @@ comma-separated selection of `npm,pypi,cargo,go,toolchain`. Unset means offline.
 affect blind benchmarks or enable arbitrary web access.
 The CLI shows the run directory in dashboard help and the `report.json` path when it stops. With `-p`, the final result includes the full summary, `report`, `complete`, and a `resume` command if any cases remain. Add `--compare /path/to/previous/report.json` for a compact comparison or `--verbose` for the full rollup. Keep the dataset and run directories private; reports contain judge labels.
 
+### Local vLLM via OpenCode
+
+Install OpenCode and make `opencode` available on `PATH` (or set `RECODER_OPENCODE_BIN`).
+On the machine running vLLM, start an OpenAI-compatible endpoint:
+
+```sh
+vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --served-model-name local-review
+```
+
+From the Recoder checkout, start `bun run dev`, sign in to the local Recoder app, and connect
+`http://127.0.0.1:8000/v1` in Settings → Agent. For an authenticated or LAN endpoint, use its URL
+and key there instead. In another terminal, use the same `RECODER_DATA_DIR` if you override it:
+
+```sh
+model=$(bun run recoder models -p --search local-review |
+  jq -er '[.models[].id | select(startswith("vllm:") and endswith("/local-review"))] | if length == 1 then .[0] else error("select the vLLM model ID") end')
+bun run recoder bench run --dataset real-pr-curated --only case-001 \
+  --mode native --reviewer "$model" --judge "$model" --concurrency 1 --budget-cap 5 --yes
+```
+
+In interactive benchmark setup, choose **vLLM via OpenCode** for the reviewer or judge. To use an
+independent judge, pass its model ID instead. OpenCode sees the numbered diff but has no tools for
+this route. With execution enabled, Recoder can independently replay eligible non-security checks
+in the isolated sandbox; shell commands do not get the model endpoint credentials. Reports record
+endpoint and model identity and token counts. Full dollar rates are unavailable for runs with unpriced
+vLLM calls; the cap still applies to metered paid calls.
+
 ## MCP server
 
 `recoder mcp` serves the same commands as MCP tools, for an agent that calls tools and has no shell. The code is `apps/server/src/cli/mcp/`. It speaks MCP on standard input and output, one JSON-RPC message or one batch (a JSON array of messages) per line, and uses no SDK. The client sends `initialize` first: before it only `ping` is answered, and every other request gets an Invalid Request error. An agent starts it as an MCP server with the command `recoder` and the argument `mcp`:

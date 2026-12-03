@@ -20,7 +20,10 @@ export interface OpenCodeChatHost {
 export const OPENCODE_EMPTY_DIR = 'opencode-empty';
 
 /** The system prompt OpenCode takes apart from the turns, and the turns themselves. */
-function promptParts({ messages, jsonMode }: ChatOptions): { system: string; turns: ChatMessage[] } {
+function promptParts({ messages, jsonMode }: Pick<ChatOptions, 'messages' | 'jsonMode'>): {
+	system: string;
+	turns: ChatMessage[];
+} {
 	const system = messages.filter((m) => m.role === 'system').map((m) => m.content);
 
 	if (jsonMode) system.push(JSON_MODE_INSTRUCTION);
@@ -67,7 +70,7 @@ async function followDeltas(
 	host: OpenCodeChatHost,
 	directory: string,
 	sessionId: () => string | null,
-	opts: ChatOptions,
+	opts: Omit<ChatOptions, 'baseUrl' | 'apiKey'>,
 	onToken: ((text: string) => void) | undefined,
 	signal: AbortSignal
 ): Promise<(final: string) => void> {
@@ -108,7 +111,7 @@ async function followDeltas(
  */
 export async function openCodeChat(
 	host: OpenCodeChatHost,
-	opts: ChatOptions,
+	opts: Omit<ChatOptions, 'baseUrl' | 'apiKey'>,
 	onToken?: (text: string) => void
 ): Promise<string> {
 	const timeoutMs = opts.timeoutMs ?? 120_000;

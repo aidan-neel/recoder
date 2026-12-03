@@ -97,10 +97,10 @@ function recordNetwork(entry: BenchCase, event: RegistryEgressEvent) {
 }
 
 async function refreshUsage(entry: BenchCase, ledger: string) {
-	const { all } = await benchmarkLedger(ledger, new Set([`bench/${entry.id}`]));
+	const { all, unpricedCalls } = await benchmarkLedger(ledger, new Set([`bench/${entry.id}`]));
 
 	entry.tokens = all.calls ? all.input + all.output : undefined;
-	entry.cost = all.calls ? all.catalogUsd : undefined;
+	entry.cost = all.calls && !unpricedCalls ? all.catalogUsd : undefined;
 }
 
 export function cleanBenchText(line: string): string {
@@ -189,10 +189,7 @@ export async function runCases(run: CaseRun, entries: BenchCase[]) {
 	const pending = entries.filter((entry) => !entry.result);
 
 	for (const entry of entries) {
-		const { all } = await benchmarkLedger(run.ledger, new Set([`bench/${entry.id}`]));
-
-		entry.tokens = all.calls ? all.input + all.output : undefined;
-		entry.cost = all.calls ? all.catalogUsd : undefined;
+		await refreshUsage(entry, run.ledger);
 	}
 
 	let cursor = 0;

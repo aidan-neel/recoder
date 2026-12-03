@@ -14,6 +14,7 @@ const event = z.discriminatedUnion('type', [
 		type: z.literal('start'),
 		id: z.string(),
 		stage: z.string(),
+		harness: z.string().optional(),
 		run: z.string().optional(),
 		reserveUsd: z.number().nonnegative()
 	}),
@@ -39,7 +40,7 @@ function add(target: ModelUsageTotals, finish: Extract<z.infer<typeof event>, { 
 
 /** Reads finished costs, including failures, for exactly the requested run tags from a shared ledger. */
 export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): Promise<BenchmarkUsage> {
-	const result = {
+	const result: BenchmarkUsage = {
 		all: empty(),
 		review: empty(),
 		judge: empty(),
@@ -82,6 +83,7 @@ export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): 
 
 		const cost = row.catalogUsd ?? start.reserveUsd;
 
+		if (start.harness === 'vllm') result.unpricedCalls = (result.unpricedCalls ?? 0) + 1;
 		if (row.tokens === null || row.catalogUsd === null) result.unknownCalls++;
 		if (row.catalogUsd === null) result.reservationChargesUsd += cost;
 		add(result.all, row, cost);

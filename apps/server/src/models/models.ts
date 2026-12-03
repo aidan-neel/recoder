@@ -52,6 +52,7 @@ const configSchema = z.object({
 });
 
 export interface ModelConfig {
+	vllm?: true;
 	/** Unset API effort is omitted for endpoints that do not support reasoning. */
 	reasoningEffort?: ReasoningEffort;
 	provider?: ModelProvider;
@@ -420,6 +421,7 @@ function vllmConfig(entryId: string, requested: ReasoningEffort | 'lowest' | nul
 	const { baseUrl, apiKey, model, efforts, defaultEffort } = target;
 
 	return {
+		vllm: true,
 		baseUrl,
 		apiKey,
 		model,

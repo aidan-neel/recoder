@@ -8,6 +8,7 @@ import { serverIdentity } from '../../eval/server-identity.js';
 import { fileVersion } from '../../eval/source-hash.js';
 import type { PrLabel } from '../../eval/task-set.js';
 import { configForOrchestrator, configForSubagent, configForVerifier, type ModelConfig } from '../../models/models.js';
+import { vllmEndpointIdentity } from '../../models/vllm/vllm-models.js';
 import { effectiveReportLowSeverity, effectiveReviewEnv } from '../../review/session/review-settings.js';
 import { parseReviewArgs } from '../args/review-args.js';
 import { bootHeadless } from '../run/boot.js';
@@ -47,10 +48,11 @@ export function benchWorkerFlags(config: BenchConfig) {
 	};
 }
 
-function stage({ model, provider, reasoningEffort, runtime, contextWindow }: ModelConfig): StageModel {
+function stage({ model, provider, reasoningEffort, runtime, contextWindow, vllm, baseUrl }: ModelConfig): StageModel {
 	return {
 		model,
-		provider: provider ?? 'openai-compatible',
+		provider: vllm ? 'opencode' : (provider ?? 'openai-compatible'),
+		...(vllm && { endpoint: vllmEndpointIdentity(baseUrl) }),
 		effort: reasoningEffort ?? 'default',
 		sampling: runtime ?? 'default',
 		contextSize: contextWindow

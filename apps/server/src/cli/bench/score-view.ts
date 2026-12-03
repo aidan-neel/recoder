@@ -18,10 +18,18 @@ export const money = (value?: number | null) => (value == null ? '—' : `$${val
 const decimal = (n: number) => n.toFixed(2);
 const percent = (n: number) => `${n.toFixed(1)}%`;
 
-export function metrics(rollup: Rollup, spend?: number): Metric[] {
+export function metrics(rollup: Rollup, spend?: number | null): Metric[] {
 	const { usage } = rollup;
-	const perPr = spend === undefined ? usage?.perPr.usd : rollup.scoredPrRuns ? spend / rollup.scoredPrRuns : null;
-	const perBug = spend === undefined ? usage?.perBug.usd : rollup.confirmedBugs ? spend / rollup.confirmedBugs : null;
+
+	const perPr =
+		spend === undefined ? usage?.perPr.usd : spend !== null && rollup.scoredPrRuns ? spend / rollup.scoredPrRuns : null;
+
+	const perBug =
+		spend === undefined
+			? usage?.perBug.usd
+			: spend !== null && rollup.confirmedBugs
+				? spend / rollup.confirmedBugs
+				: null;
 
 	return [
 		{
@@ -78,7 +86,7 @@ export function delta(surface: Surface, current: Metric, previous?: Metric) {
 	);
 }
 
-export function scoreCards(surface: Surface, rollup: Rollup, spend?: number, baseline?: Rollup) {
+export function scoreCards(surface: Surface, rollup: Rollup, spend?: number | null, baseline?: Rollup) {
 	const scores = metrics(rollup, spend).slice(0, 5);
 	const previous = baseline && metrics(baseline);
 	const count = surface.columns >= 72 ? 5 : surface.columns >= 52 ? 3 : 2;

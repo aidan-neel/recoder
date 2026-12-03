@@ -1,7 +1,9 @@
 import { chatCompletion } from '../models/llm';
+import { opencode } from '../agents/opencode/opencode';
 import { BenchmarkSpend, withBenchmarkJudge } from '../agents/benchmark-spend';
 import { findingTier, type Finding, type ReasoningEffort, type TokenUsage } from '@recoder/shared';
 import { configForModel, configForOrchestrator, configForSubagent } from '../models/models';
+import { vllmEndpointIdentity } from '../models/vllm/vllm-models';
 import type { CandidateOutcome } from '../review/pipeline/candidate-outcome';
 import { initReviewSettings } from '../review/session/review-settings';
 import { readCache, writeCache } from '../util/json-cache';
@@ -53,6 +55,17 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 				: configForModel(choice, effort);
 
 	const chat: JudgeChat = (system, user) => {
+		if (config.vllm)
+			return opencode.completeVllm(config, 'judge', {
+				messages: [
+					{ role: 'system', content: system },
+					{ role: 'user', content: user }
+				],
+				jsonMode: true,
+				timeoutMs: JUDGE_TIMEOUT_MS,
+				signal
+			});
+
 		let usage: TokenUsage | null = null;
 		const meteredApi = config.provider !== 'devin' && process.env.RECODER_BENCHMARK_ALL_HARNESSES === '1';
 
@@ -98,7 +111,8 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 		chat,
 		model: {
 			model: config.model,
-			provider: config.provider ?? 'openai-compatible',
+			provider: config.vllm ? 'opencode' : (config.provider ?? 'openai-compatible'),
+			...(config.vllm && { endpoint: vllmEndpointIdentity(config.baseUrl) }),
 			effort: config.reasoningEffort ?? null
 		}
 	};
