@@ -2,6 +2,8 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readReport } from '../../src/eval/benchmark-report';
+import { compareReports } from '../../src/eval/compare';
 import { identityFields, recordedIdentity, writeReport } from '../helpers/identity';
 
 const dir = mkdtempSync(join(tmpdir(), 'recoder-compare-'));
@@ -22,6 +24,15 @@ const off = recordedIdentity(identityFields());
 const on = recordedIdentity({
 	...identityFields(),
 	flags: { RECODER_LLM_RETRIES: '2', RECODER_TEST_STRENGTH: '1' }
+});
+
+test('strict benchmark comparison refuses deltas for a report without experiment identity', () => {
+	const path = writeReport(dir, 'missing-identity.json');
+	const report = readReport(path);
+	const result = compareReports({ path, report }, { path, report }, [], { requireIdentity: true });
+
+	expect(result.comparable).toBe(false);
+	expect(result.lines.join('\n')).toContain('lack an experiment identity');
 });
 
 test('two repeats of one experiment compare and merge, with report ids and stage counts side by side', () => {

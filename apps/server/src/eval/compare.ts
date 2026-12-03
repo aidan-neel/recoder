@@ -206,7 +206,7 @@ export function compareReports(
 	a: ComparedReport,
 	b: ComparedReport,
 	allow: readonly string[] = [],
-	hideEmptyStages = false
+	options: { hideEmptyStages?: boolean; requireIdentity?: boolean } = {}
 ) {
 	const lines: string[] = [];
 
@@ -226,6 +226,13 @@ export function compareReports(
 		...(result.unrecorded.length ? ['identity not recorded'] : []),
 		...(merge.length ? ['reports cannot be merged'] : [])
 	];
+
+	if (options.requireIdentity && (!a.report.identity || !b.report.identity))
+		return {
+			comparable: false,
+			lines: ['Comparison refused: one or both reports lack an experiment identity.'],
+			notes
+		};
 
 	lines.push(
 		...[a!, b!].map(
@@ -266,7 +273,7 @@ export function compareReports(
 	if (result.unrecorded.length)
 		lines.push('\nWarning: identity not recorded, so these counts may come from different experiments.');
 
-	lines.push(...stageTable(a.report, b.report, hideEmptyStages), ...rollupTable(a.report, b.report));
+	lines.push(...stageTable(a.report, b.report, options.hideEmptyStages ?? false), ...rollupTable(a.report, b.report));
 
 	return { comparable: true, lines, notes };
 }

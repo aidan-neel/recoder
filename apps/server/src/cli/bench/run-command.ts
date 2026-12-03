@@ -68,8 +68,7 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 			control,
 			() => controller.abort(),
 			subscriptions.line,
-			directory,
-			baseline
+			directory
 		);
 
 		try {
@@ -145,7 +144,10 @@ export async function runBenchmark(args: BenchRunArgs, terminal: Terminal) {
 
 		const comparison =
 			args.compare && baseline
-				? compareReports({ path: args.compare, report: baseline }, { path, report }, [], true)
+				? compareReports({ path: args.compare, report: baseline }, { path, report }, [], {
+						hideEmptyStages: true,
+						requireIdentity: true
+					})
 				: null;
 
 		const value = {
