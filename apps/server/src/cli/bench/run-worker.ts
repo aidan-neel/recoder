@@ -1,8 +1,10 @@
 import { join } from 'node:path';
+import { withReviewerObservation } from '../../agents/reviewer-observation.js';
 import { EXIT } from '../exit.js';
 import { abortOnSignal } from '../signals/abort-on-signal.js';
 import { writeStderrLine } from '../output/streams.js';
 import type { ReviewReport } from '../report/report.js';
+import { caseLookupDetector, type LookupReason } from './case-lookups.js';
 import { withCaseNetwork } from './case-network.js';
 import { benchReviewOptions } from './run-identity.js';
 import { readBenchState, savePrivateJson } from './run-state.js';
@@ -17,6 +19,7 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 	const folder = join(directory, id);
 	const reviewFile = join(folder, 'review.json');
 	const stamp = join(folder, 'review-identity.json');
+	const lookupFile = join(folder, 'lookup.json');
 
 	const event = (step: string, findings?: number) =>
 		writeStderrLine(JSON.stringify({ benchEvent: { step, findings } }));
@@ -24,27 +27,36 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 	if (phase === 'review') {
 		const { runReview } = await import('../run/run-review.js');
 		const options = benchReviewOptions(config, root, id);
+		const detect = await caseLookupDetector(root, id);
+		let lookup: LookupReason | undefined;
+
+		const inspect = (text: string, source: string) => {
+			lookup ??= detect(text, source);
+		};
 
 		const reviewCase = () =>
-			runReview(
-				options,
-				(progress) => {
-					switch (progress.type) {
-						case 'stage':
-							event(progress.stage);
-							break;
-						case 'log':
-							event(progress.message);
-							break;
-						case 'assignment':
-							event(progress.assignment.currentOperation ?? progress.assignment.title);
-							break;
-						case 'candidates':
-							event('Candidates reported', progress.count);
-							break;
-					}
-				},
-				signal
+			withReviewerObservation(inspect, () =>
+				runReview(
+					options,
+					(progress) => {
+						switch (progress.type) {
+							case 'stage':
+								event(progress.stage);
+								break;
+							case 'log':
+								inspect(progress.message, 'transcript');
+								event(progress.message);
+								break;
+							case 'assignment':
+								event(progress.assignment.currentOperation ?? progress.assignment.title);
+								break;
+							case 'candidates':
+								event('Candidates reported', progress.count);
+								break;
+						}
+					},
+					signal
+				)
 			);
 
 		const review: ReviewReport = config.network
@@ -52,18 +64,26 @@ export async function runBenchWorker(phase: string, directory: string, root: str
 					root,
 					id,
 					folder,
-					(network) => writeStderrLine(JSON.stringify({ benchEvent: { network } })),
+					(network) => {
+						if (network.reason === 'Audit rejected request metadata') lookup ??= 'private-marker';
+						inspect(JSON.stringify(network), 'egress');
+						writeStderrLine(JSON.stringify({ benchEvent: { network } }));
+					},
 					reviewCase
 				)
 			: await reviewCase();
 
-		if (review.outcome !== 'complete') throw new Error(review.error ?? review.summary);
+		inspect(JSON.stringify([review.findings, review.unconfirmed, review.recommendedChecks]), 'transcript');
+		if (review.outcome !== 'complete' && !lookup) throw new Error(review.error ?? review.summary);
 
+		await savePrivateJson(lookupFile, lookup ?? null);
 		await savePrivateJson(stamp, process.env.RECODER_BENCH_IDENTITY ?? null);
 		await savePrivateJson(reviewFile, review);
 		event('Review saved', review.findings.length);
 	} else if (phase === 'score') {
-		const result = await scoreCase(root, id, reviewFile, config, signal, () => event('Adjudicating'));
+		const fileLookup = Bun.file(lookupFile);
+		const lookup = (await fileLookup.exists()) ? ((await fileLookup.json()) as LookupReason | null) : null;
+		const result = await scoreCase(root, id, reviewFile, config, signal, () => event('Adjudicating'), lookup);
 		const file = Bun.file(stamp);
 		const identity = (await file.exists()) ? await file.json() : null;
 

@@ -43,7 +43,6 @@ export interface PrResult {
 export type ScoredRun = RunRecord & {
 	/** `<taskId>#<index>`; absent from reports older than recording it. */
 	runId?: string;
-	/** Which caches the result came from; absent with `runId`. */
 	cache?: RunCache;
 	/** The identity hash this run was reviewed under, `not recorded` when it was reused from a report that stamped none. */
 	identity?: string;
@@ -65,6 +64,7 @@ export type ScoredRun = RunRecord & {
 	/** What each of the run's findings is, by the dataset's adjudications at the time of the report. */
 	labeled?: LabeledRun;
 	judgeError?: string;
+	lookup?: 'private-marker' | 'upstream-repository' | 'pull-number';
 };
 
 /** The model that matched findings to defects. Scores from different judges don't compare. */

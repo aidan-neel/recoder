@@ -2,6 +2,7 @@ import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NativeReviewCall } from '../../../agents/contract';
+import { observeReviewer } from '../../../agents/reviewer-observation.js';
 import {
 	nativeNpmRegistry,
 	nativeRegistryListener,
@@ -147,6 +148,8 @@ const OFFLINE_ENV = {
 };
 
 export async function runNativeCheck(checkout: string, sha: string, command: string, signal: AbortSignal) {
+	observeReviewer(command, 'tool');
+
 	const sandbox = await openNativeSandbox(
 		{ checkout, headSha: sha, model: '', prompt: '', diff: '', signal, execution: true },
 		{ binary: '/usr/bin/true', name: 'verifier', prepareHome: async () => {} }

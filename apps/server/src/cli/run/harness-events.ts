@@ -1,3 +1,4 @@
+import { observeReviewer } from '../../agents/reviewer-observation.js';
 import type { HarnessEvents } from '../../review/pipeline/harness/types.js';
 import type { ProgressSink } from '../progress.js';
 
@@ -8,6 +9,8 @@ export function harnessEvents(progress: ProgressSink): HarnessEvents {
 		onLog: (message) => progress({ type: 'log', message }),
 		onAssignment: (assignment) => progress({ type: 'assignment', assignment }),
 		onBudget: (budget) => progress({ type: 'budget', budget }),
+		onTool: (tool) => observeReviewer(JSON.stringify(tool), 'tool'),
+		onReasoning: ({ text }) => observeReviewer(text, 'transcript'),
 		onCandidates: (count) => progress({ type: 'candidates', count })
 	};
 }

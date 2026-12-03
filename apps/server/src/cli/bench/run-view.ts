@@ -35,7 +35,7 @@ export function resultsView(report: BenchmarkReport, terminal: Terminal, options
 		...(comparison?.comparable === false ? ['metrics are not comparable'] : [])
 	];
 
-	const summary = `${rollup.scoredPrRuns}/${rollup.selectedPrs} cases scored · ${rollup.unresolved} unresolved`;
+	const summary = `${rollup.scoredPrRuns}/${rollup.selectedPrs} cases scored · ${rollup.unresolved} unresolved · ${rollup.lookups} lookups`;
 	const rule = paint.muted(glyphs.rule.repeat(Math.min(out.columns - 1, 64)));
 
 	return [

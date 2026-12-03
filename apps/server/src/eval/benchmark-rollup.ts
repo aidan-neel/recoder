@@ -35,6 +35,7 @@ function unitUsage(usage: ModelUsageTotals, denominator: number) {
 export function benchmarkRollup(prs: readonly PrResult[], usage?: BenchmarkUsage) {
 	let attempted = 0;
 	let scored = 0;
+	let lookups = 0;
 	let published = 0;
 	let falseFindings = 0;
 	let notABug = 0;
@@ -60,6 +61,8 @@ export function benchmarkRollup(prs: readonly PrResult[], usage?: BenchmarkUsage
 			}
 
 			published += findings.length;
+
+			if (run.lookup) lookups++;
 
 			if (!run.score || pr.staleHead) {
 				unresolved += findings.length;
@@ -104,6 +107,7 @@ export function benchmarkRollup(prs: readonly PrResult[], usage?: BenchmarkUsage
 		selectedPrs: prs.length,
 		attemptedPrRuns: attempted,
 		scoredPrRuns: scored,
+		lookups,
 		published,
 		falseFindings,
 		notABug,

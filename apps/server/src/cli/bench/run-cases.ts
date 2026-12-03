@@ -59,7 +59,7 @@ export async function restoreCases(directory: string, ids: string[], ledger: str
 			const entry: BenchCase = {
 				id,
 				status: result ? 'done' : 'queued',
-				step: result ? 'Checkpoint restored' : 'Waiting',
+				step: result?.runs[0]?.lookup ? 'Lookup detected · scored zero' : result ? 'Checkpoint restored' : 'Waiting',
 				findings: result?.runs[0]?.findings.length,
 				published: result?.runs[0]?.findings,
 				repo: result?.codebase,
@@ -234,7 +234,9 @@ export async function runCases(run: CaseRun, entries: BenchCase[]) {
 				if (!entry.result) throw new Error('No score was saved.');
 
 				entry.status = 'done';
-				entry.step = 'Score saved';
+				entry.step = entry.result.runs[0]?.lookup ? 'Lookup detected · scored zero' : 'Score saved';
+				entry.published = entry.result.runs[0]?.findings;
+				entry.findings = entry.published?.length;
 			} catch (error) {
 				entry.status = run.control.signal.aborted ? 'queued' : 'failed';
 				entry.step = error instanceof Error ? error.message : String(error);

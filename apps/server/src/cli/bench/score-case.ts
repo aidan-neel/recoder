@@ -12,6 +12,7 @@ import type { EvalFinding } from '../../eval/metrics.js';
 import { readRealPrManifest } from '../../eval/real-pr-manifest.js';
 import { readLabels } from '../../eval/task-set.js';
 import type { ReviewReport } from '../report/report.js';
+import type { LookupReason } from './case-lookups.js';
 import type { BenchConfig } from './run-state.js';
 
 export async function scoreCase(
@@ -20,7 +21,8 @@ export async function scoreCase(
 	reviewPath: string,
 	config: Pick<BenchConfig, 'judge' | 'judgeEffort'>,
 	signal: AbortSignal,
-	adjudicating: () => void
+	adjudicating: () => void,
+	lookup: LookupReason | null = null
 ): Promise<PrResult> {
 	const review = JSON.parse(await readFile(reviewPath, 'utf8')) as ReviewReport;
 	const label = readLabels(dataset).find((entry) => entry.id === id);
@@ -29,9 +31,13 @@ export async function scoreCase(
 	if (!label || !entry || !review.target.baseSha || review.target.headSha !== label.headSha)
 		throw new Error(`${id}: review does not match its labeled snapshot.`);
 
-	const judge = judgeModel(config.judge, config.judgeEffort, signal);
-	const findings: EvalFinding[] = review.findings;
-	const score = await judgePr(judge.chat, label.defects, findings);
+	const judge = lookup ? null : judgeModel(config.judge, config.judgeEffort, signal);
+	const findings: EvalFinding[] = lookup ? [] : review.findings;
+
+	const score = judge
+		? await judgePr(judge.chat, label.defects, findings)
+		: { found: {}, reasons: {}, missed: label.defects.map(({ id }) => id), duplicates: [], unlabeled: [] };
+
 	const labeled = labelRun(id, { findings, score }, {});
 
 	const run: ScoredRun = {
@@ -40,13 +46,14 @@ export async function scoreCase(
 		outcome: 'passed',
 		headSha: label.headSha,
 		durationMs: review.durationMs,
-		summary: review.summary,
+		summary: lookup ? 'Lookup detected; case scored zero.' : review.summary,
 		findings,
-		hidden: review.unconfirmed.length,
+		hidden: lookup ? 0 : review.unconfirmed.length,
 		candidates: null,
 		score,
 		labeled,
-		judge: judge.model
+		judge: judge?.model,
+		...(lookup && { lookup })
 	};
 
 	const pending = findings.flatMap((finding, index) =>
@@ -67,7 +74,7 @@ export async function scoreCase(
 			: []
 	);
 
-	if (pending.length) {
+	if (judge && pending.length) {
 		adjudicating();
 
 		const anchors = new Map<string, number[]>();
