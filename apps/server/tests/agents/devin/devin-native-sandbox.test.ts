@@ -48,6 +48,16 @@ function supportsNestedBubblewrap(): boolean {
 	);
 }
 
+function gitFixture(root: string) {
+	return (...args: string[]) => {
+		const result = Bun.spawnSync(['git', '-C', root, ...args]);
+
+		expect(result.exitCode).toBe(0);
+
+		return result.stdout.toString().trim();
+	};
+}
+
 test.skipIf(!supportsNestedBubblewrap())(
 	'native commands can read the head and write notes but cannot reach credentials, host services, or checkout writes',
 	async () => {
@@ -115,6 +125,63 @@ test.skipIf(!supportsNestedBubblewrap())(
 			}
 		} finally {
 			await server.stop(true);
+			await rm(root, { recursive: true, force: true });
+		}
+	}
+);
+
+test.skipIf(!supportsNestedBubblewrap())(
+	'offline execution uses a writable snapshot without giving repository programs access to the head or host',
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), 'native-execution-test-'));
+		const service = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('outside') });
+
+		try {
+			const git = gitFixture(root);
+
+			git('init');
+			await writeFile(join(root, 'input'), 'before');
+			git('add', 'input');
+			git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture');
+
+			const sandbox = await openNativeSandbox(
+				{
+					model: 'fixture',
+					checkout: root,
+					headSha: git('rev-parse', 'HEAD'),
+					prompt: 'prompt',
+					diff: 'patch',
+					signal: AbortSignal.timeout(10_000),
+					execution: true
+				},
+				{ binary: '/bin/true', name: 'fixture', prepareHome: (home) => writeFile(join(home, 'auth'), 'fixture') }
+			);
+
+			try {
+				const result = Bun.spawnSync([
+					...sandbox.args.slice(0, -1),
+					'/bin/bash',
+					'-c',
+					[
+						'set -e; cd /notes/work',
+						'test "$(cat input)" = before && test ! -e .git',
+						'test "$GOPROXY" = off && test "$PIP_NO_INDEX" = 1',
+						'printf after > input; test "$(cat /head/input)" = before',
+						'test ! -e /home/fixture/auth',
+						`if (echo > /dev/tcp/127.0.0.1/${service.port}) 2>/dev/null; then exit 42; fi`,
+						'printf "%05000d" 0; exit 7'
+					].join('\n')
+				]);
+
+				expect(result.exitCode).toBe(7);
+				expect(result.stdout.toString()).toBe(`${'0'.repeat(4096)}\n[output truncated; narrow the query]\n`);
+				expect(await Bun.file(join(sandbox.root, 'notes/work/input')).text()).toBe('after');
+				expect(await Bun.file(join(root, 'input')).text()).toBe('before');
+			} finally {
+				await sandbox.close();
+			}
+		} finally {
+			await service.stop(true);
 			await rm(root, { recursive: true, force: true });
 		}
 	}
@@ -194,13 +261,7 @@ test.skipIf(!supportsNestedBubblewrap())(
 			await writeFile(join(root, 'file'), 'head');
 			await writeFile(join(root, 'auth.json'), '{}');
 
-			const git = (...args: string[]) => {
-				const result = Bun.spawnSync(['git', '-C', root, ...args]);
-
-				expect(result.exitCode).toBe(0);
-
-				return result.stdout.toString().trim();
-			};
+			const git = gitFixture(root);
 
 			git('init');
 			git('add', 'file');

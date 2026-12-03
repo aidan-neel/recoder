@@ -53,7 +53,7 @@ export async function understandChanges(run: ReviewRun, native = false): Promise
 	});
 
 	publishCoverage(run);
-	if (!run.workspace) events?.onLog?.(`Reviewing without running code: ${run.execReason}`);
+	if (!native && !run.workspace) events?.onLog?.(`Reviewing without running code: ${run.execReason}`);
 }
 
 /** The orchestrator says what the reads before planning are for, so they don't appear unexplained. */

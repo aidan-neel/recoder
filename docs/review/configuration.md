@@ -31,9 +31,14 @@ Set `current` explicitly for the previous pipeline, including with an
 OpenAI-compatible endpoint, another CLI, or a container without Bubblewrap.
 There is no automatic fallback.
 
-**RECODER_NATIVE_REVIEW_VARIANT**: `compact` by default. `full`, `scoped` and
+**RECODER_NATIVE_REVIEW_VARIANT**: `compact` by default. `execution`, `full`, `scoped` and
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
+
+**RECODER_NATIVE_TOOLCHAIN_DIR**: Optional absolute path to a dedicated,
+credential-free offline toolchain directory for the `execution` variant.
+It is mounted read-only at `/tools`; `/tools/bin` is added to the review
+shell's PATH. Do not point it at a home directory or shared package cache.
 
 ## Model fallback
 

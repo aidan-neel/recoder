@@ -27,6 +27,7 @@ export async function runNativeReview(run: ReviewRun) {
 	const revision = input.revision;
 	const signal = run.controller.signal;
 	const compact = variant !== 'full';
+	const execution = variant === 'execution' && process.env.RECODER_EXEC !== 'off';
 
 	const agent = agentById(config.provider);
 
@@ -43,7 +44,12 @@ export async function runNativeReview(run: ReviewRun) {
 
 	await checkNativeSandbox(signal);
 
-	run.execReason = 'Repository commands are limited to an isolated read-only checkout.';
+	run.execReason = execution
+		? 'Targeted tests run offline in an isolated scratch copy.'
+		: 'Repository commands are limited to an isolated read-only checkout.';
+
+	events?.onLog?.(run.execReason);
+
 	await understandChanges(run, true);
 
 	const patch = nativePatch(run.inventory);
@@ -81,10 +87,11 @@ export async function runNativeReview(run: ReviewRun) {
 			reasoningEffort: config.reasoningEffort,
 			checkout: revision.checkoutPath,
 			headSha: revision.headSha,
-			prompt: nativePrompt(run, patch, lenses, compact),
+			prompt: nativePrompt(run, patch, lenses, compact, undefined, execution),
 			diff: patch.diff,
 			signal,
-			outputLimit: compact ? 4096 : undefined
+			outputLimit: compact ? 4096 : undefined,
+			execution
 		},
 		(text) => {
 			const raw = extractJsonValue(text);

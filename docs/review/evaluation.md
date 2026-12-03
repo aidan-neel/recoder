@@ -188,6 +188,15 @@ The default native variant, `compact`, uses a 12,000-character hunk preview, a
 available in `/diff`. Set `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the
 earlier noncompact whole-PR arm.
 
+Use `RECODER_NATIVE_REVIEW_VARIANT=execution` to try a targeted test or short
+functional repro in the same native session. `/head` remains read-only;
+`/notes/work` is an isolated writable copy with no Git metadata. Shell
+commands have a 20-second timeout and 4 KiB output cap. Shell networking
+stays disabled and dependencies must already be installed or vendored.
+An unavailable dependency or timed-out test does not confirm or refute a
+finding. This is reviewer evidence, not independent verification.
+`RECODER_EXEC=off` disables the experimental test copy and prompt guidance.
+
 For scoped experiments, use `RECODER_NATIVE_REVIEW_VARIANT=scoped` or
 `scoped-specialist`. Both group small changes and split larger files at hunk
 boundaries into at most four risk-ordered assignments. The Review model gives

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NativeReviewCall } from '../../../agents/contract';
@@ -47,13 +47,19 @@ const SYSTEM = [
 ];
 
 /** The outer CLI can contact its API. Only the wrapped shell can run reviewer commands. */
-function commandShell(outputLimit?: number, cliBlocksNetwork?: boolean): string {
+function commandShell(
+	outputLimit: number | undefined,
+	cliBlocksNetwork: boolean | undefined,
+	execution: boolean,
+	toolchain: boolean
+): string {
 	const args = [
 		'--unshare-all',
 		...(cliBlocksNetwork ? ['--share-net'] : []),
 		'--die-with-parent',
 		'--clearenv',
 		...SYSTEM,
+		...(toolchain ? ['--ro-bind', '/tools', '/tools'] : []),
 		'--ro-bind',
 		'/head',
 		'/head',
@@ -71,7 +77,8 @@ function commandShell(outputLimit?: number, cliBlocksNetwork?: boolean): string 
 		'/tmp',
 		'--setenv',
 		'PATH',
-		'/usr/bin:/bin',
+		toolchain ? '/tools/bin:/usr/bin:/bin' : '/usr/bin:/bin',
+		...(execution ? Object.entries(OFFLINE_ENV).flatMap(([key, value]) => ['--setenv', key, value]) : []),
 		'--chdir',
 		'/head',
 		'/bin/bash'
@@ -81,8 +88,20 @@ function commandShell(outputLimit?: number, cliBlocksNetwork?: boolean): string 
 		? ` -c 'set -o pipefail; /bin/bash "$@" 2>&1 | { head -c ${outputLimit}; if [ "$(wc -c)" -gt 0 ]; then printf "\\n[output truncated; narrow the query]\\n"; fi; }' bash`
 		: '';
 
-	return `#!/usr/bin/dash\nexec ${BWRAP} ${args.join(' ')}${bounded} "$@"\n`;
+	const timeout = execution ? '/usr/bin/timeout --kill-after=1s 20s ' : '';
+
+	return `#!/usr/bin/dash\nexec ${timeout}${BWRAP} ${args.join(' ')}${bounded} "$@"\n`;
 }
+
+const OFFLINE_ENV = {
+	GOTOOLCHAIN: 'local',
+	GOPROXY: 'off',
+	GOSUMDB: 'off',
+	CARGO_NET_OFFLINE: 'true',
+	NPM_CONFIG_OFFLINE: 'true',
+	PIP_NO_INDEX: '1',
+	PYTHONDONTWRITEBYTECODE: '1'
+};
 
 /** A tracked snapshot has no remotes, Git objects, local worktree files, or agent configuration. */
 async function materialize(checkout: string, sha: string, head: string, signal: AbortSignal): Promise<void> {
@@ -135,18 +154,30 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 		const promptFile = join(root, 'prompt');
 		const sandboxHome = `/home/${options.name}`;
 		const executable = `/runtime/${options.name}`;
+		const execution = call.execution === true;
+		const toolchain = execution && process.env.RECODER_NATIVE_TOOLCHAIN_DIR;
 
 		await Promise.all([head, home, notes, output].map((path) => mkdir(path, { mode: 0o700 })));
 
 		const setup = await Promise.allSettled([
 			materialize(call.checkout, call.headSha, head, call.signal),
 			options.prepareHome(home),
-			writeFile(shell, commandShell(call.outputLimit, options.cliBlocksNetwork), { mode: 0o700 }),
+			writeFile(
+				shell,
+				commandShell(
+					call.outputLimit ?? (execution ? 4096 : undefined),
+					options.cliBlocksNetwork,
+					execution,
+					!!toolchain
+				),
+				{ mode: 0o700 }
+			),
 			writeFile(patch, call.diff, { mode: 0o600 }),
 			writeFile(promptFile, call.prompt, { mode: 0o600 })
 		]);
 
 		for (const result of setup) if (result.status === 'rejected') throw result.reason;
+		if (execution) await cp(head, join(notes, 'work'), { recursive: true, verbatimSymlinks: true });
 
 		const args = [
 			BWRAP,
@@ -154,6 +185,7 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 			'--share-net',
 			'--die-with-parent',
 			...SYSTEM,
+			...(toolchain ? ['--ro-bind', await realpath(toolchain), '/tools'] : []),
 			'--ro-bind',
 			'/etc/ssl',
 			'/etc/ssl',
