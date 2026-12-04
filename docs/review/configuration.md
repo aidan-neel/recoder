@@ -25,7 +25,8 @@ The server reads the environment variables below. All are optional. An unset var
 ## Reviewer mode
 
 **RECODER_REVIEWER_MODE**: `native` by default. Uses the Review model's CLI for
-one isolated, whole-PR review session. Requires Linux, nested Bubblewrap
+two isolated, whole-PR review sessions, one per discovery lens (one session at
+`spark` speed). Requires Linux, nested Bubblewrap
 namespaces and a native-capable CLI (currently Devin, Codex or Claude Code).
 Set `current` explicitly for the previous pipeline, including with an
 OpenAI-compatible endpoint, another CLI, or a container without Bubblewrap.

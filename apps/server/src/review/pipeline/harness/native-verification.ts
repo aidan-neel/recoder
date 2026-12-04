@@ -10,6 +10,8 @@ const repro = z.object({
 	failureOutput: z.string().trim().min(8).max(300)
 });
 
+export type NativeRepro = z.infer<typeof repro>;
+
 export function nativeRepros(raw: unknown) {
 	const parsed = z.object({ findings: z.array(z.object({ repro: z.unknown().optional() })).max(50) }).safeParse(raw);
 

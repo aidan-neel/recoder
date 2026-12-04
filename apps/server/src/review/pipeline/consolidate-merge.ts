@@ -210,6 +210,59 @@ function byClaim(reports: CandidateFinding[], inventory: ReviewInventory): Candi
 	return groups.map((group) => group.members);
 }
 
+/** How far apart two places in one file may sit and still count as the same place on a traced path. */
+const NEAR_LINES = 20;
+
+type Place = { file: string; line?: number | null };
+
+function near(a: Place, b: Place): boolean {
+	return a.file === b.file && a.line != null && b.line != null && Math.abs(a.line - b.line) <= NEAR_LINES;
+}
+
+/** The places a report traces: its anchor, its execution steps and its related locations. */
+function tracedPlaces(report: CandidateFinding): Place[] {
+	return [report, ...(report.claim?.executionPath ?? []), ...(report.relatedLocations ?? [])];
+}
+
+/** Whether two reports trace through a shared place, such as one's anchor on the other's path or a common call. */
+function traceTogether(a: CandidateFinding, b: CandidateFinding): boolean {
+	const theirs = tracedPlaces(b);
+
+	return tracedPlaces(a).some((place) => theirs.some((other) => near(place, other)));
+}
+
+/**
+ * Whether two claim groups in different files report one defect from both
+ * ends, such as a callee's changed return value and the caller it breaks.
+ * Only unproven bugs a model raised qualify, from different assignments, so
+ * one reviewer's two reports stay its own call. The two must trace through a
+ * shared place, and every claim on one side must match every claim on the
+ * other.
+ */
+function sameDefectAcrossFiles(a: CandidateFinding[], b: CandidateFinding[], inventory: ReviewInventory): boolean {
+	const members = [...a, ...b];
+
+	if (members.some((member) => titleKey(member) === null || member.verification?.status === 'verified')) return false;
+	if (a.some((x) => b.some((y) => x.file === y.file || x.assignmentId === y.assignmentId))) return false;
+	if (!a.some((x) => b.some((y) => traceTogether(x, y)))) return false;
+
+	return a.every((x) => b.every((y) => sameClaim(claimOf(x, inventory), claimOf(y, inventory))));
+}
+
+/** Joins claim groups that report one defect from different files (`sameDefectAcrossFiles`), earliest first. */
+function joinAcrossFiles(groups: CandidateFinding[][], inventory: ReviewInventory): CandidateFinding[][] {
+	const joined: CandidateFinding[][] = [];
+
+	for (const group of [...groups].sort((a, b) => byId(a[0], b[0]))) {
+		const home = joined.find((other) => sameDefectAcrossFiles(group, other, inventory));
+
+		if (home) home.push(...group);
+		else joined.push([...group]);
+	}
+
+	return joined;
+}
+
 /**
  * Gives each finding a fingerprint no other holds. `findings` come earliest
  * raised first (by their first member), so the unrefined fingerprint stays
@@ -234,7 +287,8 @@ function settleFingerprints(findings: Finding[]): void {
  * Deterministic consolidation of publishable candidates, without a model.
  * Candidates sharing a merge key, or a bug title in one file, are compared by
  * what they claim, with the text of their line from `inventory` left out, and
- * reports of one defect become one finding. Candidates are sorted first, so
+ * reports of one defect become one finding, as do unproven bugs from different
+ * reviewers that trace one defect across two files. Candidates are sorted first, so
  * the findings do not depend on the order they arrive in. Findings that still
  * share a fingerprint keep apart by refining it, after they are listed, so
  * the refinement never reorders them. Quality findings never rank above
@@ -258,8 +312,10 @@ export function consolidateFindings(
 		groups.set(key, [...(groups.get(key) ?? []), candidate]);
 	}
 
-	const findings = [...groups.values()]
-		.flatMap((group) => byClaim(group, inventory))
+	const findings = joinAcrossFiles(
+		[...groups.values()].flatMap((group) => byClaim(group, inventory)),
+		inventory
+	)
 		.filter((members) => members.some((member) => !isHeldBack(member)))
 		.sort((a, b) => byId(a[0], b[0]))
 		.map((group) => mergeCluster(group, onMerge));

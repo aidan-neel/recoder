@@ -9,16 +9,17 @@ import { withProductRegistry } from '../../../sandbox/product-registry.js';
 import { registrySocket } from '../../../sandbox/registry-session.js';
 import { reviewPausePoint } from '../../session/review-control.js';
 import { LENSES } from '../lenses/lenses.js';
-import { publishHeldBack } from '../consolidate.js';
+import { publishHeldBack, type CandidateFinding } from '../consolidate.js';
 import { parseReviewerOutput, salvageReviewerOutput } from '../reviewer.js';
-import type { ReviewUnit } from '../units.js';
+import { unitRecord, type ReviewUnit } from '../units.js';
 import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
-import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
+import { poolContext, publishCoverage, publishUnits, type ReviewRun } from './context.js';
+import { lensContribution, lensPasses, runLensPasses, type LensPass } from './native-lenses.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
-import { nativeRepros, verifyNativeRepro } from './native-verification.js';
+import { nativeRepros, verifyNativeRepro, type NativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
 import { understandChanges } from './understand.js';
@@ -88,57 +89,71 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		lenses
 	};
 
-	run.candidates = [];
-	run.units = [unit];
+	const passes: LensPass[] = input.speed === 'spark' ? [{ unit }] : lensPasses(unit);
 
-	run.assignments = [
-		{ ...unit, role: 'reviewer', status: 'running', model: config.model, startedAt: new Date().toISOString() }
-	];
+	run.candidates = [];
+	run.units = passes.map((pass) => pass.unit);
+	run.assignments = run.units.map((item) => ({ ...unitRecord(item), model: config.model }));
 
 	assignCoverage(run.coverage, unit);
 	publishUnits(run, 1);
 	publishCoverage(run);
 	events?.onStage?.('reviewing');
-	await reviewPausePoint(signal);
-	run.budget.spend();
-	publishBudget(run);
 
-	const { output, repros } = await review(
-		{
-			model: config.model,
-			reasoningEffort: config.reasoningEffort,
-			checkout: revision.checkoutPath,
-			headSha: revision.headSha,
-			prompt: nativePrompt(run, patch, lenses, {
-				compact,
-				execution,
-				readTools: agent?.id === 'opencode' && !execution,
-				contextWindow: config.contextWindow
-			}),
-			diff: patch.diff,
-			signal,
-			outputLimit: compact ? 16_384 : undefined,
-			execution
-		},
-		(text) => {
-			const raw = extractJsonValue(text);
-			const parsed = parseReviewerOutput(raw);
-			const output = parsed ?? salvageReviewerOutput(raw);
+	const promptOptions = {
+		compact,
+		execution,
+		readTools: agent?.id === 'opencode' && !execution,
+		contextWindow: config.contextWindow
+	};
 
-			if (!output) throw new Error(`${agent?.name ?? config.model} did not return a valid native review result.`);
+	const prompts = passes.map((pass) => ({
+		unit: pass.unit,
+		prompt: nativePrompt(run, patch, lenses, { ...promptOptions, depth: pass.depth })
+	}));
 
-			return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
-		}
+	const results = await runLensPasses(run, prompts, (prompt) =>
+		review(
+			{
+				model: config.model,
+				reasoningEffort: config.reasoningEffort,
+				checkout: revision.checkoutPath,
+				headSha: revision.headSha,
+				prompt,
+				diff: patch.diff,
+				signal,
+				outputLimit: compact ? 16_384 : undefined,
+				execution
+			},
+			(text) => {
+				const raw = extractJsonValue(text);
+				const parsed = parseReviewerOutput(raw);
+				const output = parsed ?? salvageReviewerOutput(raw);
+
+				if (!output) throw new Error(`${agent?.name ?? config.model} did not return a valid native review result.`);
+
+				return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
+			}
+		)
 	);
 
-	applyUnitResult(
-		unit,
-		run.assignments,
-		{ ...poolContext(run), subagentRequests: 0, onFinished: undefined },
-		config.model,
-		output,
-		[]
-	);
+	const ctx = { ...poolContext(run), subagentRequests: 0, onFinished: undefined };
+	const checks: ReproCheck[] = [];
+
+	for (const [index, result] of results.entries()) {
+		if (!result) continue;
+
+		const item = passes[index].unit;
+		const start = run.candidates.length;
+
+		applyUnitResult(item, run.assignments, ctx, config.model, result.output, []);
+
+		checks.push(
+			...run.candidates.slice(start).map((candidate, offset) => ({ candidate, repro: result.repros[offset] }))
+		);
+
+		if (passes.length > 1) events?.onLog?.(`${item.title} returned ${result.output.findings.length} finding(s).`);
+	}
 
 	for (const candidate of run.candidates) {
 		if (candidate.valid)
@@ -149,49 +164,72 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			};
 	}
 
-	if (execution && repros.some(Boolean)) {
-		events?.onStage?.('verify');
-
-		let remaining = 3;
-
-		for (const [index, repro] of repros.entries()) {
-			const candidate = run.candidates[index];
-
-			if (!repro || !candidate?.valid || candidate.category === 'security' || findingKind(candidate.category) !== 'bug')
-				continue;
-			if (!remaining--) break;
-			await reviewPausePoint(signal);
-
-			try {
-				events?.onLog?.(`Checking functional repro for ${candidate.candidateId}`);
-
-				candidate.verification = await verifyNativeRepro(
-					repro,
-					(tree, command) =>
-						runNativeCheck(
-							revision.checkoutPath,
-							tree === 'head' ? revision.headSha : revision.mergeBaseSha,
-							command,
-							signal
-						),
-					(command, content, code) => run.evidence.recordRun(command, content, code)
-				);
-
-				events?.onLog?.(`Functional repro: ${candidate.verification.reason}`);
-				publishHeldBack(candidate, run.ledger);
-			} catch {
-				signal.throwIfAborted();
-
-				candidate.verification = {
-					status: 'unverified',
-					outcome: 'not-run',
-					reason: 'The native verification sandbox could not rerun the check.'
-				};
-			}
-		}
-	}
+	if (execution && !signal.aborted) await verifyRepros(run, revision, checks);
 
 	publishCoverage(run);
 
-	return completeReview(run, consolidate(run));
+	const consolidated = consolidate(run);
+
+	if (passes.length > 1) {
+		const counts = lensContribution(consolidated.confirmed, run.candidates, passes);
+
+		events?.onLog?.(`Lens contribution: ${JSON.stringify(counts)}.`);
+	}
+
+	return completeReview(run, consolidated);
+}
+
+interface ReproCheck {
+	candidate: CandidateFinding;
+	repro: NativeRepro | undefined;
+}
+
+/** Reruns at most three functional repros the reviewers supplied for valid non-security bugs, in pass order. */
+async function verifyRepros(
+	run: ReviewRun,
+	revision: NonNullable<ReviewRun['input']['revision']>,
+	checks: ReproCheck[]
+) {
+	const { events } = run;
+	const signal = run.controller.signal;
+
+	if (!checks.some(({ repro }) => repro)) return;
+
+	events?.onStage?.('verify');
+
+	let remaining = 3;
+
+	for (const { candidate, repro } of checks) {
+		if (!repro || !candidate.valid || candidate.category === 'security' || findingKind(candidate.category) !== 'bug')
+			continue;
+		if (!remaining--) break;
+		await reviewPausePoint(signal);
+
+		try {
+			events?.onLog?.(`Checking functional repro for ${candidate.candidateId}`);
+
+			candidate.verification = await verifyNativeRepro(
+				repro,
+				(tree, command) =>
+					runNativeCheck(
+						revision.checkoutPath,
+						tree === 'head' ? revision.headSha : revision.mergeBaseSha,
+						command,
+						signal
+					),
+				(command, content, code) => run.evidence.recordRun(command, content, code)
+			);
+
+			events?.onLog?.(`Functional repro: ${candidate.verification.reason}`);
+			publishHeldBack(candidate, run.ledger);
+		} catch {
+			signal.throwIfAborted();
+
+			candidate.verification = {
+				status: 'unverified',
+				outcome: 'not-run',
+				reason: 'The native verification sandbox could not rerun the check.'
+			};
+		}
+	}
 }

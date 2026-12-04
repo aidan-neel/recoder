@@ -186,8 +186,23 @@ for bounded file reads and searches.
 
 The default is tuned whole-PR native review. It needs Linux with working
 nested Bubblewrap namespaces and an authenticated Devin, Codex or Claude Code
-Review model. It uses one CLI session with no Recoder MCP, Specialist passes
-or independent verification; self-checked findings are marked unverified.
+Review model. It runs two independent CLI sessions, one after the other, with
+no Recoder MCP, Specialist passes or independent verification; self-checked
+findings are marked unverified. Both sessions get the same hunks, rules and
+general audit. Each adds one depth lens: the logic lens reads inside the
+changed functions (condition polarity and boundaries, empty, falsy and sentinel
+values, precedence and ordering, error and early-return paths, cleanup), and
+the contracts lens reads outside them (callers and callees in `/head`, old
+behavior in the removed lines of `/diff`, shared or cached state, lifecycle,
+ordering and concurrency). The prompts are built before either session runs,
+so neither sees the other's findings. Each lens is its own assignment, so
+consolidation merges restatements of one defect by claim, including an
+unproven bug two lenses anchor in different files when both trace through a
+shared place. If one lens fails or the review deadline stops it, the other
+lens's findings stand and the failed assignment records why; the review fails
+only when neither lens returns. The events log ends with each lens's share of
+the published findings (`Lens contribution`). `spark` speed runs a single
+session without a depth lens.
 If the harness or runtime is unsupported, the review fails explicitly. Set
 `RECODER_REVIEWER_MODE=current` to run the previous pipeline (including for the
 saved Current benchmark arm).
