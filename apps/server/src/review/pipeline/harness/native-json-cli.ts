@@ -12,6 +12,8 @@ interface NativeJsonSession {
 	name: string;
 	args: string[];
 	stdin: string | null;
+	/** System text when the session does not use the call prompt as its system prompt. */
+	instructions?: string;
 	line(line: string): void;
 	finish(exit: CliExit): { text: string; error?: Error };
 	usage(): TokenUsage | null;
@@ -28,7 +30,9 @@ export async function runNativeJsonCli<T>(
 	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, session.harness));
 
 	try {
-		await retainReviewerPrompt(call.prompt + (session.stdin ? `\n\n${session.stdin}` : ''), env, session.harness);
+		const prompt = [session.instructions ?? call.prompt, session.stdin].filter(Boolean).join('\n\n');
+
+		await retainReviewerPrompt(prompt, env, session.harness);
 
 		const result = await meter.attempt(
 			call.signal,
