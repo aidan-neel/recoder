@@ -54,6 +54,45 @@ test('native review fits multibyte guidance, file entries and the preview within
 	expect(patch.diff).toContain(patch.files.at(-1)!.path);
 });
 
+test('a compact native prompt indexes hunks that do not fit the preview', () => {
+	const inventory = buildInventory(file('src/a.ts', [9000, 9000, 9000, 9000]) + '\n');
+	const patch = nativePatch(inventory);
+	const prompt = nativePrompt({ inventory, input: {}, dismissals: [] }, patch, [], { compact: true });
+	const previewed = patch.hunks.filter(({ text }) => prompt.includes(text));
+
+	expect(previewed).toHaveLength(2);
+
+	for (const { header } of patch.hunks) expect(prompt).toContain(header);
+});
+
+test('context-window trimming keeps trimmed preview hunks indexed while space allows', () => {
+	const inventory = buildInventory(file('src/a.ts', [4500, 4500, 4500]) + '\n');
+	const patch = nativePatch(inventory);
+	const run = { inventory, input: {}, dismissals: [] };
+	const contextWindow = 16_384;
+	const unbounded = nativePrompt(run, patch, [], { compact: true });
+	const prompt = nativePrompt(run, patch, [], { compact: true, contextWindow });
+
+	expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(contextWindow * 0.75 - 1024);
+
+	expect(
+		patch.hunks.some(
+			({ header, text }) => unbounded.includes(text) && !prompt.includes(text) && prompt.includes(header)
+		)
+	).toBe(true);
+});
+
+test('read-tool prompts never mention shell', () => {
+	const inventory = buildInventory(file('src/a.ts', [20]) + '\n');
+	const patch = nativePatch(inventory);
+
+	for (const compact of [false, true]) {
+		const prompt = nativePrompt({ inventory, input: {}, dismissals: [] }, patch, [], { compact, readTools: true });
+
+		expect(prompt).not.toMatch(/\bshell\b/i);
+	}
+});
+
 test.each([false, true])(
 	'bounded native prompts trim repository context before direction (oversized: %s)',
 	(oversized) => {
