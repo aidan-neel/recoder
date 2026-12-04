@@ -67,8 +67,14 @@ export function nativePatch(inventory: ReviewInventory, scope?: UnitScope) {
 	return { files, hunks, diff: [files.map(fileEntry).join('\n'), ...hunks.map(({ text }) => text)].join('\n\n') };
 }
 
-const COMPACT =
-	'The numbered diff is your starting evidence, not the whole story. Skip orientation commands (pwd, ls, broad searches). When a hunk depends on code outside it, read the full enclosing function and its callers or callees: batch independent grep -n and numbered sed ranges in the same call, up to 120 lines per range. Read each range once. Aim for at most twelve shell calls; do not spend one just on notes. If you need scratch notes, append short bullets together with a context read.';
+/** Bytes one compact shell call prints before the sandbox cuts it off: about 300 numbered source lines. */
+export const COMPACT_OUTPUT_LIMIT = 24_576;
+
+/**
+ * Batching guidance sized to {@link COMPACT_OUTPUT_LIMIT}, so a batch of reads fits one call's output and a cut
+ * range is read again rather than treated as seen.
+ */
+const COMPACT = `The numbered diff is your starting evidence, not the whole story. Skip orientation commands (pwd, ls, broad searches). When a hunk depends on code outside it, read the full enclosing function and its callers or callees: batch independent grep -n and numbered sed ranges in the same call, about 300 numbered lines in total per call, because each call prints at most ${COMPACT_OUTPUT_LIMIT / 1024} KB and the rest is cut off. Read each range once; output marked as truncated was not shown, so read the missing part in another call. Aim for at most twelve shell calls; do not spend one just on notes. If you need scratch notes, append short bullets together with a context read.`;
 
 function fileEntry(file: InventoryFile): string {
 	const path = `${file.oldPath ? `${JSON.stringify(file.oldPath)} → ` : ''}${JSON.stringify(file.path)}`;

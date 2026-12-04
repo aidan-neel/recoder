@@ -120,7 +120,10 @@ test.skipIf(!supportsNestedBubblewrap())(
 				const bounded = Bun.spawnSync([...sandbox.args.slice(0, -1), '/bin/bash', '-c', 'printf "%05000d" 0; exit 7']);
 
 				expect(bounded.exitCode).toBe(7);
-				expect(bounded.stdout.toString()).toBe(`${'0'.repeat(4096)}\n[output truncated; narrow the query]\n`);
+
+				expect(bounded.stdout.toString()).toBe(
+					`${'0'.repeat(4096)}\n[output truncated: 904 more bytes were not shown; read them with a narrower command]\n`
+				);
 			} finally {
 				await sandbox.close();
 			}
@@ -176,7 +179,11 @@ test.skipIf(!supportsNestedBubblewrap())(
 				]);
 
 				expect(result.exitCode).toBe(7);
-				expect(result.stdout.toString()).toBe(`${'0'.repeat(4096)}\n[output truncated; narrow the query]\n`);
+
+				expect(result.stdout.toString()).toBe(
+					`${'0'.repeat(4096)}\n[output truncated: 904 more bytes were not shown; read them with a narrower command]\n`
+				);
+
 				expect(await Bun.file(join(sandbox.root, 'notes/work/input')).text()).toBe('after');
 				expect(await Bun.file(join(root, 'input')).text()).toBe('before');
 			} finally {

@@ -37,7 +37,7 @@ There is no automatic fallback.
 
 Whole-PR native reviews can run bounded functional tests in a writable snapshot by default; the head stays read-only.
 Recoder reruns a supplied functional repro against separate clean head and base snapshots before marking it reproduced.
-Commands run offline and use installed or vendored dependencies. Set `RECODER_EXEC=off` or pass `--no-exec` to skip execution.
+Commands run offline and use installed or vendored dependencies. The reviewer is offered execution only when a changed file's language has a runtime in the sandbox (`/usr/bin`, `/bin`, or the toolchain's `bin`) or the package mirrors are on; otherwise the review stays read-only and `execReason` says why. Set `RECODER_EXEC=off` or pass `--no-exec` to skip execution.
 If needed, `RECODER_NATIVE_TOOLCHAIN_DIR` points to a trusted toolchain-only directory mounted read-only as `/tools` with `/tools/bin` on PATH.
 
 ## Model fallback

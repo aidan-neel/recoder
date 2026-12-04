@@ -15,7 +15,8 @@ import type { ReviewUnit } from '../units.js';
 import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
-import { nativePatch, nativePrompt } from './native-prompt.js';
+import { COMPACT_OUTPUT_LIMIT, nativePatch, nativePrompt } from './native-prompt.js';
+import { changeHasRuntime, sandboxHasCommand } from './native-runtimes.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { nativeRepros, verifyNativeRepro } from './native-verification.js';
@@ -41,8 +42,12 @@ export async function runNativeReview(run: ReviewRun) {
 		: reviewWholePr(run, compact, false);
 }
 
-async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolean) {
+async function reviewWholePr(run: ReviewRun, compact: boolean, allowExecution: boolean) {
 	const { input, events } = run;
+
+	const changed = run.inventory.files.filter((file) => !file.excludeReason).map((file) => file.path);
+	const execution = allowExecution && (!!registrySocket() || changeHasRuntime(changed, sandboxHasCommand));
+
 	const config = configForOrchestrator();
 	const revision = input.revision;
 	const signal = run.controller.signal;
@@ -63,7 +68,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
 
-	run.execReason = execution ? null : 'Repository commands are limited to an isolated read-only checkout.';
+	run.execReason = null;
+	if (!allowExecution) run.execReason = 'Repository commands are limited to an isolated read-only checkout.';
+	else if (!execution) run.execReason = 'No runtime for the changed languages is installed in the review sandbox.';
 
 	events?.onLog?.(
 		run.execReason ??
@@ -117,7 +124,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			}),
 			diff: patch.diff,
 			signal,
-			outputLimit: compact ? 16_384 : undefined,
+			outputLimit: compact ? COMPACT_OUTPUT_LIMIT : undefined,
 			execution
 		},
 		(text) => {

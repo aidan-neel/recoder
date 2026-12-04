@@ -193,8 +193,11 @@ If the harness or runtime is unsupported, the review fails explicitly. Set
 saved Current benchmark arm).
 
 The default native variant, `compact`, uses a 24,000-character hunk preview, a
-16 KiB output cap per shell command, and reads of the enclosing function and
-its callers when a hunk depends on them. The prompt lists the ID and header of
+24 KiB output cap per shell command, and reads of the enclosing function and
+its callers when a hunk depends on them. The prompt asks for about 300 numbered
+lines per call so a batch fits the cap. A cut output ends with the number of
+bytes left out, so the reviewer reads the rest instead of treating it as seen.
+The prompt lists the ID and header of
 each hunk the preview leaves out, and the full hunk stays in `/diff`. Set
 `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the earlier noncompact
 whole-PR arm.

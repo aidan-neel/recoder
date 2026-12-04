@@ -159,7 +159,7 @@ function commandShell(
 								]
 							: []),
 						outputLimit
-							? `set -o pipefail; /bin/bash "$@" 2>&1 | { head -c ${outputLimit}; if [ "$(wc -c)" -gt 0 ]; then printf "\\n[output truncated; narrow the query]\\n"; fi; }`
+							? `set -o pipefail; /bin/bash "$@" 2>&1 | { head -c ${outputLimit}; rest=$(wc -c); if [ "$rest" -gt 0 ]; then printf "\\n[output truncated: %d more bytes were not shown; read them with a narrower command]\\n" "$rest"; fi; }`
 							: '/bin/bash "$@"'
 					].join('\n')
 				) +
