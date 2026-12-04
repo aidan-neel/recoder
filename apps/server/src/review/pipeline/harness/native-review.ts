@@ -117,7 +117,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			}),
 			diff: patch.diff,
 			signal,
-			outputLimit: compact ? 4096 : undefined,
+			outputLimit: compact ? 16_384 : undefined,
 			execution
 		},
 		(text) => {

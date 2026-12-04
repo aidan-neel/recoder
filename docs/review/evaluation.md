@@ -192,10 +192,12 @@ If the harness or runtime is unsupported, the review fails explicitly. Set
 `RECODER_REVIEWER_MODE=current` to run the previous pipeline (including for the
 saved Current benchmark arm).
 
-The default native variant, `compact`, uses a 12,000-character hunk preview, a
-4 KiB output cap per shell command, and targeted reads. Unshown hunks remain
-available in `/diff`. Set `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the
-earlier noncompact whole-PR arm.
+The default native variant, `compact`, uses a 24,000-character hunk preview, a
+16 KiB output cap per shell command, and reads of the enclosing function and
+its callers when a hunk depends on them. The prompt lists the ID and header of
+each hunk the preview leaves out, and the full hunk stays in `/diff`. Set
+`RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the earlier noncompact
+whole-PR arm.
 
 For scoped experiments, use `RECODER_NATIVE_REVIEW_VARIANT=scoped` or
 `scoped-specialist`. Both group small changes and split larger files at hunk
