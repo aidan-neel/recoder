@@ -10,6 +10,8 @@ const repro = z.object({
 	failureOutput: z.string().trim().min(8).max(300)
 });
 
+export type NativeRepro = z.infer<typeof repro>;
+
 export function nativeRepros(raw: unknown) {
 	const parsed = z.object({ findings: z.array(z.object({ repro: z.unknown().optional() })).max(50) }).safeParse(raw);
 
@@ -23,7 +25,7 @@ export function nativeRepros(raw: unknown) {
 }
 
 export async function verifyNativeRepro(
-	check: z.infer<typeof repro>,
+	check: NativeRepro,
 	run: (revision: 'head' | 'base', command: string) => Promise<ProcessOutput>,
 	record: (command: string, content: string, exitCode: number) => string
 ): Promise<FindingVerification> {

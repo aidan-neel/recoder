@@ -20,7 +20,7 @@ Find a term first in the glossary, then open the file it names.
 
 ## Map of the pipeline
 
-The entry point is `runAdaptiveReview` in `apps/server/src/review/pipeline/harness/run.ts`. By default it dispatches to one tuned native CLI session; see [configuration.md](configuration.md) for requirements and fallback. The stages below describe the previous pipeline (`RECODER_REVIEWER_MODE=current`); [pipeline.md](pipeline.md) has its details and types.
+The entry point is `runAdaptiveReview` in `apps/server/src/review/pipeline/harness/run.ts`. By default it dispatches to a tuned native CLI session and a second residual discovery session; see [configuration.md](configuration.md) for requirements and fallback. The stages below describe the previous pipeline (`RECODER_REVIEWER_MODE=current`); [pipeline.md](pipeline.md) has its details and types.
 
 | Stage                                    | Entry file                                                 | Output type                                   |
 | ---------------------------------------- | ---------------------------------------------------------- | --------------------------------------------- |

@@ -186,8 +186,13 @@ for bounded file reads and searches.
 
 The default is tuned whole-PR native review. It needs Linux with working
 nested Bubblewrap namespaces and an authenticated Devin, Codex or Claude Code
-Review model. It uses one CLI session with no Recoder MCP, Specialist passes
-or independent verification; self-checked findings are marked unverified.
+Review model. It uses two CLI sessions with no Recoder MCP, Specialist passes
+or independent verification; self-checked findings are marked unverified. The
+second session is a residual discovery pass: it sees the first pass's findings
+and the hunks the first pass did not confirm examining, and reports only new
+regressions. Its findings merge with the first pass's through the usual
+consolidation. If the second session fails, the first pass's findings stand and
+the log says why. Spark reviews and reviews with no model calls left skip it.
 If the harness or runtime is unsupported, the review fails explicitly. Set
 `RECODER_REVIEWER_MODE=current` to run the previous pipeline (including for the
 saved Current benchmark arm).

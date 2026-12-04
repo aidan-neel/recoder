@@ -79,6 +79,8 @@ function fileEntry(file: InventoryFile): string {
 interface NativePromptOptions {
 	compact: boolean;
 	focus?: string;
+	/** The second discovery pass's brief, shown right after the instructions. */
+	residual?: string;
 	execution?: boolean;
 	readTools?: boolean;
 	contextWindow?: number;
@@ -88,7 +90,7 @@ export function nativePrompt(
 	run: Pick<ReviewRun, 'inventory' | 'dismissals'> & { input: Pick<ReviewRun['input'], 'instructions'> },
 	patch: ReturnType<typeof nativePatch>,
 	lenses: LensId[],
-	{ compact, focus, execution, readTools, contextWindow }: NativePromptOptions
+	{ compact, focus, residual, execution, readTools, contextWindow }: NativePromptOptions
 ): string {
 	const { inventory, input } = run;
 	const guidance = inventory.instructionFiles.map((file) => `${file.path}\n${file.excerpt}`).join('\n\n');
@@ -140,6 +142,7 @@ export function nativePrompt(
 		[
 			prefix,
 			`Enabled finding categories: ${lensCategories(lenses).join(', ')}.`,
+			residual,
 			focus &&
 				`Review only the assigned hunks below; other files are context only. Lead focus (advisory, not evidence): ${focus}`,
 			...notes,
