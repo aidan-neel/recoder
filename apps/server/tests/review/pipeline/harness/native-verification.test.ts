@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { nativeRepros, verifyNativeRepro } from '../../../../src/review/pipeline/harness/native-verification';
+import { parseReviewerOutput } from '../../../../src/review/pipeline/reviewer';
 
 const check = {
 	command: './test.sh',
@@ -50,4 +51,37 @@ test('does not publish verification evidence for a failure also present on base'
 	);
 
 	expect(result).toMatchObject({ status: 'unverified', outcome: 'inconclusive' });
+});
+
+test('reads findings and repros from a native answer that leads with hunk audits', () => {
+	const raw = {
+		hunkAudits: [{ hunkId: 'h1', decisions: 'Checked the empty-list guard.', rejectedLeads: 'None.' }],
+		findings: [
+			{
+				file: 'a.py',
+				line: 4,
+				side: 'new',
+				title: 'Empty input skips the guard',
+				body: 'An empty list returns the stale cache.',
+				category: 'correctness',
+				severity: 'medium',
+				claim: {
+					trigger: 'An empty list',
+					executionPath: [{ file: 'a.py', line: 4, note: 'skips the guard' }],
+					consequence: 'The stale cache is returned',
+					violatedContract: 'Empty input returns an empty result',
+					existingGuard: null
+				},
+				repro: check
+			}
+		],
+		examinedHunks: ['h1'],
+		gaps: []
+	};
+
+	const output = parseReviewerOutput(raw);
+
+	expect(output?.findings).toHaveLength(1);
+	expect(output).not.toHaveProperty('hunkAudits');
+	expect(nativeRepros(raw)).toEqual([check]);
 });

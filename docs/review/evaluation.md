@@ -195,7 +195,10 @@ saved Current benchmark arm).
 The default native variant, `compact`, uses a 24,000-character hunk preview, a
 16 KiB output cap per shell command, and reads of the enclosing function and
 its callers when a hunk depends on them. The prompt lists the ID and header of
-each hunk the preview leaves out, and the full hunk stays in `/diff`. Set
+each hunk the preview leaves out, and the full hunk stays in `/diff`. The
+reviewer writes a short `hunkAudits` entry for each changed source or config
+hunk before its findings. Recoder ignores the audits; they make the reviewer
+walk every hunk. A lead stays a finding unless code or a test refutes it. Set
 `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the earlier noncompact
 whole-PR arm.
 
