@@ -86,6 +86,8 @@ export interface NativeReviewCall {
 	reasoningEffort?: ReasoningEffort;
 	checkout: string;
 	headSha: string;
+	/** Mount this commit read-only at /base so the shell can read the code before the change. */
+	baseSha?: string;
 	prompt: string;
 	diff: string;
 	signal: AbortSignal;

@@ -92,13 +92,21 @@ const SYSTEM = [
 ];
 
 /** The outer CLI can contact its API. Only the wrapped shell can run reviewer commands. */
-function commandShell(
-	outputLimit: number | undefined,
-	cliBlocksNetwork: boolean | undefined,
-	execution: boolean,
-	toolchain: boolean,
-	registry: boolean
-): string {
+function commandShell({
+	outputLimit,
+	cliBlocksNetwork,
+	execution,
+	toolchain,
+	registry,
+	base
+}: {
+	outputLimit: number | undefined;
+	cliBlocksNetwork: boolean | undefined;
+	execution: boolean;
+	toolchain: boolean;
+	registry: boolean;
+	base: boolean;
+}): string {
 	const args = [
 		'--unshare-all',
 		...(cliBlocksNetwork && !registry ? ['--share-net'] : []),
@@ -109,6 +117,7 @@ function commandShell(
 		'--ro-bind',
 		'/head',
 		'/head',
+		...(base ? ['--ro-bind', '/base', '/base'] : []),
 		'--ro-bind',
 		'/diff',
 		'/diff',
@@ -230,9 +239,9 @@ export async function openNativeCommandSession(call: NativeReviewCall) {
 
 /** A tracked snapshot has no remotes, Git objects, local worktree files, or agent configuration. */
 async function materialize(checkout: string, sha: string, head: string, signal: AbortSignal): Promise<void> {
-	if (!/^[a-f0-9]{40,64}$/.test(sha)) throw new Error('Native review requires a full head commit ID.');
+	if (!/^[a-f0-9]{40,64}$/.test(sha)) throw new Error('Native review requires a full commit ID.');
 
-	const isolated = join(head, '..', 'snapshot.git');
+	const isolated = `${head}.git`;
 
 	const git = async (args: string[], extra: Record<string, string> = {}) => {
 		const child = Bun.spawn(['/usr/bin/git', ...args], {
@@ -244,7 +253,7 @@ async function materialize(checkout: string, sha: string, head: string, signal: 
 
 		const result = await new Response(child.stdout).text();
 
-		if ((await child.exited) !== 0) throw new Error('Could not materialize the native review head.');
+		if ((await child.exited) !== 0) throw new Error('Could not materialize a native review tree.');
 
 		return result.trimEnd();
 	};
@@ -284,6 +293,7 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 
 	try {
 		const head = join(root, 'head');
+		const base = call.baseSha ? join(root, 'base') : undefined;
 		const home = join(root, 'home');
 		const notes = join(root, 'notes');
 		const output = join(root, 'output');
@@ -296,20 +306,22 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 		const registry = execution ? registrySocket() : undefined;
 		const toolchain = execution && process.env.RECODER_NATIVE_TOOLCHAIN_DIR;
 
-		await Promise.all([head, home, notes, output].map((path) => mkdir(path, { mode: 0o700 })));
+		await Promise.all([head, home, notes, output, base].map((path) => path && mkdir(path, { mode: 0o700 })));
 
 		const setup = await Promise.allSettled([
 			materialize(call.checkout, call.headSha, head, call.signal),
+			base && call.baseSha && materialize(call.checkout, call.baseSha, base, call.signal),
 			options.prepareHome(home),
 			writeFile(
 				shell,
-				commandShell(
-					call.outputLimit ?? (execution ? 4096 : undefined),
-					options.cliBlocksNetwork,
+				commandShell({
+					outputLimit: call.outputLimit ?? (execution ? 4096 : undefined),
+					cliBlocksNetwork: options.cliBlocksNetwork,
 					execution,
-					!!toolchain,
-					!!registry
-				),
+					toolchain: !!toolchain,
+					registry: !!registry,
+					base: !!base
+				}),
 				{ mode: 0o700 }
 			),
 			writeFile(patch, call.diff, { mode: 0o600 }),
@@ -339,6 +351,7 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 			'--ro-bind',
 			head,
 			'/head',
+			...(base ? ['--ro-bind', base, '/base'] : []),
 			'--bind',
 			home,
 			sandboxHome,

@@ -192,10 +192,16 @@ If the harness or runtime is unsupported, the review fails explicitly. Set
 `RECODER_REVIEWER_MODE=current` to run the previous pipeline (including for the
 saved Current benchmark arm).
 
-The default native variant, `compact`, uses a 24,000-character hunk preview, a
+The default native variant, `compact`, uses a 48,000-character hunk preview, a
 16 KiB output cap per shell command, and reads of the enclosing function and
-its callers when a hunk depends on them. The prompt lists the ID and header of
-each hunk the preview leaves out, and the full hunk stays in `/diff`. Set
+its callers when a hunk depends on them. The preview first takes hunks at
+their diff size in risk order, then widens each source and config hunk with up
+to 35 head lines on each side while space remains. Neighbouring hunks in a
+file split the lines between them, so no line shows twice, and a hunk whose
+head text does not match the diff stays compact. `/diff` keeps the plain
+three-line context. The prompt lists the ID and header of each hunk the
+preview leaves out, and the full hunk stays in `/diff`. The reviewer shell
+reads the merge base at `/base` and the head at `/head`, both read-only. Set
 `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the earlier noncompact
 whole-PR arm.
 

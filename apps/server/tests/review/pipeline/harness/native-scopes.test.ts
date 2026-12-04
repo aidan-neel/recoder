@@ -55,12 +55,12 @@ test('native review fits multibyte guidance, file entries and the preview within
 });
 
 test('a compact native prompt indexes hunks that do not fit the preview', () => {
-	const inventory = buildInventory(file('src/a.ts', [9000, 9000, 9000, 9000]) + '\n');
+	const inventory = buildInventory(file('src/a.ts', Array(7).fill(9000)) + '\n');
 	const patch = nativePatch(inventory);
 	const prompt = nativePrompt({ inventory, input: {}, dismissals: [] }, patch, [], { compact: true });
 	const previewed = patch.hunks.filter(({ text }) => prompt.includes(text));
 
-	expect(previewed).toHaveLength(2);
+	expect(previewed).toHaveLength(5);
 
 	for (const { header } of patch.hunks) expect(prompt).toContain(header);
 });

@@ -8,56 +8,7 @@ import { openDevinNativeSandbox } from '../../../src/agents/devin/devin-native-r
 import { openNativeSandbox, runNativeCheck } from '../../../src/review/pipeline/harness/native-sandbox';
 import { withRegistry } from '../../../src/sandbox/registry-session';
 import { clearAllCaches } from '../../../src/util/ttl-cache';
-
-/** The runner must allow Bubblewrap to create another namespace from inside the outer sandbox. */
-function supportsNestedBubblewrap(): boolean {
-	const bwrap = '/usr/bin/bwrap';
-
-	if (process.platform !== 'linux' || Bun.which(bwrap) === null) return false;
-
-	const mounts = [
-		'--ro-bind',
-		'/usr',
-		'/usr',
-		'--symlink',
-		'usr/lib',
-		'/lib',
-		'--symlink',
-		'usr/lib64',
-		'/lib64',
-		'--proc',
-		'/proc',
-		'--dev',
-		'/dev',
-		'--tmpfs',
-		'/tmp',
-		'--chdir',
-		'/'
-	];
-
-	return (
-		Bun.spawnSync([
-			bwrap,
-			'--unshare-all',
-			'--share-net',
-			...mounts,
-			bwrap,
-			'--unshare-all',
-			...mounts,
-			'/usr/bin/true'
-		]).exitCode === 0
-	);
-}
-
-function gitFixture(root: string) {
-	return (...args: string[]) => {
-		const result = Bun.spawnSync(['git', '-C', root, ...args]);
-
-		expect(result.exitCode).toBe(0);
-
-		return result.stdout.toString().trim();
-	};
-}
+import { gitFixture, sandboxShell, supportsNestedBubblewrap } from '../../helpers/bubblewrap';
 
 test.skipIf(!supportsNestedBubblewrap())(
 	'native commands can read the head and write notes but cannot reach credentials, host services, or checkout writes',
@@ -112,12 +63,12 @@ test.skipIf(!supportsNestedBubblewrap())(
 					'printf notes > /notes/review.md'
 				].join('\n');
 
-				const result = Bun.spawnSync([...sandbox.args.slice(0, -1), '/bin/bash', '-c', command]);
+				const result = sandboxShell(sandbox, command);
 
 				expect({ code: result.exitCode, stderr: result.stderr.toString() }).toEqual({ code: 0, stderr: '' });
 				expect(await Bun.file(join(sandbox.root, 'notes/review.md')).text()).toBe('notes');
 
-				const bounded = Bun.spawnSync([...sandbox.args.slice(0, -1), '/bin/bash', '-c', 'printf "%05000d" 0; exit 7']);
+				const bounded = sandboxShell(sandbox, 'printf "%05000d" 0; exit 7');
 
 				expect(bounded.exitCode).toBe(7);
 				expect(bounded.stdout.toString()).toBe(`${'0'.repeat(4096)}\n[output truncated; narrow the query]\n`);

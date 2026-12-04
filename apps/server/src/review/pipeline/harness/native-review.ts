@@ -16,6 +16,7 @@ import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
+import { headSources } from './native-context.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { nativeRepros, verifyNativeRepro } from './native-verification.js';
@@ -103,17 +104,22 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	run.budget.spend();
 	publishBudget(run);
 
+	const readTools = agent?.id === 'opencode' && !execution;
+
 	const { output, repros } = await review(
 		{
 			model: config.model,
 			reasoningEffort: config.reasoningEffort,
 			checkout: revision.checkoutPath,
 			headSha: revision.headSha,
+			...(!readTools && { baseSha: revision.mergeBaseSha }),
 			prompt: nativePrompt(run, patch, lenses, {
 				compact,
 				execution,
-				readTools: agent?.id === 'opencode' && !execution,
-				contextWindow: config.contextWindow
+				readTools,
+				contextWindow: config.contextWindow,
+				sources: await headSources(revision, patch.files, signal),
+				base: !readTools
 			}),
 			diff: patch.diff,
 			signal,
