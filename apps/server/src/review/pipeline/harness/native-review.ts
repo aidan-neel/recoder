@@ -9,16 +9,18 @@ import { withProductRegistry } from '../../../sandbox/product-registry.js';
 import { registrySocket } from '../../../sandbox/registry-session.js';
 import { reviewPausePoint } from '../../session/review-control.js';
 import { LENSES } from '../lenses/lenses.js';
-import { publishHeldBack } from '../consolidate.js';
+import { publishHeldBack, type CandidateFinding } from '../consolidate.js';
 import { parseReviewerOutput, salvageReviewerOutput } from '../reviewer.js';
-import type { ReviewUnit } from '../units.js';
+import { unitRecord, type ReviewUnit } from '../units.js';
 import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
+import { reviewClusters } from './native-clusters.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
-import { nativeRepros, verifyNativeRepro } from './native-verification.js';
+import { clusterScopes, scopedUnits } from './native-scopes.js';
+import { nativeRepros, verifyNativeRepro, type NativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
 import { understandChanges } from './understand.js';
@@ -79,66 +81,83 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	if (!patch.files.length) return completeReview(run, consolidate(run));
 
 	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
+	const clusters = compact && input.speed !== 'spark' ? clusterScopes(patch) : null;
+	const split = clusters && run.budget.canSpend(clusters.length) ? clusters : null;
 
-	const unit: ReviewUnit = {
-		id: 'native',
-		title: 'Native review',
-		reason: 'The reviewer CLI examines the changed hunks and checks its findings.',
-		scope: patch.files.map((file) => ({ path: file.path, hunkIds: file.hunks.map(({ id }) => id) })),
-		lenses
-	};
+	const units: ReviewUnit[] = split
+		? scopedUnits(split).map((unit) => ({ ...unit, lenses }))
+		: [
+				{
+					id: 'native',
+					title: 'Native review',
+					reason: 'The reviewer CLI examines the changed hunks and checks its findings.',
+					scope: patch.files.map((file) => ({ path: file.path, hunkIds: file.hunks.map(({ id }) => id) })),
+					lenses
+				}
+			];
 
 	run.candidates = [];
-	run.units = [unit];
-
-	run.assignments = [
-		{ ...unit, role: 'reviewer', status: 'running', model: config.model, startedAt: new Date().toISOString() }
-	];
-
-	assignCoverage(run.coverage, unit);
+	run.units = units;
+	run.assignments = units.map((unit) => ({ ...unitRecord(unit), model: config.model }));
+	for (const unit of units) assignCoverage(run.coverage, unit);
 	publishUnits(run, 1);
 	publishCoverage(run);
 	events?.onStage?.('reviewing');
 	await reviewPausePoint(signal);
-	run.budget.spend();
-	publishBudget(run);
 
-	const { output, repros } = await review(
-		{
-			model: config.model,
-			reasoningEffort: config.reasoningEffort,
-			checkout: revision.checkoutPath,
-			headSha: revision.headSha,
-			prompt: nativePrompt(run, patch, lenses, {
-				compact,
-				execution,
-				readTools: agent?.id === 'opencode' && !execution,
-				contextWindow: config.contextWindow
-			}),
-			diff: patch.diff,
-			signal,
-			outputLimit: compact ? 16_384 : undefined,
-			execution
-		},
-		(text) => {
-			const raw = extractJsonValue(text);
-			const parsed = parseReviewerOutput(raw);
-			const output = parsed ?? salvageReviewerOutput(raw);
+	if (split) events?.onLog?.(`Reviewing ${units.length} file clusters in separate sessions.`);
 
-			if (!output) throw new Error(`${agent?.name ?? config.model} did not return a valid native review result.`);
+	const results = await reviewClusters(run, units, config.model, (unit) => {
+		const slice = split ? nativePatch(run.inventory, unit.scope) : patch;
+		const covered = new Set(slice.files.map(({ path }) => path));
 
-			return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
-		}
-	);
+		run.budget.spend();
+		publishBudget(run);
 
-	applyUnitResult(
-		unit,
-		run.assignments,
-		{ ...poolContext(run), subagentRequests: 0, onFinished: undefined },
-		config.model,
-		output,
-		[]
-	);
+		return review(
+			{
+				model: config.model,
+				reasoningEffort: config.reasoningEffort,
+				checkout: revision.checkoutPath,
+				headSha: revision.headSha,
+				prompt: nativePrompt(run, slice, lenses, {
+					compact,
+					otherFiles: split ? patch.files.filter(({ path }) => !covered.has(path)) : undefined,
+					execution,
+					readTools: agent?.id === 'opencode' && !execution,
+					contextWindow: config.contextWindow
+				}),
+				diff: patch.diff,
+				signal,
+				outputLimit: compact ? 16_384 : undefined,
+				execution
+			},
+			(text) => {
+				const raw = extractJsonValue(text);
+				const parsed = parseReviewerOutput(raw);
+				const output = parsed ?? salvageReviewerOutput(raw);
+
+				if (!output) throw new Error(`${agent?.name ?? config.model} did not return a valid native review result.`);
+
+				return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
+			}
+		);
+	});
+
+	const ctx = { ...poolContext(run), subagentRequests: 0, onFinished: undefined };
+	const checks: { candidate: CandidateFinding; repro: NativeRepro | undefined }[] = [];
+
+	for (const [index, unit] of units.entries()) {
+		const result = results[index];
+
+		if (!result) continue;
+
+		const start = run.candidates.length;
+
+		applyUnitResult(unit, run.assignments, ctx, config.model, result.output, []);
+		for (const [offset, candidate] of run.candidates.slice(start).entries())
+			checks.push({ candidate, repro: result.repros[offset] });
+	}
 
 	for (const candidate of run.candidates) {
 		if (candidate.valid)
@@ -149,15 +168,13 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			};
 	}
 
-	if (execution && repros.some(Boolean)) {
+	if (execution && checks.some(({ repro }) => repro)) {
 		events?.onStage?.('verify');
 
 		let remaining = 3;
 
-		for (const [index, repro] of repros.entries()) {
-			const candidate = run.candidates[index];
-
-			if (!repro || !candidate?.valid || candidate.category === 'security' || findingKind(candidate.category) !== 'bug')
+		for (const { candidate, repro } of checks) {
+			if (!repro || !candidate.valid || candidate.category === 'security' || findingKind(candidate.category) !== 'bug')
 				continue;
 			if (!remaining--) break;
 			await reviewPausePoint(signal);

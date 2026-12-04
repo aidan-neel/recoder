@@ -195,7 +195,22 @@ saved Current benchmark arm).
 The default native variant, `compact`, uses a 24,000-character hunk preview, a
 16 KiB output cap per shell command, and reads of the enclosing function and
 its callers when a hunk depends on them. The prompt lists the ID and header of
-each hunk the preview leaves out, and the full hunk stays in `/diff`. Set
+each hunk the preview leaves out, and the full hunk stays in `/diff`.
+
+A compact review splits a larger change into file clusters. The split happens
+when at least two source or config files change and the hunks total more than
+6,000 characters. It makes at most four clusters, balanced by source and config
+hunk size. A cluster that is too small to reduce its neighbor's load joins that
+neighbor. Each test, docs or other file goes to the cluster whose source file
+has the same name stem, or else the most leading directories in common. Each
+cluster runs the same deep prompt in its own session, two sessions at a time.
+The session previews only its own hunks and lists the other changed files for
+cross-file contracts. `/diff` holds the whole patch. Consolidation merges
+findings that two clusters both report. If a cluster fails while the review
+continues, its hunks become coverage gaps and the findings of the other
+clusters stay. If every cluster fails, or the review is stopped, the review
+fails. Smaller changes and Spark reviews keep one whole-PR session with the
+unchanged prompt. Set
 `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the earlier noncompact
 whole-PR arm.
 

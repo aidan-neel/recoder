@@ -12,7 +12,7 @@ import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewR
 import { withNativeOutputRetry } from './native-output.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
-import { scopedUnits } from './native-scopes.js';
+import { nativeScopes, scopedUnits } from './native-scopes.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
 import { understandChanges } from './understand.js';
@@ -86,7 +86,7 @@ export async function runScopedNativeReview(run: ReviewRun, specialist: boolean)
 
 	const patch = nativePatch(run.inventory);
 	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
-	const units = scopedUnits(patch).map((unit) => ({ ...unit, lenses }));
+	const units = scopedUnits(nativeScopes(patch)).map((unit) => ({ ...unit, lenses }));
 
 	if (!units.length) return completeReview(run, consolidate(run));
 

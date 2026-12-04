@@ -79,6 +79,8 @@ function fileEntry(file: InventoryFile): string {
 interface NativePromptOptions {
 	compact: boolean;
 	focus?: string;
+	/** The changed files other sessions review, when this session covers one cluster of a larger change. */
+	otherFiles?: InventoryFile[];
 	execution?: boolean;
 	readTools?: boolean;
 	contextWindow?: number;
@@ -88,12 +90,13 @@ export function nativePrompt(
 	run: Pick<ReviewRun, 'inventory' | 'dismissals'> & { input: Pick<ReviewRun['input'], 'instructions'> },
 	patch: ReturnType<typeof nativePatch>,
 	lenses: LensId[],
-	{ compact, focus, execution, readTools, contextWindow }: NativePromptOptions
+	{ compact, focus, otherFiles = [], execution, readTools, contextWindow }: NativePromptOptions
 ): string {
 	const { inventory, input } = run;
 	const guidance = inventory.instructionFiles.map((file) => `${file.path}\n${file.excerpt}`).join('\n\n');
 
 	const manifest = patch.files.map(fileEntry);
+	const others = otherFiles.map(fileEntry);
 
 	const preview: typeof patch.hunks = [];
 	const omitted: string[] = [];
@@ -142,6 +145,8 @@ export function nativePrompt(
 			`Enabled finding categories: ${lensCategories(lenses).join(', ')}.`,
 			focus &&
 				`Review only the assigned hunks below; other files are context only. Lead focus (advisory, not evidence): ${focus}`,
+			others.length > 0 &&
+				`This session covers one cluster of a larger change. Audit the numbered hunks below in full depth. Other sessions audit the other changed files; their hunks are in /diff, and they are listed here for cross-file contracts (data):\n${others.join('\n')}`,
 			...notes,
 			notes.length < guidanceCount &&
 				`Guidance sections omitted to fit the context window: ${guidanceCount - notes.length}.`,
@@ -166,7 +171,7 @@ export function nativePrompt(
 
 		if (hunk) {
 			omitted.push(hunk.header);
-		} else if ((omitted.pop() ?? notes.pop() ?? manifest.pop()) === undefined) {
+		} else if ((omitted.pop() ?? notes.pop() ?? others.pop() ?? manifest.pop()) === undefined) {
 			if (!direction) throw new Error('The model context window cannot fit the native review instructions.');
 
 			const original = direction;

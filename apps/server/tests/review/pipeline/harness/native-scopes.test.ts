@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { nativePatch, nativePrompt } from '../../../../src/review/pipeline/harness/native-prompt';
-import { nativeScopes } from '../../../../src/review/pipeline/harness/native-scopes';
+import { clusterScopes, nativeScopes } from '../../../../src/review/pipeline/harness/native-scopes';
 import { buildInventory } from '../../../../src/review/pipeline/inventory';
 
 function file(path: string, sizes: number[]): string {
@@ -31,6 +31,57 @@ test('small files share a native scope and a large file splits without losing th
 	expect(scopes.flatMap((scope) => nativePatch(inventory, scope).hunks.map(({ id }) => id))).toEqual(
 		patch.hunks.map(({ id }) => id)
 	);
+});
+
+function hunkIds(scopes: { hunkIds: string[] }[][]): string[] {
+	return scopes.flatMap((scope) => scope.flatMap((entry) => entry.hunkIds));
+}
+
+test('a change whose hunks fit one scope, or with one runtime file, stays one whole-PR session', () => {
+	const small = buildInventory([file('src/a.ts', [1500]), file('src/b.ts', [1500])].join('\n') + '\n');
+	const oneSource = buildInventory([file('src/a.ts', [4000, 4000]), file('docs/a.md', [4000])].join('\n') + '\n');
+
+	expect(clusterScopes(nativePatch(small))).toBeNull();
+	expect(clusterScopes(nativePatch(oneSource))).toBeNull();
+});
+
+test('a larger multi-file change splits into balanced clusters, with each test beside its source', () => {
+	const inventory = buildInventory(
+		[
+			file('src/auth/login.ts', [3000]),
+			file('src/billing/charge.ts', [3000]),
+			file('tests/auth/login.test.ts', [800]),
+			file('tests/billing/charge.test.ts', [800])
+		].join('\n') + '\n'
+	);
+
+	const patch = nativePatch(inventory);
+	const scopes = clusterScopes(patch)!;
+
+	expect(scopes.map((scope) => scope.map(({ path }) => path).sort())).toEqual([
+		['src/auth/login.ts', 'tests/auth/login.test.ts'],
+		['src/billing/charge.ts', 'tests/billing/charge.test.ts']
+	]);
+
+	expect(hunkIds(scopes).sort()).toEqual(patch.hunks.map(({ id }) => id).sort());
+});
+
+test('a very large change is capped at four clusters and keeps every hunk', () => {
+	const inventory = buildInventory(
+		Array.from({ length: 10 }, (_, index) => file(`src/m${index}.ts`, [5000])).join('\n') + '\n'
+	);
+
+	const patch = nativePatch(inventory);
+	const scopes = clusterScopes(patch)!;
+
+	expect(scopes).toHaveLength(4);
+	expect(hunkIds(scopes).sort()).toEqual(patch.hunks.map(({ id }) => id).sort());
+});
+
+test('a cluster too small to lighten its neighbor folds into it, leaving one whole-PR session', () => {
+	const inventory = buildInventory([file('src/big.ts', [6500]), file('src/tiny.ts', [300])].join('\n') + '\n');
+
+	expect(clusterScopes(nativePatch(inventory))).toBeNull();
 });
 
 test('native review fits multibyte guidance, file entries and the preview within the context budget', () => {

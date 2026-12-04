@@ -182,7 +182,7 @@ export async function runOneUnit(item: ReviewUnit, records: ReviewAssignment[], 
 }
 
 /** Every hunk in a reviewer that failed is partially covered, with the reason. */
-function markUnitPartial(item: ReviewUnit, reason: string, ctx: PoolContext): void {
+export function markUnitPartial(item: ReviewUnit, reason: string, ctx: PoolContext): void {
 	for (const hunkId of new Set(item.scope.flatMap((entry) => entry.hunkIds))) {
 		const path = ctx.inventory.hunksById.get(hunkId)?.file.path ?? item.scope[0]?.path ?? '';
 
