@@ -15,6 +15,7 @@ import {
 	scratchDir,
 	stopOnShutdown
 } from '../cli-process';
+import { CheckedCatalog } from '../checked-catalog';
 import { promptText, systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, LineSplitter, streamCli } from '../cli-stream';
 import { quotedLine } from '../quoted-line';
@@ -71,11 +72,18 @@ export class GrokAgent extends CliAgent {
 	/** The home the status checks share: prepared once, kept until `stop`, so `models` and sign-in see one config. */
 	private homeDir: string | null = null;
 
+	/** The catalog the last sign-in check printed, since that check is itself `grok models`. */
+	private readonly checked = new CheckedCatalog<ModelEntry[]>();
+
 	/**
 	 * The account's models, from `grok models`; throws when the CLI is missing, cannot list, or lists none. When
 	 * `signal` aborts, the CLI process is killed and the call rejects.
 	 */
 	async models(signal?: AbortSignal): Promise<ModelEntry[]> {
+		const checked = this.checked.take(signal);
+
+		if (checked) return checked;
+
 		const { code, stdout, stderr } = await this.cliOutput(this.requirePath(), ['models'], MODELS_TIMEOUT_MS, signal);
 		const listed = parseGrokModels(stdout);
 
@@ -223,7 +231,15 @@ export class GrokAgent extends CliAgent {
 		const ran = await this.cliOutput(path, ['models'], STATUS_TIMEOUT_MS).catch(() => null);
 
 		if (ran === null) return { signedIn: null };
-		if (/logged in with/i.test(ran.stdout)) return { signedIn: true };
+
+		if (/logged in with/i.test(ran.stdout)) {
+			const listed = parseGrokModels(ran.stdout);
+
+			if (listed.length) this.checked.keep(listed);
+
+			return { signedIn: true };
+		}
+
 		if (ran.code !== 0 && SIGNED_OUT.test(`${ran.stderr}\n${ran.stdout}`)) return { signedIn: false };
 
 		return { signedIn: null };

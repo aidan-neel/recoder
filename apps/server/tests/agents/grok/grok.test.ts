@@ -173,3 +173,14 @@ test('detect reports the version and whether the CLI is signed in', async () => 
 	expect(signedIn.signedIn).toBe(true);
 	expect(unknown.signedIn).toBe(null);
 });
+
+test('the first listing after a signed-in check uses its catalog, and later listings run the CLI again', async () => {
+	const env = await fakeGrok({ FAKE_GROK_SIGNED_IN: '1' });
+	const agent = new GrokAgent(env);
+
+	await agent.detect();
+	env.FAKE_GROK_SIGNED_IN = '0';
+
+	expect((await agent.models()).length).toBeGreaterThan(0);
+	await expect(agent.models()).rejects.toThrow();
+});

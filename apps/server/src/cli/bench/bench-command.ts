@@ -1,5 +1,6 @@
 import { EXIT } from '../exit.js';
 import { writeStdout } from '../output/streams.js';
+import { withSpinner } from '../terminal/spinner.js';
 import type { Terminal } from '../terminal/terminal.js';
 import type { BenchRequest } from './bench-args.js';
 import { datasetSummaryView } from './bench-view.js';
@@ -10,7 +11,11 @@ export async function runBenchCommand(request: BenchRequest, terminal: Terminal)
 		writeStdout(`${terminal.audience === 'program' ? JSON.stringify({ schemaVersion: 1, ...data }) : human}\n`);
 
 	if (request.kind === 'add' || request.kind === 'verify') {
-		const summary = await (request.kind === 'add' ? addDataset(request.source) : verifyDataset(request.name));
+		const summary = await withSpinner(
+			request.kind === 'add' ? 'Adding the dataset' : 'Checking the dataset',
+			terminal,
+			() => (request.kind === 'add' ? addDataset(request.source) : verifyDataset(request.name))
+		);
 
 		await print({ dataset: summary }, datasetSummaryView(summary, terminal.out));
 
@@ -29,7 +34,9 @@ export async function runBenchCommand(request: BenchRequest, terminal: Terminal)
 		}
 
 		case 'audit': {
-			const audit = await auditDataset(request.name, request.caseId, request.prompts);
+			const audit = await withSpinner(`Auditing ${request.caseId}`, terminal, () =>
+				auditDataset(request.name, request.caseId, request.prompts)
+			);
 
 			await print({ audit }, `${audit.case}: passed blind audit (${audit.prompts} captured prompts checked).`);
 			break;

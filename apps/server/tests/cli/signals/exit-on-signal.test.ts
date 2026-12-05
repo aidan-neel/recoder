@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { exitOnSignalAfter, signalExitCode } from '../../../src/cli/signals/exit-on-signal';
+import { exitOnSignalAfter, exitOnSignalDuring, signalExitCode } from '../../../src/cli/signals/exit-on-signal';
 
 /** The stop listeners other tests left on this process, set aside so only the ones under test hear the stop. */
 let others: ((signal: 'SIGTERM') => void)[] = [];
@@ -51,6 +51,31 @@ test('a stop after the write ends the process at once, and no stop ends nothing'
 		process.emit('SIGTERM');
 
 		expect(exit.mock.calls).toEqual([[signalExitCode('SIGTERM')]]);
+	} finally {
+		exit.mockRestore();
+	}
+});
+
+test('a stop during setup ends the process at once, and a stop after setup is left to later listeners', async () => {
+	const exit = exitSpy();
+	const setup = Promise.withResolvers<string>();
+
+	try {
+		process.on('SIGTERM', () => undefined);
+
+		const ended = exitOnSignalDuring(() => setup.promise);
+
+		process.emit('SIGTERM');
+
+		expect(exit.mock.calls).toEqual([[signalExitCode('SIGTERM')]]);
+
+		setup.resolve('ready');
+
+		expect(await ended).toBe('ready');
+
+		process.emit('SIGTERM');
+
+		expect(exit).toHaveBeenCalledTimes(1);
 	} finally {
 		exit.mockRestore();
 	}
