@@ -100,3 +100,23 @@ test('models refuses a flag it does not have, and a --provider with no name', ()
 test('models --help prints its help beside a flag that would not parse', () => {
 	expect(parse('models', '--limit', '--help')).toEqual({ command: 'help', topic: 'models' });
 });
+
+test('model list reads the same flags as models and lists every model', () => {
+	expect(parse('model', 'list')).toEqual({ command: 'model list', query: { providers: null, search: null } });
+
+	expect(parse('model', 'list', '--provider', 'OpenAI', '--search', 'gpt')).toEqual({
+		command: 'model list',
+		query: { providers: ['OpenAI'], search: 'gpt' }
+	});
+});
+
+test('model with no subcommand, or with --help, prints its help', () => {
+	expect(parse('model')).toEqual({ command: 'help', topic: 'model' });
+	expect(parse('model', '--help')).toEqual({ command: 'help', topic: 'model' });
+	expect(parse('model', 'list', '--help')).toEqual({ command: 'help', topic: 'model' });
+});
+
+test('model with a subcommand other than list is a usage error that names model list', () => {
+	expect(() => parse('model', 'show')).toThrow(usageError);
+	expect(() => parse('model', 'show')).toThrow('recoder model list');
+});

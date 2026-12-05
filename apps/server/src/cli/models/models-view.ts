@@ -11,17 +11,21 @@ const COLUMN_GAP = 3;
 const MAX_UNFILTERED_MODELS = 40;
 
 /**
- * `recoder models`: the models under their providers with the saved picks marked. A long list that no flag narrowed
- * is summed up by provider instead, with how to narrow it.
+ * How a person sees the models: `fit` sums a long list that no flag narrowed up by provider, as `recoder models` does;
+ * `every` lists each model however many there are, as `recoder model list` does.
  */
-export function modelsView(query: ModelsQuery): (list: ModelList, surface: Surface) => string[] {
+export type ModelsLayout = 'fit' | 'every';
+
+/** The models under their providers with the saved picks marked, or, for `fit`, a provider summary of a long list. */
+export function modelsView(query: ModelsQuery, layout: ModelsLayout): (list: ModelList, surface: Surface) => string[] {
 	const isNarrowed = query.providers !== null || query.search !== null;
+	const listsEvery = layout === 'every' || isNarrowed;
 
 	return (list, surface) =>
-		isNarrowed || list.models.length <= MAX_UNFILTERED_MODELS ? listView(list, surface) : overview(list, surface);
+		listsEvery || list.models.length <= MAX_UNFILTERED_MODELS ? listView(list, surface) : overview(list, surface);
 }
 
-/** The saved picks, how many models each provider has, and the two ways to list fewer. */
+/** The saved picks, how many models each provider has, the two ways to list fewer, and how to list them all. */
 function overview(list: ModelList, surface: Surface): string[] {
 	const { paint } = surface;
 	const providers = providersOf(list.models);
@@ -36,7 +40,8 @@ function overview(list: ModelList, surface: Surface): string[] {
 	const narrowing = commandRows(
 		[
 			[`recoder models --provider "${providers[0]}"`, "List one provider's models"],
-			['recoder models --search opus', 'Find models by name or id']
+			['recoder models --search opus', 'Find models by name or id'],
+			['recoder model list', 'List every model tag']
 		],
 		surface
 	);
