@@ -143,7 +143,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 		RECODER_BENCHMARK_RESERVATION_USD: String(benchReservation(config.budgetCap, config.concurrency))
 	};
 
-	const child = Bun.spawn([...selfCommand(Bun.main), '--bench-worker', phase, directory, run.dataset, id], {
+	const child = Bun.spawn([...selfCommand(Bun.main), '-p', '--bench-worker', phase, directory, run.dataset, id], {
 		cwd: folder,
 		env,
 		stdin: new Blob([run.prices]),
@@ -153,7 +153,9 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 	});
 
 	const decoder = new TextDecoder();
+	const logFile = join(folder, 'events.log');
 	let pending = '';
+	let said: string[] = [];
 
 	const log = async (line: string) => {
 		let event: { step?: string; findings?: number; network?: RegistryEgressEvent } | undefined;
@@ -172,6 +174,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 		const text = cleanBenchText(event?.step ?? line);
 
 		if (!text) return;
+		if (!event) said = [...said.slice(-2), text];
 		if (event?.step === 'Adjudicating') entry.status = 'adjudicating';
 		if (event?.step === 'verify') entry.verifying = true;
 		if (event?.step === 'consolidation') entry.verifying = false;
@@ -182,7 +185,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 
 		entry.events = [...entry.events.slice(-99), stamped];
 		run.onChange(entry);
-		await appendFile(join(folder, 'events.log'), `${stamped}\n`, { mode: 0o600 });
+		await appendFile(logFile, `${stamped}\n`, { mode: 0o600 });
 	};
 
 	for await (const chunk of child.stderr) {
@@ -196,7 +199,19 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 
 	const code = await child.exited;
 
-	if (code !== 0) throw new Error(`${phase} exited with code ${code}; see events.log.`);
+	if (code !== 0) throw new Error(workerFailure(phase, code, said, logFile));
+}
+
+/**
+ * Why a case's worker failed, from the lines it printed that were not progress events: with `-p` its error is one
+ * `recoder: …` line, and a crash leaves its last raw lines. The log path follows for the full history.
+ */
+export function workerFailure(phase: string, code: number | null, said: readonly string[], logFile: string): string {
+	const reason = said.map((line) => line.replace(/^recoder: /, '')).join(' · ');
+
+	return reason
+		? `${phase} failed: ${reason} (exit ${code}; log: ${logFile})`
+		: `${phase} exited with code ${code} without saying why; log: ${logFile}`;
 }
 
 /** Runs the cases not yet scored. `entries` are as {@link restoreCases} returned them, with their usage already read. */

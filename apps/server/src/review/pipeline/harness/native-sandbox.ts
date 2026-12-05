@@ -17,6 +17,7 @@ import {
 	registrySocket
 } from '../../../sandbox/registry-session.js';
 import { processOutput } from '../../../util/process.js';
+import { VERSION } from '../../../version.js';
 import { linuxNativePaths, OFFLINE_ENV, type NativeSandbox, type NativeSandboxOptions } from './native-paths.js';
 import { openSeatbeltSandbox, seatbeltUnavailableReason } from './native-seatbelt.js';
 import { populateNativeRoot } from './native-snapshot.js';
@@ -28,9 +29,19 @@ const bashPath = alpine && existsSync('/bin/bash') ? realpathSync('/bin/bash') :
 
 export const NATIVE_REVIEW_FALLBACK = 'Set RECODER_REVIEWER_MODE=current to use the previous pipeline.';
 
+/**
+ * Names the build that refused, so a copy that is older than macOS support, or a Linux container on a Mac, says so
+ * itself instead of reading as a missing macOS feature.
+ */
+function runningBuild() {
+	return `This is recoder ${VERSION} for ${process.platform}-${process.arch} at ${process.execPath}.`;
+}
+
 async function requireBubblewrap() {
 	if (process.platform !== 'linux' || !(await Bun.file(BWRAP).exists()))
-		throw new Error(`Native review requires macOS, or Linux with Bubblewrap at ${BWRAP}. ${NATIVE_REVIEW_FALLBACK}`);
+		throw new Error(
+			`Native review requires macOS, or Linux with Bubblewrap at ${BWRAP}. ${runningBuild()} ${NATIVE_REVIEW_FALLBACK}`
+		);
 }
 
 /** Probe before spending a model call; some container runtimes deny nesting despite having Bubblewrap installed. */
@@ -52,12 +63,16 @@ export async function checkNativeSandbox(signal: AbortSignal) {
 		{
 			signal,
 			stdout: 'ignore',
-			stderr: 'ignore'
+			stderr: 'pipe'
 		}
 	);
 
-	if ((await probe.exited) !== 0 && !signal.aborted)
-		throw new Error(`Native review requires working nested Bubblewrap namespaces. ${NATIVE_REVIEW_FALLBACK}`);
+	const [code, stderr] = await Promise.all([probe.exited, new Response(probe.stderr).text()]);
+
+	if (code !== 0 && !signal.aborted)
+		throw new Error(
+			`Native review requires working nested Bubblewrap namespaces; bwrap said: ${stderr.trim().slice(0, 300) || `exit ${code}`}. ${NATIVE_REVIEW_FALLBACK}`
+		);
 
 	signal.throwIfAborted();
 }
