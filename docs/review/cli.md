@@ -88,7 +88,7 @@ The status object has exactly these fields: `schemaVersion`, `runId`, `state` (`
 
 ## Run a blind benchmark locally
 
-Install a published release by name, or use a private dataset bundle, and sign in to the registered agent CLIs you want to use. Native review needs Linux with Bubblewrap; the doctor can check your setup.
+Install a published release by name, or use a private dataset bundle, and sign in to the registered agent CLIs you want to use. Native review needs macOS, or Linux with Bubblewrap; `recoder doctor` checks it. On macOS, Claude Code keeps its sign-in in the Keychain, which Recoder does not read: run `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN`. Codex runs its commands in a Seatbelt sandbox of its own, which macOS cannot start inside Recoder's, so use Claude Code, Devin or OpenCode as the reviewer there.
 
 ```sh
 recoder doctor
@@ -111,7 +111,7 @@ recoder bench run --resume /path/to/run-directory --yes
 ```
 
 Whole-PR native runs default to offline functional tests and verification; pass `--no-exec` for the read-only baseline. Case details show the verification steps.
-Pass `--network` for the experimental npm, PyPI, crates.io and pinned Go module mirrors on Linux with `socat`. It requires the original head date in the private
+Pass `--network` for the experimental npm, PyPI, crates.io and pinned Go module mirrors on Linux with `socat`; macOS runs native benchmarks offline only. It requires the original head date in the private
 manifest, denies the reviewed packages on both snapshots, and verifies downloaded archive integrity and private leak markers
 before serving a file. PyPI wheels and ZIPs also require `/usr/bin/unzip` for auditing. Projects with dynamic Python package names
 or unreadable manifests may be denied access when the reviewed package cannot be identified safely. Pinned Go modules require

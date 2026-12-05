@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { admitCommand, hostPriorityPrefix, resolveTier, type SandboxTier } from './host-load.js';
 import { overlayArgv, prepareOverlays } from './overlay.js';
 import { inside, linkPython, type SandboxLayout } from './sandbox-layout.js';
+import { ancestors, SEATBELT_HOST_UNREACHABLE, sandboxExecPath, sbpl } from './seatbelt.js';
 
 export { sandboxLayout, type SandboxLayout } from './sandbox-layout.js';
 
@@ -14,16 +15,6 @@ export { sandboxLayout, type SandboxLayout } from './sandbox-layout.js';
  */
 export const SANDBOX_NETWORK =
 	process.platform === 'darwin' ? 'internet access, but not this machine’s own services' : 'no network';
-
-/**
- * Seatbelt rules that keep the network but cut off the host: `localhost` matches every address of this machine
- * (loopback, LAN, VPN), and unix sockets are denied except the one macOS resolves names through.
- */
-const SEATBELT_HOST_UNREACHABLE = [
-	'(deny network-outbound (remote ip "localhost:*"))',
-	'(deny network-outbound (remote unix-socket))',
-	'(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))'
-];
 
 export interface RunOptions {
 	/** Under bubblewrap, share the host's network (the dependency install). Seatbelt always has the network. */
@@ -95,29 +86,6 @@ function bwrapArgs(layout: SandboxLayout, command: string, opts: { network?: boo
 	args.push('--', shell(), '-c', 'eval "$1" 2>&1', 'recoder', command);
 
 	return args;
-}
-
-/** SBPL string literal. */
-function sbpl(value: string): string {
-	return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
-
-/**
- * Every parent directory of these paths, `/` included. Path walks (mkdir -p,
- * realpath) stat each parent of what's allowed; that reveals nothing, while
- * listing or reading those parents stays denied.
- */
-function ancestors(paths: string[]): string[] {
-	const out = new Set<string>();
-
-	for (const path of paths) {
-		for (let dir = dirname(path); ; dir = dirname(dir)) {
-			out.add(dir);
-			if (dir === dirname(dir)) break;
-		}
-	}
-
-	return [...out].sort();
 }
 
 /**
@@ -192,11 +160,6 @@ export function execUnavailableReason(): Promise<string | null> {
 	})();
 
 	return probe;
-}
-
-/** Where `sandbox-exec` is, found on the server's PATH: a command's own PATH may not hold /usr/bin. */
-function sandboxExecPath(): string | null {
-	return Bun.which('sandbox-exec') ?? (existsSync('/usr/bin/sandbox-exec') ? '/usr/bin/sandbox-exec' : null);
 }
 
 /** Starts a command under the network rules every command gets, so a macOS that rejects them reports it here. */

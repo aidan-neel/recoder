@@ -24,7 +24,7 @@ export async function nativeCodexReview<T>(
 	const sandbox = await openNativeSandbox(call, {
 		name: 'codex',
 		binary,
-		cwd: '/notes',
+		cwd: 'notes',
 		cliBlocksNetwork: true,
 		async prepareHome(home) {
 			const destination = join(home, 'auth.json');
@@ -33,14 +33,14 @@ export async function nativeCodexReview<T>(
 			await chmod(destination, 0o600);
 			await writeFile(join(home, 'catalog.json'), nativeToolCatalog(await readFile(catalog, 'utf8')));
 		},
-		env: { CODEX_HOME: '/home/codex' }
+		env: (paths) => ({ CODEX_HOME: paths.home })
 	});
 
 	const flags = callArgs({
 		model: call.model,
 		reasoningEffort: call.reasoningEffort,
-		systemFile: '/prompt',
-		catalogFile: '/home/codex/catalog.json',
+		systemFile: sandbox.paths.prompt,
+		catalogFile: join(sandbox.paths.home, 'catalog.json'),
 		lease: null,
 		native: true
 	});
@@ -52,7 +52,7 @@ export async function nativeCodexReview<T>(
 		{
 			harness: 'codex',
 			name: 'Codex',
-			args: ['exec', ...flags, '--ephemeral', '--add-dir', '/notes', '-'],
+			args: ['exec', ...flags, '--ephemeral', '--add-dir', sandbox.paths.notes, '-'],
 			stdin:
 				'Follow the supplied system instructions. Use the native shell to read /diff for the proposed patch and /head for the resulting files as needed.',
 			line: reader.line,

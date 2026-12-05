@@ -339,7 +339,7 @@ test.skipIf(!supportsNestedBubblewrap())(
 						binary: '/bin/true',
 						name,
 						prepareHome: (home) => writeFile(join(home, 'fixture-auth'), 'fixture'),
-						...(name === 'codex' && { cwd: '/notes', cliBlocksNetwork: true })
+						...(name === 'codex' && { cwd: 'notes', cliBlocksNetwork: true })
 					}
 				);
 

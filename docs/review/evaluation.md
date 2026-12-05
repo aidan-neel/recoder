@@ -168,6 +168,18 @@ shared with other cases.
 
 ### Native reviewer and isolation probe
 
+On macOS, Seatbelt replaces Bubblewrap. A Seatbelt sandbox cannot start another
+one, so the agent CLI and its commands run in two separate sandboxes. The CLI
+runs under a profile that has the network but none of this machine's services,
+cannot read the person's home or other temporary folders, writes only its own
+review folder, and starts no program but itself and a relay script. Its shell is
+that relay: it sends each command to Recoder over a socket in the review folder,
+and Recoder runs it under a second profile that denies all network, reads only
+the system, the head, the diff and the notes, and writes only the notes and a
+scratch folder. macOS cannot mount at `/head`, `/diff` and `/notes`, so Recoder
+rewrites those names in each command to the review folder and back in its
+output; the prompts are the same on both systems.
+
 In the Bubblewrap prototype, a minimal home could authenticate the CLI and
 list models. The Terra-high print session stopped during startup:
 `Failed to save org_id: Failed to rename temp file into place`. The CLI tried
@@ -185,8 +197,8 @@ did not expose a dedicated local read tool in the probe; use its native shell
 for bounded file reads and searches.
 
 The default is tuned whole-PR native review. It needs Linux with working
-nested Bubblewrap namespaces and an authenticated Devin, Codex or Claude Code
-Review model. It uses one CLI session with no Recoder MCP, Specialist passes
+nested Bubblewrap namespaces, or macOS, and an authenticated Devin, Codex or
+Claude Code Review model (Codex only on Linux). It uses one CLI session with no Recoder MCP, Specialist passes
 or independent verification; self-checked findings are marked unverified.
 If the harness or runtime is unsupported, the review fails explicitly. Set
 `RECODER_REVIEWER_MODE=current` to run the previous pipeline (including for the

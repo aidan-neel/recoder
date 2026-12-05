@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, realpathSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NativeReviewCall } from '../../../agents/contract';
@@ -17,8 +17,12 @@ import {
 	registrySocket
 } from '../../../sandbox/registry-session.js';
 import { processOutput } from '../../../util/process.js';
+import { linuxNativePaths, OFFLINE_ENV, type NativeSandbox, type NativeSandboxOptions } from './native-paths.js';
+import { openSeatbeltSandbox, seatbeltUnavailableReason } from './native-seatbelt.js';
+import { populateNativeRoot } from './native-snapshot.js';
 
 const BWRAP = '/usr/bin/bwrap';
+const darwin = process.platform === 'darwin';
 const alpine = existsSync('/etc/alpine-release');
 const bashPath = alpine && existsSync('/bin/bash') ? realpathSync('/bin/bash') : '/usr/bin/bash';
 
@@ -26,11 +30,19 @@ export const NATIVE_REVIEW_FALLBACK = 'Set RECODER_REVIEWER_MODE=current to use 
 
 async function requireBubblewrap() {
 	if (process.platform !== 'linux' || !(await Bun.file(BWRAP).exists()))
-		throw new Error(`Native review requires Linux and Bubblewrap at ${BWRAP}. ${NATIVE_REVIEW_FALLBACK}`);
+		throw new Error(`Native review requires macOS, or Linux with Bubblewrap at ${BWRAP}. ${NATIVE_REVIEW_FALLBACK}`);
 }
 
 /** Probe before spending a model call; some container runtimes deny nesting despite having Bubblewrap installed. */
 export async function checkNativeSandbox(signal: AbortSignal) {
+	if (darwin) {
+		const reason = await seatbeltUnavailableReason(signal);
+
+		if (reason) throw new Error(`${reason} ${NATIVE_REVIEW_FALLBACK}`);
+
+		return;
+	}
+
 	await requireBubblewrap();
 
 	const launch = [BWRAP, '--unshare-all', '--die-with-parent', ...SYSTEM];
@@ -173,16 +185,6 @@ function commandShell(
 
 const shellWord = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
-const OFFLINE_ENV = {
-	GOTOOLCHAIN: 'local',
-	GOPROXY: 'off',
-	GOSUMDB: 'off',
-	CARGO_NET_OFFLINE: 'true',
-	NPM_CONFIG_OFFLINE: 'true',
-	PIP_NO_INDEX: '1',
-	PYTHONDONTWRITEBYTECODE: '1'
-};
-
 export async function runNativeCheck(checkout: string, sha: string, command: string, signal: AbortSignal) {
 	const sandbox = await openNativeCommandSession({
 		checkout,
@@ -195,7 +197,7 @@ export async function runNativeCheck(checkout: string, sha: string, command: str
 	});
 
 	try {
-		return await sandbox.run(command, signal, '/notes/work');
+		return await sandbox.run(command, signal, 'work');
 	} finally {
 		await sandbox.close();
 	}
@@ -211,72 +213,18 @@ export async function openNativeCommandSession(call: NativeReviewCall) {
 
 	return {
 		close: sandbox.close,
-		run(command: string, signal: AbortSignal, cwd: '/head' | '/notes/work' = '/head') {
+		run(command: string, signal: AbortSignal, cwd: 'head' | 'work' = 'head') {
 			signal.throwIfAborted();
 			observe(command, 'command');
 
-			return processOutput(
-				Bun.spawn([...sandbox.args.slice(0, -1), '/bin/bash', '-c', `cd ${cwd} && eval "$1"`, 'recoder', command], {
-					env: {},
-					stdin: 'ignore',
-					stdout: 'pipe',
-					stderr: 'pipe',
-					signal: AbortSignal.any([signal, AbortSignal.timeout(22_000)])
-				})
-			);
+			return sandbox.exec(command, cwd, AbortSignal.any([signal, AbortSignal.timeout(22_000)]));
 		}
 	};
 }
 
-/** A tracked snapshot has no remotes, Git objects, local worktree files, or agent configuration. */
-async function materialize(checkout: string, sha: string, head: string, signal: AbortSignal): Promise<void> {
-	if (!/^[a-f0-9]{40,64}$/.test(sha)) throw new Error('Native review requires a full head commit ID.');
+export async function openNativeSandbox(call: NativeReviewCall, options: NativeSandboxOptions): Promise<NativeSandbox> {
+	if (darwin) return openSeatbeltSandbox(call, options, NATIVE_REVIEW_FALLBACK);
 
-	const isolated = join(head, '..', 'snapshot.git');
-
-	const git = async (args: string[], extra: Record<string, string> = {}) => {
-		const child = Bun.spawn(['/usr/bin/git', ...args], {
-			env: { PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...extra },
-			stdout: 'pipe',
-			stderr: 'ignore',
-			signal
-		});
-
-		const result = await new Response(child.stdout).text();
-
-		if ((await child.exited) !== 0) throw new Error('Could not materialize the native review head.');
-
-		return result.trimEnd();
-	};
-
-	const [objects, format] = await Promise.all([
-		git(['-C', checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'objects']),
-		git(['-C', checkout, 'rev-parse', '--show-object-format'])
-	]);
-
-	await git(['init', '--bare', '--template=', `--object-format=${format}`, isolated]);
-
-	const snapshot = [`--git-dir=${isolated}`, `--work-tree=${head}`];
-
-	await git([...snapshot, 'read-tree', sha], { GIT_OBJECT_DIRECTORY: objects });
-	await git([...snapshot, 'checkout-index', '--all'], { GIT_OBJECT_DIRECTORY: objects });
-
-	await Promise.all([
-		rm(join(head, '.devin'), { force: true, recursive: true }),
-		rm(join(head, '.mcp.json'), { force: true, recursive: true })
-	]);
-}
-
-interface NativeSandboxOptions {
-	binary: string;
-	name: string;
-	cwd?: '/head' | '/notes';
-	cliBlocksNetwork?: boolean;
-	prepareHome(home: string): Promise<void>;
-	env?: Record<string, string>;
-}
-
-export async function openNativeSandbox(call: NativeReviewCall, options: NativeSandboxOptions) {
 	await requireBubblewrap();
 
 	const root = await mkdtemp(join(tmpdir(), 'recoder-native-'));
@@ -290,34 +238,24 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 		const shell = join(root, 'shell');
 		const patch = join(root, 'diff');
 		const promptFile = join(root, 'prompt');
-		const sandboxHome = `/home/${options.name}`;
+		const paths = linuxNativePaths(options.name);
 		const executable = `/runtime/${options.name}`;
 		const execution = call.execution === true;
 		const registry = execution ? registrySocket() : undefined;
 		const toolchain = execution && process.env.RECODER_NATIVE_TOOLCHAIN_DIR;
 
-		await Promise.all([head, home, notes, output].map((path) => mkdir(path, { mode: 0o700 })));
-
-		const setup = await Promise.allSettled([
-			materialize(call.checkout, call.headSha, head, call.signal),
-			options.prepareHome(home),
-			writeFile(
-				shell,
-				commandShell(
-					call.outputLimit ?? (execution ? 4096 : undefined),
-					options.cliBlocksNetwork,
-					execution,
-					!!toolchain,
-					!!registry
-				),
-				{ mode: 0o700 }
-			),
-			writeFile(patch, call.diff, { mode: 0o600 }),
-			writeFile(promptFile, call.prompt, { mode: 0o600 })
-		]);
-
-		for (const result of setup) if (result.status === 'rejected') throw result.reason;
-		if (execution) await cp(head, join(notes, 'work'), { recursive: true, verbatimSymlinks: true });
+		await populateNativeRoot(root, {
+			call,
+			prepareHome: options.prepareHome,
+			shell,
+			shellText: commandShell(
+				call.outputLimit ?? (execution ? 4096 : undefined),
+				options.cliBlocksNetwork,
+				execution,
+				!!toolchain,
+				!!registry
+			)
+		});
 
 		const args = [
 			BWRAP,
@@ -341,7 +279,7 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 			'/head',
 			'--bind',
 			home,
-			sandboxHome,
+			paths.home,
 			'--bind',
 			notes,
 			'/notes',
@@ -365,7 +303,7 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 			bashPath,
 			'--setenv',
 			'HOME',
-			sandboxHome,
+			paths.home,
 			'--setenv',
 			'SHELL',
 			'/bin/bash',
@@ -376,11 +314,29 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 			'XDG_RUNTIME_DIR',
 			'/tmp',
 			'--chdir',
-			options.cwd ?? '/head',
+			paths[options.cwd ?? 'head'],
 			executable
 		];
 
-		return { root, args, close, env: options.env ?? {}, exportFile: join(output, 'export.json') };
+		return {
+			root,
+			cwd: root,
+			args,
+			close,
+			env: options.env?.(paths) ?? {},
+			exportFile: join(output, 'export.json'),
+			paths,
+			exec: (command, cwd, signal) =>
+				processOutput(
+					Bun.spawn([...args.slice(0, -1), '/bin/bash', '-c', `cd ${paths[cwd]} && eval "$1"`, 'recoder', command], {
+						env: {},
+						stdin: 'ignore',
+						stdout: 'pipe',
+						stderr: 'pipe',
+						signal
+					})
+				)
+		};
 	} catch (error) {
 		await close();
 		throw error;
