@@ -41,7 +41,7 @@ export function openDevinNativeSandbox(binary: string, env: Env, call: NativeRev
 	return openNativeSandbox(call, {
 		binary,
 		name: 'devin',
-		async prepareHome(home) {
+		async prepareHome(home, paths) {
 			const auth = join(home, '.local', 'share', 'devin');
 			const config = join(home, '.config', 'devin');
 			const credentials = join(auth, 'credentials.toml');
@@ -49,7 +49,18 @@ export function openDevinNativeSandbox(binary: string, env: Env, call: NativeRev
 			const sandboxConfig = await callConfig(
 				env,
 				{
-					deny: [...BLOCKED, 'mcp__*', 'Read(/home/**)', 'Read(/proc/**)', 'Read(/runtime/**)', 'Read(/output/**)']
+					deny: [
+						...new Set([
+							...BLOCKED,
+							'mcp__*',
+							'Read(/home/**)',
+							'Read(/proc/**)',
+							'Read(/runtime/**)',
+							'Read(/output/**)',
+							`Read(${paths.home}/**)`,
+							`Read(${paths.output}/**)`
+						])
+					]
 				},
 				{
 					disabled_tools: BLOCKED,
@@ -112,7 +123,7 @@ export async function nativeDevinReview<T>(
 						'--process-model',
 						'in-process',
 						'--config',
-						'/home/devin/.config/devin/config.json',
+						join(sandbox.paths.home, '.config', 'devin', 'config.json'),
 						'--permission-mode',
 						'dangerous',
 						'--respect-workspace-trust',
@@ -120,12 +131,12 @@ export async function nativeDevinReview<T>(
 						'--model',
 						call.model,
 						'--prompt-file',
-						'/prompt',
+						sandbox.paths.prompt,
 						'--export',
-						'/output/export.json'
+						join(sandbox.paths.output, 'export.json')
 					],
-					cwd: sandbox.root,
-					env: {},
+					cwd: sandbox.cwd,
+					env: sandbox.env,
 					stdin: null,
 					signal,
 					maxOutputBytes: CLI_OUTPUT_CAP_BYTES,

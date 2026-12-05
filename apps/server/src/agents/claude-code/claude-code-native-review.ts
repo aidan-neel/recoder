@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { chmod, copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runNativeJsonCli } from '../../review/pipeline/harness/native-json-cli';
@@ -26,15 +27,21 @@ export async function nativeClaudeCodeReview<T>(
 			if (oauth) return;
 
 			const file = join(home, '.credentials.json');
+			const source = join(claudeConfigDir(env), '.credentials.json');
 
-			await copyFile(join(claudeConfigDir(env), '.credentials.json'), file);
+			if (process.platform === 'darwin' && !existsSync(source))
+				throw new Error(
+					'On macOS, Claude Code keeps its sign-in in the Keychain, which Recoder does not read. Run `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for native review.'
+				);
+
+			await copyFile(source, file);
 			await chmod(file, 0o600);
 		},
-		env: {
-			CLAUDE_CONFIG_DIR: '/home/claude',
-			CLAUDE_CODE_SHELL: '/bin/bash',
+		env: (paths) => ({
+			CLAUDE_CONFIG_DIR: paths.home,
+			CLAUDE_CODE_SHELL: paths.shell,
 			...claudeSubscriptionAuth(env)
-		}
+		})
 	});
 
 	try {
@@ -68,7 +75,7 @@ export async function nativeClaudeCodeReview<T>(
 					call.model,
 					...effortArgs(call),
 					'--system-prompt-file',
-					'/prompt'
+					sandbox.paths.prompt
 				],
 				stdin: 'Review the proposed change using the supplied instructions.',
 				line(line) {

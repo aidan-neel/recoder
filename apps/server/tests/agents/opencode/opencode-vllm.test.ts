@@ -131,8 +131,8 @@ test.skipIf(!sandboxAvailable).each([true, false])(
 
 			if (execution) expect(responses).toEqual(['Exit 0\ntracked ok diff']);
 			else {
-				expect(responses[0]).toMatch(/^Exit 0\n *1\t diff\n$/);
-				expect(responses[1]).toBe('Exit 1\n');
+				expect(responses[0]).toMatch(/^Exit 0\n *1\t diff\n?$/);
+				expect(responses[1]).toMatch(/^Exit 1\n(realpath: \/proc\/self\/environ: No such file or directory\n)?$/);
 			}
 
 			expect(await Bun.file(join(directory, 'probe')).exists()).toBe(false);

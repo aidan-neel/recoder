@@ -5,7 +5,7 @@ import type { NativeReviewCall } from '../../../agents/contract';
 import { retainReviewerPrompt } from '../../../agents/reviewer-artifacts';
 import { observeNativeTools } from '../../../agents/reviewer-observation';
 import { trackTokenCall, withTokenStage } from '../../../models/metrics';
-import type { openNativeSandbox } from './native-sandbox';
+import type { NativeSandbox } from './native-paths';
 
 interface NativeJsonSession {
 	harness: string;
@@ -20,7 +20,7 @@ interface NativeJsonSession {
 export async function runNativeJsonCli<T>(
 	env: NodeJS.ProcessEnv,
 	call: NativeReviewCall,
-	sandbox: Awaited<ReturnType<typeof openNativeSandbox>>,
+	sandbox: NativeSandbox,
 	session: NativeJsonSession,
 	parse: (text: string) => T
 ): Promise<T> {
@@ -40,7 +40,7 @@ export async function runNativeJsonCli<T>(
 
 				const exit = await streamCli({
 					argv: [...sandbox.args, ...session.args],
-					cwd: sandbox.root,
+					cwd: sandbox.cwd,
 					env: sandbox.env,
 					stdin: session.stdin,
 					signal,

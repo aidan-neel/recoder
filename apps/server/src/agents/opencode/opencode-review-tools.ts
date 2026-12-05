@@ -44,7 +44,7 @@ export function nativeReviewTools(allowExec: boolean) {
 const shellWord = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 function snapshotCommand(path: string, command: string) {
-	return `file=$(realpath -e -- ${shellWord(path)}) || exit 1
+	return `file=$(realpath -- ${shellWord(path)}) && test -e "$file" || exit 1
 case "$file" in /head|/head/*|/diff) ;; *) exit 1 ;; esac
 ${command}`;
 }

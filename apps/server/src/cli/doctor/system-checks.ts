@@ -1,5 +1,6 @@
 import { accessSync, constants, mkdirSync } from 'node:fs';
 import { env } from '../../env.js';
+import { checkNativeSandbox } from '../../review/pipeline/harness/native-sandbox.js';
 import { execUnavailableReason } from '../../sandbox/exec-sandbox.js';
 import { serverDataDir } from '../../util/data-dir.js';
 import { describeError } from '../exit.js';
@@ -51,6 +52,23 @@ export async function checkSandbox(): Promise<DoctorCheck> {
 	if (reason) return { id: 'sandbox', ok: false, required: false, detail: reason, fix: null };
 
 	return { id: 'sandbox', ok: true, required: false, detail: 'Reviewers can run code in the sandbox.', fix: null };
+}
+
+/** Native review needs Seatbelt on macOS or nested Bubblewrap on Linux; without it reviews use the current pipeline. */
+export async function checkNativeReviewSandbox(): Promise<DoctorCheck> {
+	try {
+		await checkNativeSandbox(AbortSignal.timeout(10_000));
+
+		return {
+			id: 'native-sandbox',
+			ok: true,
+			required: false,
+			detail: 'Native reviewers run in an isolated sandbox.',
+			fix: null
+		};
+	} catch (error) {
+		return { id: 'native-sandbox', ok: false, required: false, detail: describeError(error), fix: null };
+	}
 }
 
 function checkWritable(directory: WritableDirectory): DoctorCheck {

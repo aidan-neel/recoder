@@ -1,5 +1,11 @@
 import { bootHeadless } from '../run/boot.js';
-import { checkGit, checkPs, checkSandbox, checkWritableDirectories } from './system-checks.js';
+import {
+	checkGit,
+	checkNativeReviewSandbox,
+	checkPs,
+	checkSandbox,
+	checkWritableDirectories
+} from './system-checks.js';
 import { checkAgentSignIns, checkReviewModel } from './model-checks.js';
 
 /** One prerequisite: whether it is met, what was found, and the one step that fixes it. */
@@ -32,7 +38,8 @@ export async function runDoctor(): Promise<DoctorReport> {
 		...(await checkWritableDirectories()),
 		await checkReviewModel(),
 		...(await checkAgentSignIns()),
-		await checkSandbox()
+		await checkSandbox(),
+		await checkNativeReviewSandbox()
 	];
 
 	return { ok: checks.every((check) => check.ok || !check.required), checks };
