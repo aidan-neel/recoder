@@ -1,9 +1,8 @@
 import { z } from 'zod';
 import type { ImageUpload } from '@recoder/shared';
-import { LlmError, cancelledError } from '../../../models/llm/errors';
 import { imageDataUrl } from '../../../models/llm/message-images';
 import type { SessionHandlers } from '../opencode-events';
-import { OpenCodeError, providerError } from '../opencode-error';
+import { OpenCodeError } from '../opencode-error';
 import type { OpenCodeServer, ServerRequest } from '../opencode-server';
 import { tokensSchema, usage } from './tokens';
 import {
@@ -17,6 +16,7 @@ import {
 	type Reply,
 	type SessionEvents
 } from './types';
+import { messagesSchema, retrying, settled } from './v2-messages';
 import {
 	authJson,
 	connectedJson,
@@ -32,6 +32,9 @@ const CLEANUP_TIMEOUT_MS = 5_000;
 /** How often an unfinished prompt, MCP connection or sign-in is looked at again. */
 const POLL_MS = 400;
 
+/** How often a prompt in flight looks for a failure OpenCode has started retrying. */
+const RETRY_POLL_MS = 1_000;
+
 /** How many times a fresh server is asked for its integrations before an empty list is believed. */
 const LOAD_ATTEMPTS = 8;
 
@@ -40,21 +43,6 @@ const TOOLS_SETTLE_MS = 1000;
 
 /** The key under which Recoder's system prompt sits among the session's instructions. */
 const INSTRUCTIONS_KEY = 'recoder';
-
-const failureSchema = z.object({ type: z.string(), message: z.string().optional(), status: z.number().optional() });
-
-const messageSchema = z
-	.object({
-		id: z.string(),
-		type: z.string(),
-		outcome: z.string().optional(),
-		content: z.array(z.object({ type: z.string(), text: z.string().optional() }).passthrough()).optional(),
-		tokens: tokensSchema.optional(),
-		error: failureSchema.optional()
-	})
-	.passthrough();
-
-type Message = z.infer<typeof messageSchema>;
 
 const eventSchema = z.object({
 	type: z.string(),
@@ -77,55 +65,6 @@ function permissions(allow: string[]): { action: string; resource: string; effec
 		{ action: '*', resource: '*', effect: 'deny' },
 		...allow.map((action) => ({ action, resource: '*', effect: 'allow' }))
 	];
-}
-
-/** OpenCode's error on a finished message, with the provider's HTTP status kept for retry and usage-limit checks. */
-function failure(error: z.infer<typeof failureSchema>): LlmError {
-	if (error.type === 'aborted') return cancelledError();
-
-	const message = error.message || 'OpenCode could not get a reply from the model.';
-
-	return providerError(error.status ?? (error.type === 'provider.auth' ? 401 : 0), message);
-}
-
-/** The usage of every model call in a run, added up. */
-function totalTokens(messages: Message[]): Reply['tokens'] {
-	const all = messages.flatMap((message) => (message.tokens ? [message.tokens] : []));
-
-	if (!all.length) return undefined;
-
-	return usage({
-		input: all.reduce((sum, t) => sum + t.input, 0),
-		output: all.reduce((sum, t) => sum + t.output, 0),
-		reasoning: all.reduce((sum, t) => sum + t.reasoning, 0),
-		cache: {
-			read: all.reduce((sum, t) => sum + t.cache.read, 0),
-			write: all.reduce((sum, t) => sum + t.cache.write, 0)
-		}
-	});
-}
-
-/**
- * What a run left behind: the messages after the user's, ending in `idle`.
- * Null while the run is still going.
- */
-function settled(newest: Message[], userId: string): Reply | null {
-	const at = newest.findIndex((message) => message.id === userId);
-	const after = (at < 0 ? newest : newest.slice(0, at)).reverse();
-	const idle = after.find((message) => message.type === 'idle');
-
-	if (!idle) return null;
-
-	const assistants = after.filter((message) => message.type === 'assistant');
-	const last = assistants.at(-1);
-	const tokens = totalTokens(assistants);
-	const texts = (last?.content ?? []).flatMap((part) => (part.type === 'text' ? [part.text ?? ''] : []));
-
-	if (last?.error) return { id: last.id, texts, tokens, error: failure(last.error) };
-	if (idle.outcome === 'interrupted') return { id: last?.id, texts, tokens, error: cancelledError() };
-	if (idle.outcome === 'failed') return { id: last?.id, texts, tokens, error: failure({ type: 'failed' }) };
-
-	return { id: last?.id, texts, tokens };
 }
 
 /**
@@ -362,23 +301,41 @@ export class V2Api implements OpenCodeApi {
 	}
 
 	/** The newest messages of a session, newest first. */
-	private newest(session: string): Promise<Message[]> {
-		return this.data(
-			z.array(messageSchema),
-			`/api/session/${encodeURIComponent(session)}/message?order=desc&limit=200`
-		);
+	private newest(session: string, signal?: AbortSignal): Promise<z.infer<typeof messagesSchema>> {
+		return this.data(messagesSchema, `/api/session/${encodeURIComponent(session)}/message?order=desc&limit=200`, {
+			signal
+		});
 	}
 
 	/**
-	 * Queues the prompt and waits for the session to go idle. The wait route
-	 * blocks until then; polling the messages covers a server that answers it
-	 * early or not at all. A server that stops ends the prompt at once: the
-	 * run it held stopped with it, and a new server would never finish it.
+	 * Resolves with the failure OpenCode starts retrying on its own, once it does. OpenCode would retry until the
+	 * prompt's deadline, so the run is interrupted and the failure goes back to Recoder, which retries it with the
+	 * same backoff, limit and deadline as any other endpoint's.
+	 */
+	private async retried(request: Prompt, userId: string, signal: AbortSignal): Promise<never> {
+		const { session, directory } = request;
+
+		for (;;) {
+			await sleep(RETRY_POLL_MS, signal);
+
+			const newest = await this.newest(session, signal).catch(() => null);
+			const failure = newest && !settled(newest, userId) && retrying(newest, userId);
+
+			if (!failure) continue;
+
+			await this.abort(directory, session).catch(() => {});
+
+			throw failure;
+		}
+	}
+
+	/**
+	 * Queues the prompt and waits for what the run leaves, or for the failure
+	 * OpenCode starts retrying on its own, whichever comes first.
 	 */
 	async prompt(request: Prompt): Promise<Reply> {
-		const { session, signal, timeoutMs } = request;
+		const { session, signal } = request;
 		const path = `/api/session/${encodeURIComponent(session)}`;
-		const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
 		const serving = await this.server.liveness();
 
 		await this.allowTools(session, request.tools);
@@ -388,6 +345,28 @@ export class V2Api implements OpenCodeApi {
 			body: { text: request.text, ...attachments(request.images) },
 			signal
 		});
+
+		const settledFirst = new AbortController();
+		const scoped = AbortSignal.any([signal, settledFirst.signal]);
+
+		try {
+			return await Promise.race([
+				this.answer({ ...request, signal: scoped }, sent.id, serving),
+				this.retried(request, sent.id, scoped)
+			]);
+		} finally {
+			settledFirst.abort();
+		}
+	}
+
+	/**
+	 * Waits for the session to go idle and reads what the run left. The wait route blocks until then; polling the
+	 * messages covers a server that answers it early or not at all. A server that stops ends the prompt at once: the
+	 * run it held stopped with it, and a new server would never finish it.
+	 */
+	private async answer(request: Prompt, userId: string, serving: () => boolean): Promise<Reply> {
+		const { session, signal, timeoutMs } = request;
+		const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
 
 		await this.server
 			.request(`/api/experimental/session/${encodeURIComponent(session)}/wait`, {
@@ -402,7 +381,7 @@ export class V2Api implements OpenCodeApi {
 		for (;;) {
 			if (!serving()) throw new OpenCodeError('OpenCode stopped before it answered.');
 
-			const reply = settled(await this.newest(session), sent.id);
+			const reply = settled(await this.newest(session), userId);
 
 			if (reply) return reply;
 			if (deadline.aborted)

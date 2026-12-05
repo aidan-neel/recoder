@@ -151,7 +151,8 @@ export class OpenCodeAgent implements AgentAdapter {
 
 	/**
 	 * Names the hosted provider the model routes to, since its plan and its key are that provider's: a spent plan is
-	 * that provider's, a 401 asks to reconnect it, and a server error reads as the fallback.
+	 * that provider's, and a 401 asks to reconnect it. Anything else keeps the provider's words and what OpenCode
+	 * logged about it, since OpenCode has already removed the response body and Recoder removed credentials.
 	 */
 	describeFailure(err: LlmError, fallback: string, source: string | undefined): ModelFailure {
 		const name = this.providerName(source ?? this.id);
@@ -159,7 +160,9 @@ export class OpenCodeAgent implements AgentAdapter {
 		if (err instanceof UsageLimitError) return outOfUsage({ provider: name, name, usageUrl: null });
 		if (err.status === 401) return { reason: `${name} rejected the sign-in. Reconnect it in Settings → Agent.` };
 
-		return { reason: err.status >= 500 ? fallback : err.message || fallback };
+		const reason = err.message || fallback;
+
+		return { reason: err.detail ? `${reason}\nOpenCode log: ${err.detail}` : reason };
 	}
 
 	providers(): Promise<AgentProvider[]> {

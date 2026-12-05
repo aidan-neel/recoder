@@ -45,4 +45,10 @@ describe('OpenCode 2 failures', () => {
 		});
 	});
 
+	test('a failure without details carries the cause OpenCode logged for its session, with the key removed', async () => {
+		const error = await failure('logged');
+
+		expect(error.message).toBe('OpenCode reported provider.unknown without details.');
+		expect(error.detail).toBe('Failed to drain Session: AI.Error.Transport: socket hang up with [redacted]');
+	});
 });

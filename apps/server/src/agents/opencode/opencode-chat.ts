@@ -1,11 +1,10 @@
-import { z } from 'zod';
 import type { ReasoningEffort } from '@recoder/shared';
 import { LlmError, cancelledError, timedOutError } from '../../models/llm/errors';
 import { emptyDirectory } from '../cli-process';
 import { JSON_MODE_INSTRUCTION } from '../../models/llm/request-fields';
 import type { ChatMessage, ChatOptions } from '../../models/llm/types';
 import { splitModel, type Reply } from './api/types';
-import { OpenCodeError, providerError } from './opencode-error';
+import { openCodeLlmError, withServerLog } from './opencode-error';
 import { followSession } from './opencode-events';
 import type { OpenCodeServer } from './opencode-server';
 import { openTurn, type SessionTurn } from './opencode-session';
@@ -179,11 +178,10 @@ export async function openCodeChat(
 		return text;
 	} catch (error) {
 		if (opts.signal?.aborted) throw cancelledError();
-		if (timeout.aborted) throw timedOutError(timeoutMs);
-		if (error instanceof LlmError) throw error;
-		if (error instanceof OpenCodeError) throw providerError(error.status, error.message);
-		if (error instanceof z.ZodError) throw new LlmError(0, 'OpenCode sent a reply Recoder could not read.');
-		throw new LlmError(0, error instanceof Error ? error.message : 'OpenCode request failed.');
+
+		const failure = timeout.aborted ? timedOutError(timeoutMs) : openCodeLlmError(error, false);
+
+		throw withServerLog(failure, host.server, turn?.session);
 	} finally {
 		stream.abort();
 		await turn?.end(ok, signal.aborted);
