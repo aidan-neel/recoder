@@ -5,6 +5,8 @@ import { REASONING_EFFORTS } from '@recoder/shared';
 import { z } from 'zod';
 import { serverDataDir } from '../../util/data-dir.js';
 import type { PrResult } from '../../eval/benchmark-report.js';
+import { usageError } from '../exit.js';
+import { BENCH_MODES, BENCH_SUBSETS } from './bench-run-args.js';
 
 export function benchExecution(requested: boolean, operator = process.env.RECODER_EXEC) {
 	return requested && operator !== 'off';
@@ -16,13 +18,13 @@ const effort = z.enum(REASONING_EFFORTS).optional();
 
 const configSchema = z.object({
 	dataset: name,
-	subset: z.enum(['full', 'dev', 'held-out', 'custom']),
+	subset: z.enum(BENCH_SUBSETS),
 	cases: z
 		.array(name)
 		.min(1)
 		.refine((ids) => new Set(ids).size === ids.length),
 	datasetDigest: z.string().regex(/^[a-f0-9]{64}$/),
-	mode: z.enum(['native', 'scoped', 'scoped-specialist', 'current']),
+	mode: z.enum(BENCH_MODES),
 	execution: z.boolean().default(false),
 	network: z.boolean().optional(),
 	reviewer: model,
@@ -41,6 +43,9 @@ const stateSchema = z.object({
 	startedAt: z.iso.datetime(),
 	config: configSchema
 });
+
+/** A checkpoint from before the `current` mode was removed from benchmark runs, which cannot be resumed. */
+const removedModeSchema = z.object({ config: z.object({ mode: z.literal('current') }) });
 
 export type BenchConfig = z.infer<typeof configSchema>;
 export type BenchState = z.infer<typeof stateSchema>;
@@ -66,7 +71,12 @@ export async function createBenchState(config: z.input<typeof configSchema>) {
 }
 
 export async function readBenchState(directory: string): Promise<BenchState> {
-	return stateSchema.parse(JSON.parse(await readFile(join(directory, 'state.json'), 'utf8')));
+	const saved: unknown = JSON.parse(await readFile(join(directory, 'state.json'), 'utf8'));
+
+	if (removedModeSchema.safeParse(saved).success)
+		throw usageError('This run used the current reviewer mode, which benchmark runs no longer offer. Start a new run.');
+
+	return stateSchema.parse(saved);
 }
 
 export async function readCaseResult(directory: string, id: string): Promise<PrResult | null> {

@@ -1,7 +1,6 @@
-import { join } from 'node:path';
 import { agentReady } from '@recoder/shared';
-import { agentForModel } from '../../agents/registry.js';
-import { readLabels, readTaskSet } from '../../eval/task-set.js';
+import { agentById } from '../../agents/registry.js';
+import { readLabels } from '../../eval/task-set.js';
 import { providerSwitches } from '../../models/provider-switches.js';
 import { vllmEntries } from '../../models/vllm/vllm-models.js';
 import { checkGit } from '../doctor/system-checks.js';
@@ -9,45 +8,29 @@ import { CliError, EXIT, notReadyError, usageError } from '../exit.js';
 import { writeStderrLine } from '../output/streams.js';
 import { bootHeadless } from '../run/boot.js';
 import { confirmPrompt } from '../terminal/prompt/confirm.js';
-import { ask, canPrompt } from '../terminal/prompt/prompt.js';
-import { selectPrompt, type SelectOption } from '../terminal/prompt/select.js';
-import { awaitStarted, started } from '../terminal/spinner.js';
+import { askStep, BACK, canPrompt } from '../terminal/prompt/prompt.js';
+import { selectPrompt } from '../terminal/prompt/select.js';
+import { walkSteps, type Step } from '../terminal/prompt/steps.js';
+import { awaitStarted, started, type Started } from '../terminal/spinner.js';
 import type { Terminal } from '../terminal/terminal.js';
 import type { BenchRunArgs } from './bench-run-args.js';
 import { validateNetworkDates } from './case-network.js';
 import { listDatasets, verifyDataset, type DatasetSummary } from './dataset.js';
 import { benchAgents } from './run-agents.js';
+import { caseIds, checkRunModels, datasetDigest, runSummary } from './run-config.js';
+import { benchQuestions, type BenchAnswers, type BenchQuestion, type QuestionSources } from './run-questions.js';
 import { benchExecution, type BenchConfig, type BenchState } from './run-state.js';
 
-async function datasetDigest(dataset: DatasetSummary) {
-	return new Bun.CryptoHasher('sha256')
-		.update(await Bun.file(join(dataset.path, 'integrity.json')).bytes())
-		.digest('hex');
-}
+/** The spend cap a run without prompts uses when `--budget-cap` is not given. */
+const DEFAULT_BUDGET_CAP = 50;
 
-function caseIds(dataset: DatasetSummary, subset: BenchConfig['subset'], only?: string[]) {
-	const labels = readLabels(dataset.path);
-	const ids = new Set(labels.map((label) => label.id));
-	const set = `recall-subset-${subset === 'held-out' ? 'heldout' : subset}`;
+/** A list longer than this can be narrowed by typing. */
+const FILTERABLE_FROM = 8;
 
-	const selected =
-		subset === 'custom'
-			? (only ?? [])
-			: subset === 'full'
-				? [...ids]
-				: dataset.sets.includes(set)
-					? readTaskSet(dataset.path, set).tasks
-					: labels.filter((label) => !!label.holdout === (subset === 'held-out')).map((label) => label.id);
-
-	if (!selected.length) throw usageError(`No cases in subset ${subset}; choose full or pass --only.`);
-
-	const unknown = selected.find((id) => !ids.has(id));
-
-	if (unknown) throw usageError(`Unknown dataset case: ${unknown}.`);
-
-	return selected;
-}
-
+/**
+ * Asks for what a new run needs and flags do not give, then shows what the run will do and asks to start it. Escape
+ * goes back one question, as far as the first one asked, and Ctrl-C leaves setup.
+ */
 export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?: BenchState) {
 	bootHeadless();
 
@@ -56,26 +39,15 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 	if (!git.ok) throw notReadyError(`${git.detail} ${git.fix}`);
 
 	const interactive = !args.yes && terminal.out.isInteractive && canPrompt(terminal);
-
-	const choose = async <T>(message: string, options: readonly SelectOption<T>[]) => {
-		if (!options.length) throw notReadyError(`No choices available for ${message}.`);
-
-		return (await ask(selectPrompt({ message, options, isFilterable: options.length > 8 }), terminal.err)).value;
-	};
-
-	const choices = <T extends string>(values: readonly T[]) => values.map((value) => ({ label: value, value }));
-
 	const givenReviewer = resumed?.config.reviewer ?? args.reviewer;
 	const givenJudge = resumed?.config.judge ?? args.judge;
 	const givenSpecialist = resumed?.config.specialist ?? args.specialist;
 	const givenMode = resumed?.config.mode ?? args.mode;
+	const givenDataset = resumed?.config.dataset ?? args.dataset;
 
 	/** Whether setup will still ask for a Specialist: only a new interactive run in a mode that has one, or whose mode is not chosen yet. */
 	const asksSpecialist =
-		interactive &&
-		!resumed &&
-		!givenSpecialist &&
-		(givenMode === undefined || givenMode === 'current' || givenMode === 'scoped-specialist');
+		interactive && !resumed && !givenSpecialist && (givenMode === undefined || givenMode === 'scoped-specialist');
 
 	/** Every model the run uses, when none is left to ask for; then only the agents that run them are checked and listed. */
 	const chosen =
@@ -91,222 +63,168 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 	 */
 	const startAgentChecks = () => (checked ??= benchAgents(terminal, interactive, chosen));
 
-	const askDataset = async () => {
-		const options = choices(await listDatasets());
-		const answer = choose('Dataset', options);
-
-		if (options.length) startAgentChecks();
-
-		return answer;
-	};
-
 	/** A run without prompts names every answer as a flag; a missing one is reported before any check starts. */
 	const absent = [
-		['--dataset', resumed?.config.dataset ?? args.dataset],
+		['--dataset', givenDataset],
 		['--reviewer', givenReviewer],
 		['--judge', givenJudge]
 	].find(([, given]) => !given);
 
 	if (!interactive && absent) missing(absent[0]!);
 
-	const name = resumed?.config.dataset ?? args.dataset ?? (interactive ? await askDataset() : missing('--dataset'));
+	const answers: BenchAnswers = {};
+	const datasetName = () => givenDataset ?? answers.dataset;
+	let check: { name: string; dataset: Started<DatasetSummary> } | undefined;
 
 	/**
-	 * The dataset check runs while the person answers the questions that do not need the dataset. It starts before the
-	 * agent checks when nothing was asked, since their start scans PATH synchronously.
+	 * The check of the chosen dataset, started once per dataset: it runs while the person answers the questions that
+	 * do not need it, and starts again only when going back changes the dataset. A dataset a flag sets is checked at
+	 * once, before the agent checks start, since their start scans PATH synchronously.
 	 */
-	const check = started(verifyDataset(name));
-	const agents = startAgentChecks();
+	const checkDataset = (name: string) => {
+		if (check?.name !== name) check = { name, dataset: started(verifyDataset(name)) };
+
+		return check.dataset;
+	};
+
+	if (givenDataset) {
+		checkDataset(givenDataset);
+		startAgentChecks();
+	}
+
+	const awaitDataset = () => awaitStarted('Checking the dataset', terminal, checkDataset(datasetName()!));
 
 	/** Asks one question; a dataset check that has already failed is reported first, since the answer could not be used. */
-	const pick = async <T>(message: string, options: readonly SelectOption<T>[]) => {
-		if (check.isDone()) await check.work;
+	const ask = async <Value>({ message, options, initial, canGoBack }: BenchQuestion<Value>) => {
+		if (!options.length) throw notReadyError(`No choices available for ${message}.`);
 
-		return choose(message, options);
+		const name = datasetName();
+
+		if (name && checkDataset(name).isDone()) await checkDataset(name).work;
+
+		const isFilterable = options.length > FILTERABLE_FROM;
+		const escape = canGoBack ? 'back' : 'stay';
+
+		const answer = await askStep(selectPrompt({ message, options, isFilterable, initial, escape }), terminal.err);
+
+		return answer === BACK ? BACK : answer.value;
 	};
 
-	const mode =
-		givenMode ??
-		(interactive
-			? await pick('Reviewer mode', choices(['native', 'scoped', 'scoped-specialist', 'current'] as const))
-			: 'native');
+	const sources: QuestionSources = {
+		ask,
+		datasets: listDatasets,
+		datasetShown: () => void startAgentChecks(),
+		cases: async () => readLabels((await awaitDataset()).path).map(({ id }) => id),
+		harnesses: async (native) =>
+			(await startAgentChecks().statuses(native))
+				.filter(agentReady)
+				.map((status) => ({ value: status.id, label: status.name })),
+		models: async (harness, withLocal) => {
+			const models = await startAgentChecks().models(harness, agentById(harness)?.name ?? harness);
 
-	const selectModel = async (role: string, native: boolean, allowFollow = false) => {
-		const local = providerSwitches().onlyPickable(vllmEntries().filter(({ unavailable }) => !unavailable));
+			const local = withLocal
+				? providerSwitches().onlyPickable(vllmEntries().filter(({ unavailable }) => !unavailable))
+				: [];
 
-		const options = (await agents.statuses(native))
-			.filter(agentReady)
-			.map((status) => ({ value: status.id, label: status.name }));
-
-		if (allowFollow) options.unshift({ value: '', label: 'Follow reviewer' });
-
-		const selected = await pick(`${role} harness`, options);
-
-		if (!selected) return undefined;
-
-		const models = await agents.models(selected, options.find(({ value }) => value === selected)!.label);
-
-		const aliases =
-			selected === 'opencode' && (role === 'Judge' || (role === 'Reviewer' && mode === 'native')) ? local : [];
-
-		return pick(
-			`${role} model`,
-			[...models, ...aliases].map(({ id, label }) => ({ value: id, label, hint: id }))
-		);
+			return [...models, ...local].map(({ id, label }) => ({ value: id, label, hint: id }));
+		}
 	};
 
-	const subset =
-		args.subset ??
-		(interactive && !resumed
-			? await pick('Case subset', choices(['full', 'dev', 'held-out', 'custom'] as const))
-			: 'full');
+	/** Builds the run from the flags and answers and checks it can run; asked again each time setup reaches the end. */
+	const prepare = async () => {
+		const dataset = await awaitDataset();
+		const digest = await datasetDigest(dataset);
 
-	/** Only a custom subset needs the dataset now, to list its cases; the model questions run while it is checked. */
-	const only =
-		args.only ??
-		(subset === 'custom' && interactive
-			? [
-					await pick(
-						'Custom case (use --only to select multiple)',
-						choices(readLabels((await awaitStarted('Checking the dataset', terminal, check)).path).map(({ id }) => id))
-					)
-				]
-			: undefined);
+		if (resumed && digest !== resumed.config.datasetDigest)
+			throw new Error('The installed dataset differs from the run checkpoint.');
 
-	const reviewer =
-		givenReviewer ??
-		(interactive ? await selectModel('Reviewer', mode !== 'current') : undefined) ??
-		missing('--reviewer');
+		const requested = resumed?.config ?? newConfig(args, answers, { dataset, digest });
+		const config = { ...requested, execution: benchExecution(requested.execution) };
 
-	const specialist =
-		givenSpecialist ??
-		(interactive && !resumed && (mode === 'current' || mode === 'scoped-specialist')
-			? await selectModel('Specialist', mode !== 'current', true)
-			: undefined);
+		if (config.network && !config.execution)
+			throw usageError('--network requires whole-PR native execution and is not available with RECODER_EXEC=off.');
+		if (config.network) await validateNetworkDates(dataset.path, config.cases);
 
-	const judge = givenJudge ?? (interactive ? await selectModel('Judge', false) : undefined) ?? missing('--judge');
+		checkRunModels(config, await startAgentChecks().statusesOf([config.reviewer, config.specialist, config.judge]));
 
-	/** The last questions need neither the dataset nor the agents, so the dataset check runs on while they are asked. */
-	const execution =
-		!resumed &&
-		mode === 'native' &&
-		benchExecution(true) &&
-		!args.noExec &&
-		(!interactive ||
-			(await pick('Code execution', [
-				{ value: true, label: 'Offline functional tests and verification' },
-				{ value: false, label: 'Read-only review' }
-			])));
+		return { dataset, config };
+	};
 
-	const concurrency =
-		args.concurrency ??
-		(interactive && !resumed
-			? await pick(
-					'Cases running at once',
-					[1, 2, 3, 4, 8].map((value) => ({ value, label: String(value) }))
-				)
-			: 1);
+	if (!interactive) return { ...(await prepare()), listed: startAgentChecks().listed() };
 
-	const budgetCap =
-		args.budgetCap !== undefined
-			? args.budgetCap
-			: interactive && !resumed
-				? await pick('Accounted spend cap', [
-						...[10, 25, 50, 100].map((value) => ({ value, label: `$${value}` })),
-						{ value: null, label: 'No limit' }
-					])
-				: 50;
+	let prepared: Awaited<ReturnType<typeof prepare>> | undefined;
 
-	const dataset = await awaitStarted('Checking the dataset', terminal, check);
-	const digest = await datasetDigest(dataset);
+	/** The last question shows what the run will do and starts it; Escape goes back to change an answer. */
+	const start: Step = {
+		isAsked: () => true,
+		forget: () => undefined,
+		ask: async (canGoBack) => {
+			prepared = await prepare();
 
-	if (resumed && digest !== resumed.config.datasetDigest)
-		throw new Error('The installed dataset differs from the run checkpoint.');
+			const details = runSummary(prepared.config);
+			const message = resumed ? 'Resume this benchmark?' : 'Start this benchmark?';
+			const escape = canGoBack ? 'back' : 'stay';
+			const answer = await askStep(confirmPrompt(message, false, { details, escape }), terminal.err);
 
-	const requested: BenchConfig = resumed?.config ?? {
+			if (answer === BACK) return BACK;
+
+			if (!answer) throw new CliError('Benchmark not started.', EXIT.cancelled);
+
+			for (const line of details) writeStderrLine(line);
+		}
+	};
+
+	const questions = resumed
+		? []
+		: benchQuestions(
+				{
+					dataset: givenDataset,
+					mode: givenMode,
+					subset: args.subset,
+					reviewer: givenReviewer,
+					specialist: givenSpecialist,
+					judge: givenJudge,
+					concurrency: args.concurrency,
+					budgetCap: args.budgetCap,
+					canChooseExecution: benchExecution(true) && !args.noExec
+				},
+				answers,
+				sources
+			);
+
+	await walkSteps([...questions, start]);
+
+	return { ...prepared!, listed: startAgentChecks().listed() };
+}
+
+/** A new run's configuration: each value from its flag, else the answer to its question, else its default. */
+function newConfig(
+	args: BenchRunArgs,
+	answers: BenchAnswers,
+	{ dataset, digest }: { dataset: DatasetSummary; digest: string }
+): BenchConfig {
+	const mode = args.mode ?? answers.mode ?? 'native';
+	const subset = args.subset ?? answers.subset ?? 'full';
+	const only = args.only ?? (answers.customCase ? [answers.customCase] : undefined);
+	const answeredCap = answers.budgetCap === undefined ? DEFAULT_BUDGET_CAP : answers.budgetCap;
+
+	return {
 		dataset: dataset.name,
 		datasetDigest: digest,
 		subset,
 		cases: caseIds(dataset, subset, only),
 		mode,
-		execution,
+		execution: mode === 'native' && benchExecution(true) && !args.noExec && (answers.execution ?? true),
 		network: args.network,
-		reviewer,
+		reviewer: args.reviewer ?? answers.reviewer ?? missing('--reviewer'),
 		reviewerEffort: args.reviewerEffort,
-		specialist,
+		specialist: args.specialist ?? answers.specialist,
 		specialistEffort: args.specialistEffort,
-		judge,
+		judge: args.judge ?? answers.judge ?? missing('--judge'),
 		judgeEffort: args.judgeEffort,
-		concurrency,
-		budgetCap
+		concurrency: args.concurrency ?? answers.concurrency ?? 1,
+		budgetCap: args.budgetCap === undefined ? answeredCap : args.budgetCap
 	};
-
-	const config = { ...requested, execution: benchExecution(requested.execution) };
-
-	if (config.network && !config.execution)
-		throw usageError('--network requires whole-PR native execution and is not available with RECODER_EXEC=off.');
-	if (config.network) await validateNetworkDates(dataset.path, config.cases);
-
-	const statuses = await agents.statusesOf([config.reviewer, config.specialist, config.judge]);
-
-	for (const [role, model, native] of [
-		['Reviewer', config.reviewer, mode !== 'current'],
-		['Specialist', config.specialist, mode === 'scoped-specialist'],
-		['Judge', config.judge, false]
-	] as const) {
-		if (!model) continue;
-
-		if (model.startsWith('vllm:')) {
-			if (!statuses.some((status) => status.id === 'opencode' && agentReady(status)))
-				throw notReadyError('Install OpenCode before using a vLLM endpoint in the benchmark.');
-			if (role !== 'Judge' && (role !== 'Reviewer' || mode !== 'native'))
-				throw usageError('A vLLM reviewer requires whole-PR native mode.');
-			if (
-				!providerSwitches()
-					.onlySwitchedOn(vllmEntries())
-					.some(({ id, unavailable }) => id === model && !unavailable)
-			)
-				throw notReadyError(`Model ${model} needs a connected vLLM endpoint serving that model.`);
-
-			continue;
-		}
-
-		const adapter = agentForModel(model)?.agent;
-		const status = statuses.find(({ id }) => id === adapter?.id);
-
-		if (!adapter || !status || !agentReady(status) || (native && !adapter.nativeReview))
-			throw notReadyError(
-				`${role} model ${model} needs a ready registered CLI${native ? ' with native review' : ''}. Run recoder doctor.`
-			);
-		if (mode === 'current' && role !== 'Judge' && adapter.id !== 'devin')
-			throw notReadyError(
-				'The previous pipeline can only meter Devin review calls in a benchmark. Choose native mode for other harnesses.'
-			);
-	}
-
-	if (interactive) {
-		const scope = mode === 'scoped' || mode === 'scoped-specialist' ? 2 : 1;
-		const cases = config.cases.length;
-
-		writeStderrLine(
-			`  ${cases} cases · ${config.concurrency} at once · ${mode} · ${config.network ? 'npm registry execution' : config.execution ? 'offline execution' : 'read-only'}`
-		);
-
-		writeStderrLine(
-			`  Rough estimate: $${(cases * 0.08 * scope).toFixed(2)} and ${Math.ceil((cases * 2 * scope) / config.concurrency)} min; varies by model, findings and CLI load.`
-		);
-
-		writeStderrLine(
-			config.budgetCap === null
-				? '  Accounted spend cap: no limit; spend is still recorded in the ledger.'
-				: `  Accounted spend cap: $${config.budgetCap}; in-flight calls can settle above their reservations.`
-		);
-
-		if (!(await ask(confirmPrompt(resumed ? 'Resume this benchmark?' : 'Start this benchmark?', false), terminal.err)))
-			throw new CliError('Benchmark not started.', EXIT.cancelled);
-	}
-
-	return { dataset, config, listed: agents.listed() };
 }
 
 function missing(flag: string): never {

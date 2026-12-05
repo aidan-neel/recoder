@@ -8,7 +8,7 @@ import { withHash, UNKNOWN, type StageModel } from '../../eval/identity.js';
 import { serverIdentity } from '../../eval/server-identity.js';
 import { fileVersion } from '../../eval/source-hash.js';
 import type { PrLabel } from '../../eval/task-set.js';
-import { configForOrchestrator, configForSubagent, configForVerifier, type ModelConfig } from '../../models/models.js';
+import { configForOrchestrator, configForSubagent, type ModelConfig } from '../../models/models.js';
 import { vllmEndpointIdentity } from '../../models/vllm/vllm-models.js';
 import { effectiveReportLowSeverity, effectiveReviewEnv } from '../../review/session/review-settings.js';
 import { parseReviewArgs } from '../args/review-args.js';
@@ -43,8 +43,8 @@ export function benchWorkerFlags(config: BenchConfig) {
 		RECODER_EVAL_BLIND: '1',
 		RECODER_EXEC: benchExecution(config.execution) ? 'on' : 'off',
 		RECODER_REVIEWER_TOOLS: 'none',
-		RECODER_REVIEWER_MODE: config.mode === 'current' ? 'current' : 'native',
-		RECODER_NATIVE_REVIEW_VARIANT: config.mode === 'current' || config.mode === 'native' ? 'compact' : config.mode,
+		RECODER_REVIEWER_MODE: 'native',
+		RECODER_NATIVE_REVIEW_VARIANT: config.mode === 'native' ? 'compact' : config.mode,
 		RECODER_BENCHMARK_ALL_HARNESSES: '1'
 	};
 }
@@ -102,8 +102,7 @@ export async function captureBenchIdentity(
 
 			const models = {
 				orchestrator: stage(configForOrchestrator()),
-				specialist: stage(configForSubagent()),
-				...(config.mode === 'current' && { verifier: stage(configForVerifier()) })
+				specialist: stage(configForSubagent())
 			};
 
 			const providers = new Set([...Object.values(models).map(({ provider }) => provider), judge.provider]);

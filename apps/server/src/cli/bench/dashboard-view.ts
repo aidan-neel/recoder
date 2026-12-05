@@ -3,7 +3,7 @@ import { meter, panel } from '../terminal/dashboard.js';
 import { formatDuration } from '../terminal/duration.js';
 import { spinnerFrame } from '../terminal/spinner.js';
 import type { Surface } from '../terminal/surface.js';
-import { padEnd, padStart, truncate } from '../terminal/text.js';
+import { padEnd, padStart, truncate, visibleWidth } from '../terminal/text.js';
 import { cleanBenchText, type BenchCase, type RunControl } from './run-cases.js';
 import type { BenchConfig } from './run-state.js';
 import { money, scoreCards } from './score-view.js';
@@ -320,14 +320,18 @@ export function dashboardView(opts: DashboardOptions) {
 
 	const key = (label: string, action: string) => `${paint.selected(` ${label} `)} ${action}`;
 
-	const footer = [
-		key(glyphs.bar === '│' ? '↑↓' : 'Up/Down', 'Select'),
-		key('Enter', detail ? 'Overview' : 'Details'),
-		key('Space', control.paused ? 'Resume' : 'Pause'),
-		key('Q', columns < 85 ? 'Save' : 'Save & quit'),
-		key('C', 'Cancel'),
-		key('?', 'Help')
-	].join('  ');
+	/** The keys under the dashboard: Esc goes back from a case or the help, while Q and C each end the run. */
+	const footerOf = (isShort: boolean) =>
+		[
+			key(glyphs.bar === '│' ? '↑↓' : 'Up/Down', 'Select'),
+			detail || help ? key('Esc', 'Back') : key('Enter', 'Details'),
+			key('Space', control.paused ? 'Resume' : 'Pause'),
+			key('Q', isShort ? 'Save' : 'Save & exit'),
+			key('C', isShort ? 'Cancel' : 'Cancel & exit'),
+			key('?', 'Help')
+		].join('  ');
+
+	const footer = visibleWidth(footerOf(false)) <= columns ? footerOf(false) : footerOf(true);
 
 	const available = Math.max(4, rows - header.length - 3);
 	const entry = entries[selected];
@@ -352,10 +356,11 @@ export function dashboardView(opts: DashboardOptions) {
 		body = panel(surface, 'Keyboard shortcuts', Math.min(62, columns), [
 			key('↑ / ↓', 'Move through cases'),
 			key('Enter', 'Open or close the selected case'),
+			key('Esc', 'Go back to the overview'),
 			key('Space', 'Pause or resume the queue'),
-			key('Q', 'Finish active cases and save a checkpoint'),
-			key('C', 'Cancel active cases'),
-			key('? / Esc', 'Close help'),
+			key('Q', 'Finish active cases, save a checkpoint and exit'),
+			key('C / Ctrl-C', 'Cancel active cases and exit'),
+			key('?', 'Open or close this help'),
 			'',
 			paint.muted(directory)
 		]);

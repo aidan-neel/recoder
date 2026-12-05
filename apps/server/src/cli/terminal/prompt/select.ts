@@ -1,7 +1,7 @@
 import type { Surface } from '../surface.js';
 import { indent, padEnd } from '../text.js';
 import type { Key } from './keys.js';
-import type { Prompt, PromptStep } from './prompt.js';
+import { escapeStep, exitHelp, type EscapeAction, type Prompt, type PromptStep } from './prompt.js';
 
 const MARGIN = 2;
 
@@ -28,6 +28,10 @@ interface SelectQuestion<Value> {
 	options: readonly SelectOption<Value>[];
 	/** Whether typing narrows the list, for a list too long to scan. */
 	isFilterable: boolean;
+	/** The value the cursor starts on, such as the answer given before going back; the first option when absent. */
+	initial?: Value;
+	/** What Escape does once no filter is typed; Escape first clears a typed filter, except on a question that leaves. */
+	escape?: EscapeAction;
 }
 
 /** What the person has typed to narrow the list, and which of the options left the cursor is on. */
@@ -39,7 +43,13 @@ interface SelectState {
 /** A prompt that asks for one of the options: the arrows move, typing narrows a filterable list, Enter chooses. */
 export function selectPrompt<Value>(question: SelectQuestion<Value>): Prompt<SelectState, SelectOption<Value>> {
 	return {
-		initial: { query: '', cursor: 0 },
+		initial: {
+			query: '',
+			cursor: Math.max(
+				0,
+				question.options.findIndex(({ value }) => value === question.initial)
+			)
+		},
 		reduce: (state, key) => reduceSelect(question, state, key),
 		view: (state, surface) => selectView(question, state, surface)
 	};
@@ -51,11 +61,15 @@ function reduceSelect<Value>(
 	key: Key
 ): PromptStep<SelectState, SelectOption<Value>> {
 	const matching = matchingOptions(question, state.query);
+	const escape = question.escape ?? 'leave';
 
 	switch (key.name) {
 		case 'interrupt':
-		case 'escape':
 			return { kind: 'cancelled' };
+		case 'escape':
+			return clearsFilter(escape, state)
+				? { kind: 'continue', state: { query: '', cursor: 0 } }
+				: escapeStep(escape, state);
 		case 'enter':
 			return matching.length > 0 ? { kind: 'answered', answer: matching[state.cursor] } : { kind: 'continue', state };
 		case 'up':
@@ -67,6 +81,11 @@ function reduceSelect<Value>(
 		case 'text':
 			return { kind: 'continue', state: typed(question, state, key.text) };
 	}
+}
+
+/** Whether Escape clears the typed filter instead of acting: on a question it does not leave, once text is typed. */
+function clearsFilter(escape: EscapeAction, state: SelectState): boolean {
+	return escape !== 'leave' && state.query !== '';
 }
 
 /** Typing narrows a filterable list and puts the cursor back on its first option. Elsewhere `j` and `k` move. */
@@ -113,7 +132,7 @@ function selectView<Value>(question: SelectQuestion<Value>, state: SelectState, 
 		`${' '.repeat(MARGIN)}${paint.info('?')} ${paint.strong(question.message)}${typedText}`,
 		...indent(rows.length > 0 ? rows : [paint.muted('Nothing matches.')], OPTION_INDENT),
 		'',
-		...indent([paint.muted(keyHelp(question, matching.length, surface))], OPTION_INDENT),
+		...indent([paint.muted(keyHelp(question, state, matching.length, surface))], OPTION_INDENT),
 		''
 	];
 }
@@ -136,8 +155,15 @@ function optionRow<Value>(
 	return row.isCurrent ? `${paint.info(glyphs.pointer)} ${paint.strong(label)}${hint}` : `  ${label}${hint}`;
 }
 
-function keyHelp<Value>(question: SelectQuestion<Value>, matches: number, { glyphs }: Surface): string {
+function keyHelp<Value>(
+	question: SelectQuestion<Value>,
+	state: SelectState,
+	matches: number,
+	{ glyphs }: Surface
+): string {
+	const escape = question.escape ?? 'leave';
 	const count = question.isFilterable ? [`${matches} of ${question.options.length}`, 'type to filter'] : [];
+	const leaving = clearsFilter(escape, state) ? ['esc clears', 'ctrl-c exits'] : exitHelp(escape);
 
-	return [...count, 'arrows move', 'enter chooses', 'esc leaves'].join(` ${glyphs.separator} `);
+	return [...count, 'arrows move', 'enter chooses', ...leaving].join(` ${glyphs.separator} `);
 }
