@@ -13,7 +13,18 @@ import { parseReviewArgs, type ReviewRequest } from './review-args.js';
 import { isRunCommand, parseRunInvocation, RUN_COMMANDS, type RunInvocation } from './run-args.js';
 import { parseUpgradeArgs } from './upgrade-args.js';
 
-const COMMANDS = ['review', ...RUN_COMMANDS, 'init', 'upgrade', 'models', 'skill', 'mcp', 'doctor', 'bench'] as const;
+const COMMANDS = [
+	'review',
+	...RUN_COMMANDS,
+	'init',
+	'upgrade',
+	'models',
+	'model',
+	'skill',
+	'mcp',
+	'doctor',
+	'bench'
+] as const;
 
 type Command = (typeof COMMANDS)[number];
 
@@ -36,6 +47,7 @@ export type Invocation =
 	| { command: 'init'; request: InitRequest }
 	| { command: 'upgrade'; request: UpgradeRequest }
 	| { command: 'models'; query: ModelsQuery }
+	| { command: 'model list'; query: ModelsQuery }
 	| { command: 'skill'; argv: string[] }
 	| { command: 'bench'; request: BenchRequest }
 	| RunInvocation;
@@ -77,6 +89,8 @@ function parseCommand(command: Command, flags: string[], context: InvocationCont
 			return { command, request: parseUpgradeArgs(flags) };
 		case 'models':
 			return { command, query: parseModelsQuery(flags) };
+		case 'model':
+			return parseModel(flags);
 		case 'bench':
 			return flags.length === 0
 				? { command: 'help', topic: command }
@@ -96,6 +110,15 @@ function helpTopicOf(name: string | undefined): HelpTopic {
 
 function isCommand(name: string): name is Command {
 	return COMMANDS.some((known) => known === name);
+}
+
+/** `recoder model list` lists every model tag; `recoder model` alone explains the command. */
+function parseModel([subcommand, ...flags]: string[]): Invocation {
+	if (subcommand === undefined) return { command: 'help', topic: 'model' };
+
+	if (subcommand !== 'list') throw usageError(`unknown model command "${subcommand}"; use recoder model list.`);
+
+	return { command: 'model list', query: parseModelsQuery(flags) };
 }
 
 /** A command with no flags of its own: any flag or argument is refused. */

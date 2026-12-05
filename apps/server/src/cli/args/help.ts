@@ -42,7 +42,7 @@ interface CommandHelp {
 
 /** What `--help` can explain: the program, or one command. */
 export type HelpTopic =
-	'main' | 'review' | 'init' | 'upgrade' | 'models' | 'doctor' | 'mcp' | 'skill' | 'bench' | RunCommand;
+	'main' | 'review' | 'init' | 'upgrade' | 'models' | 'model' | 'doctor' | 'mcp' | 'skill' | 'bench' | RunCommand;
 
 /** The title of each group of flags, in the order a command's help lists them. */
 const GROUP_TITLES: Record<FlagGroup, string> = {
@@ -82,6 +82,7 @@ const COMMAND_SECTIONS: readonly HelpSection[] = [
 			['init', 'Set Recoder up for your coding agents'],
 			['doctor', 'Check that this machine can run a review'],
 			['models', 'List the models a review can run on'],
+			['model list', 'List every model tag, however many'],
 			['upgrade', 'Replace this program with the latest release']
 		]
 	},
@@ -125,6 +126,12 @@ const START_HERE: HelpSection = {
 
 const STATUS_FIELDS =
 	'With -p a status is one JSON object: { schemaVersion, runId, state (running, complete, failed or cancelled), stage, startedAt, finishedAt, repoPath, targetKind, findings, unconfirmed, exitCode, error, reportFile, logFile }.';
+
+/** What `recoder models` and `recoder model list` print with -p, and how they end. */
+const MODELS_NOTES = [
+	'With -p it prints one line of JSON: { reviewer, worker, models: [{ id, name, provider, efforts, defaultEffort }], problems }. reviewer and worker are the saved picks, or null. An agent that cannot list its models adds a line to problems, and the other models are still listed.',
+	`Exit ${EXIT.ok}, also for an empty list. ${EXIT.usage}: a flag was wrong, or a provider has no model here. ${EXIT.cancelled}: a signal stopped the listing.`
+];
 
 const COMMAND_HELP: Record<Exclude<HelpTopic, 'main'>, CommandHelp> = {
 	bench: {
@@ -239,9 +246,16 @@ const COMMAND_HELP: Record<Exclude<HelpTopic, 'main'>, CommandHelp> = {
 			'Lists the models --reviewer, --worker and --verifier accept on this machine, grouped by provider, with the saved picks marked. OpenCode and Devin list their models by running, so each may take up to 10 seconds.',
 		sections: flagSections(MODELS_FLAGS),
 		notes: [
-			'With -p it prints one line of JSON: { reviewer, worker, models: [{ id, name, provider, efforts, defaultEffort }], problems }. reviewer and worker are the saved picks, or null. An agent that cannot list its models adds a line to problems, and the other models are still listed.',
-			`Exit ${EXIT.ok}, also for an empty list. ${EXIT.usage}: a flag was wrong, or a provider has no model here. ${EXIT.cancelled}: a signal stopped the listing.`
+			'A long list that no flag narrowed is summed up by provider; recoder model list prints every model.',
+			...MODELS_NOTES
 		]
+	},
+	model: {
+		usage: 'recoder model list [--provider <name>] [--search <text>]',
+		about:
+			'Lists every model tag --reviewer, --worker and --verifier accept on this machine, however many there are: each id under its provider, with its name, its effort levels and the saved picks marked. It reads the same list as recoder models.',
+		sections: [{ title: 'Commands', rows: [['list', 'List every model tag']] }, ...flagSections(MODELS_FLAGS)],
+		notes: MODELS_NOTES
 	},
 	doctor: {
 		usage: 'recoder doctor',

@@ -57,7 +57,9 @@ async function execute(invocation: Invocation, terminal: Terminal): Promise<Exit
 		case 'runs':
 			return (await import('./runs/list-command.js')).runListCommand(invocation.query, terminal);
 		case 'models':
-			return (await import('./models/models-command.js')).runModelsCommand(invocation.query, terminal);
+			return (await import('./models/models-command.js')).runModelsCommand(invocation.query, 'fit', terminal);
+		case 'model list':
+			return (await import('./models/models-command.js')).runModelsCommand(invocation.query, 'every', terminal);
 		case 'bench':
 			return (await import('./bench/bench-command.js')).runBenchCommand(invocation.request, terminal);
 		case 'mcp':
