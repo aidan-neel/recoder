@@ -27,9 +27,10 @@ The server reads the environment variables below. All are optional. An unset var
 **RECODER_REVIEWER_MODE**: `native` by default. Uses the Review model's CLI for
 one isolated, whole-PR review session. Requires macOS (Seatbelt) or Linux with
 nested Bubblewrap namespaces, and a native-capable CLI: Claude Code, Devin or
-OpenCode, plus Codex on Linux only. When the variable is unset and the sandbox
-is missing, the review falls back to the previous pipeline with a warning; set
-to `native` explicitly, it fails with the reason instead. Set `current` for the
+OpenCode, plus Codex on Linux only (on macOS a Codex native review fails with
+the reason). When the variable is unset and the sandbox is missing, the review
+falls back to the previous pipeline with a warning; set to `native` explicitly,
+it fails with the reason instead. Set `current` for the
 previous pipeline, including with an OpenAI-compatible endpoint, another CLI,
 or a container without Bubblewrap.
 

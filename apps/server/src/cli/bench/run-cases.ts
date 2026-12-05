@@ -174,7 +174,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 		const text = cleanBenchText(event?.step ?? line);
 
 		if (!text) return;
-		if (!event) said = [...said.slice(-2), text];
+		if (!event) said = text.startsWith('recoder: ') ? [text] : [...said.slice(-4), text];
 		if (event?.step === 'Adjudicating') entry.status = 'adjudicating';
 		if (event?.step === 'verify') entry.verifying = true;
 		if (event?.step === 'consolidation') entry.verifying = false;
@@ -203,7 +203,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 }
 
 /**
- * Why a case's worker failed, from the lines it printed that were not progress events: with `-p` its error is one
+ * Why a case's worker failed, from the lines it printed that were not progress events: with `-p` its error starts at a
  * `recoder: …` line, and a crash leaves its last raw lines. The log path follows for the full history.
  */
 export function workerFailure(phase: string, code: number | null, said: readonly string[], logFile: string): string {
