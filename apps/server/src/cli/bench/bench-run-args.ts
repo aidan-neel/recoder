@@ -8,6 +8,9 @@ const MODES = ['native', 'scoped', 'scoped-specialist', 'current'] as const;
 const SUBSETS = ['full', 'dev', 'held-out', 'custom'] as const;
 const string = { type: 'string' } as const;
 
+/** Words `--budget-cap` reads as no spend cap, compared in lower case. */
+const NO_LIMIT = new Set(['none', 'no-limit', 'no limit', 'unlimited']);
+
 const flags = {
 	dataset: string,
 	subset: string,
@@ -44,11 +47,6 @@ export function parseBenchRunArgs(argv: string[], cwd: string) {
 
 	if (subset && (subset === 'custom') !== !!only) throw usageError('--subset custom requires --only, and vice versa.');
 
-	const dollars = values['budget-cap'] === undefined ? undefined : Number(values['budget-cap']);
-
-	if (dollars !== undefined && (!Number.isFinite(dollars) || dollars <= 0))
-		throw usageError('--budget-cap must be a positive dollar amount.');
-
 	const effort = (role: 'reviewer' | 'specialist' | 'judge') => {
 		const value = values[`${role}-effort`];
 
@@ -69,7 +67,7 @@ export function parseBenchRunArgs(argv: string[], cwd: string) {
 		concurrency: values.concurrency
 			? parseWholeNumber('--concurrency', values.concurrency, { min: 1, max: 16 })
 			: undefined,
-		budgetCap: dollars,
+		budgetCap: values['budget-cap'] === undefined ? undefined : parseBudgetCap(values['budget-cap']),
 		noExec: values['no-exec'] === true,
 		network: values.network === true,
 		resume: values.resume ? resolve(cwd, values.resume) : undefined,
@@ -77,6 +75,18 @@ export function parseBenchRunArgs(argv: string[], cwd: string) {
 		verbose: values.verbose === true,
 		yes: values.yes === true
 	};
+}
+
+/** A positive dollar amount, or null for no cap. */
+function parseBudgetCap(value: string): number | null {
+	if (NO_LIMIT.has(value.trim().toLowerCase())) return null;
+
+	const dollars = Number(value);
+
+	if (!Number.isFinite(dollars) || dollars <= 0)
+		throw usageError('--budget-cap must be a positive dollar amount, or none for no limit.');
+
+	return dollars;
 }
 
 export type BenchRunArgs = ReturnType<typeof parseBenchRunArgs>;

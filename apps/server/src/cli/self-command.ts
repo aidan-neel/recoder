@@ -12,5 +12,10 @@ export function selfCommand(sourceEntry: string): string[] {
 
 /** Whether this program is the `recoder` binary; false when Bun runs it from source. */
 export function isCompiledBinary(): boolean {
-	return Bun.main.startsWith(COMPILED_ROOT);
+	return insideCompiledBinary(Bun.main);
+}
+
+/** Whether `path` is inside the binary's virtual file system, which Bun reads but no child process can enter. */
+export function insideCompiledBinary(path: string): boolean {
+	return path.startsWith(COMPILED_ROOT);
 }

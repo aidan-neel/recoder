@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { insideCompiledBinary } from '../cli/self-command';
 
 /**
  * The state of the harness code a report was made with: the commit, plus a
@@ -22,7 +23,15 @@ export interface HarnessRecord {
 
 const DELETED = 'deleted';
 
+/**
+ * Null when git fails in `cwd` or `cwd` is not a folder on disk. A compiled
+ * binary's `import.meta.dir` is the virtual `/$bunfs/root`, which Bun's own
+ * `fs` reports as present, and spawning in it or in a missing folder throws
+ * the same ENOENT as a missing git.
+ */
 function git(cwd: string, args: string[], input?: string): string | null {
+	if (insideCompiledBinary(cwd) || !existsSync(cwd)) return null;
+
 	const result = Bun.spawnSync(['git', ...args], {
 		cwd,
 		stdin: input === undefined ? undefined : new TextEncoder().encode(input),

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { NO_SPEND_CAP } from '../../agents/benchmark-spend.js';
 import { agentById } from '../../agents/registry.js';
 import { judgeModel } from '../../eval/benchmark-scoring.js';
 import { captureIdentity } from '../../eval/identity-capture.js';
@@ -123,7 +124,7 @@ export async function captureBenchIdentity(
 					subagentCap: subagentCapOf(tuning),
 					tokenBudget: tuning.budget,
 					reportLowSeverity: effectiveReportLowSeverity(),
-					benchmarkBudgetUsd: config.budgetCap
+					benchmarkBudgetUsd: config.budgetCap ?? NO_SPEND_CAP
 				}
 			},
 			judge,

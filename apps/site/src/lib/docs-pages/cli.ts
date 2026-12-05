@@ -116,6 +116,7 @@ A review outlasts most agents' shell time limits, so an agent starts it with \`-
 | \`recoder init\` | Set Recoder up for your agents, in this project or on this machine. |
 | \`recoder doctor\` | Check that a review can run on this machine. |
 | \`recoder models\` | List the model ids \`--reviewer\`, \`--worker\` and \`--verifier\` accept. |
+| \`recoder model list\` | List every model tag, however many there are. |
 | \`recoder upgrade\` | Replace this program with the latest release. |
 | \`recoder skill install\` | Install the agent skill by itself. |
 | \`recoder mcp\` | Serve these commands as MCP tools. See [MCP](/docs/mcp). |
