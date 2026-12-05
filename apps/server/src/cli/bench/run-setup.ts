@@ -123,12 +123,13 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 			(await startAgentChecks().statuses(native))
 				.filter(agentReady)
 				.map((status) => ({ value: status.id, label: status.name })),
-		models: async (harness, withLocal) => {
+		models: async (harness) => {
 			const models = await startAgentChecks().models(harness, agentById(harness)?.name ?? harness);
 
-			const local = withLocal
-				? providerSwitches().onlyPickable(vllmEntries().filter(({ unavailable }) => !unavailable))
-				: [];
+			const local =
+				harness === 'opencode'
+					? providerSwitches().onlyPickable(vllmEntries().filter(({ unavailable }) => !unavailable))
+					: [];
 
 			return [...models, ...local].map(({ id, label }) => ({ value: id, label, hint: id }));
 		}

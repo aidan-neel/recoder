@@ -52,8 +52,8 @@ export interface QuestionSources {
 	cases: () => Promise<string[]>;
 	/** The ready agents: only those that can review natively when `native`. */
 	harnesses: (native: boolean) => Promise<SelectOption<string>[]>;
-	/** The models of one agent, and the connected vLLM models too when `withLocal`. */
-	models: (harness: string, withLocal: boolean) => Promise<SelectOption<string>[]>;
+	/** The models of one agent; OpenCode's also lists the connected vLLM models, which run through it. */
+	models: (harness: string) => Promise<SelectOption<string>[]>;
 }
 
 /** What one question offers, and what runs once it is on screen. */
@@ -103,7 +103,7 @@ export function benchQuestions(given: GivenAnswers, answers: BenchAnswers, sourc
 	});
 
 	/** The questions that pick one role's agent, then its model on that agent; a role a flag sets asks neither. */
-	const role = (name: string, keys: RoleKeys, isAsked: () => boolean, native: boolean, withLocal: () => boolean) => [
+	const role = (name: string, keys: RoleKeys, isAsked: () => boolean, native: boolean) => [
 		question(keys.harness, isAsked, async () => ({
 			message: `${name} harness`,
 			options: await sources.harnesses(native),
@@ -111,7 +111,7 @@ export function benchQuestions(given: GivenAnswers, answers: BenchAnswers, sourc
 		})),
 		question(keys.model, isAsked, async () => ({
 			message: `${name} model`,
-			options: await sources.models(answers[keys.harness]!, answers[keys.harness] === 'opencode' && withLocal())
+			options: await sources.models(answers[keys.harness]!)
 		}))
 	];
 
@@ -149,13 +149,7 @@ export function benchQuestions(given: GivenAnswers, answers: BenchAnswers, sourc
 				options: choices(await sources.cases())
 			})
 		),
-		...role(
-			'Reviewer',
-			{ harness: 'reviewerHarness', model: 'reviewer' },
-			() => given.reviewer === undefined,
-			true,
-			() => mode() === 'native'
-		),
+		...role('Reviewer', { harness: 'reviewerHarness', model: 'reviewer' }, () => given.reviewer === undefined, true),
 		question(
 			'specialistHarness',
 			() => given.specialist === undefined && mode() === 'scoped-specialist',
@@ -170,16 +164,10 @@ export function benchQuestions(given: GivenAnswers, answers: BenchAnswers, sourc
 			() => !!answers.specialistHarness,
 			async () => ({
 				message: 'Specialist model',
-				options: await sources.models(answers.specialistHarness!, false)
+				options: await sources.models(answers.specialistHarness!)
 			})
 		),
-		...role(
-			'Judge',
-			{ harness: 'judgeHarness', model: 'judge' },
-			() => given.judge === undefined,
-			false,
-			() => true
-		),
+		...role('Judge', { harness: 'judgeHarness', model: 'judge' }, () => given.judge === undefined, false),
 		question(
 			'execution',
 			() => given.canChooseExecution && mode() === 'native',
