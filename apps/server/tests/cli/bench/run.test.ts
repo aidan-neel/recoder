@@ -43,6 +43,21 @@ test.each(['0', '-3', 'abc', '', 'Infinity'])('--budget-cap %p is refused as nei
 	);
 });
 
+test('--mode current is refused, since benchmark runs no longer offer it', () => {
+	expect(() => parseBenchRunArgs(['--mode', 'current'], root)).toThrow('--mode');
+	expect(parseBenchRunArgs(['--mode', 'scoped-specialist'], root).mode).toBe('scoped-specialist');
+});
+
+test('a checkpoint saved in the removed current mode is refused with how to go on', async () => {
+	await savePrivateJson(join(root, 'state.json'), {
+		version: 1,
+		startedAt: new Date().toISOString(),
+		config: { mode: 'current' }
+	});
+
+	await expect(readBenchState(root)).rejects.toThrow('Start a new run.');
+});
+
 test('a run saved with no spend cap resumes with no spend cap', async () => {
 	const { directory } = await createBenchState({
 		dataset: 'fixture',

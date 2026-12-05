@@ -142,10 +142,10 @@ const COMMAND_HELP: Record<Exclude<HelpTopic, 'main'>, CommandHelp> = {
 			{
 				title: 'Runs',
 				rows: [
-					['run', 'Choose a dataset, subset and models interactively'],
+					['run', 'Choose a dataset, subset and models interactively; Esc goes back, Ctrl-C exits'],
 					['run --resume <dir>', 'Resume an unfinished run from its saved directory'],
 					['--dataset <name> --subset <name>', 'Select full, dev, held-out, or custom with --only id,id'],
-					['--mode <name>', 'Select native, scoped, scoped-specialist or current'],
+					['--mode <name>', 'Select native, scoped or scoped-specialist'],
 					[
 						'--reviewer <id> --judge <id>',
 						'Use registered harness:model ids; --specialist <id> sets the optional Specialist'
