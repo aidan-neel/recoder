@@ -1,5 +1,10 @@
 export class LlmError extends Error {
 	status: number;
+	/**
+	 * What the transport's own log said about the failure, for people to read. It stays out of `message`, which
+	 * retries and the usage and sign-in checks match words in.
+	 */
+	detail?: string;
 
 	constructor(status: number, message: string) {
 		super(message);

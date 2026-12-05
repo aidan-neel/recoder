@@ -78,10 +78,10 @@ type SessionEvent = z.infer<typeof eventSchema>;
 
 /** OpenCode's error on a finished message, with the provider's HTTP status kept for retry and usage-limit checks. */
 function replyError(error: NonNullable<z.infer<typeof replySchema>['info']['error']>): LlmError {
-	const message = error.data?.message || 'OpenCode could not get a reply from the model.';
+	const message = error.data?.message || `OpenCode reported ${error.name} without details.`;
 
 	if (error.name === 'MessageAbortedError') return cancelledError();
-	if (error.name === 'ProviderAuthError') return new LlmError(401, message);
+	if (error.name === 'ProviderAuthError') return providerError(401, message);
 
 	return providerError(error.data?.statusCode ?? 0, message);
 }

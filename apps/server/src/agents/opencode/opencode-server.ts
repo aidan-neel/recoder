@@ -3,9 +3,11 @@ import { openCodeConfigContent } from './opencode-config';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { childEnv, findCli, probeVersion } from '../cli-process';
-import { apiFor } from './api/api';
+import { providerErrorText } from '../../models/error-text';
+import { apiFor, serveLogArgs } from './api/api';
 import type { OpenCodeApi } from './api/types';
 import { OpenCodeError } from './opencode-error';
+import { ServerLog, logExcerpt } from './opencode-log';
 import { forgetServe, recordServe, stopOrphanedServes } from './opencode-orphans';
 
 export { probeVersion } from '../cli-process';
@@ -54,12 +56,22 @@ function drainQuietly(reader: ReadableStreamDefaultReader<Uint8Array>): void {
 	})();
 }
 
-/** Wait for `opencode serve` to print its URL, or fail with the last line it wrote to stderr. */
-async function readListenUrl(proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>, timeoutMs: number): Promise<string> {
+/** Wait for `opencode serve` to print its URL, or fail with the last lines it wrote to stderr. */
+async function readListenUrl(
+	proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>,
+	log: ServerLog,
+	timeoutMs: number
+): Promise<string> {
+	const since = log.mark();
 	const reader = proc.stdout.getReader();
 	const decoder = new TextDecoder();
 	let buffer = '';
-	const deadline = setTimeout(() => void reader.cancel(), timeoutMs);
+	let timedOut = false;
+
+	const deadline = setTimeout(() => {
+		timedOut = true;
+		void reader.cancel();
+	}, timeoutMs);
 
 	try {
 		for (;;) {
@@ -72,7 +84,6 @@ async function readListenUrl(proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>, tim
 
 			if (url) {
 				drainQuietly(reader);
-				void new Response(proc.stderr).text().catch(() => {});
 
 				return url;
 			}
@@ -81,9 +92,11 @@ async function readListenUrl(proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>, tim
 		clearTimeout(deadline);
 	}
 
-	const err = (await new Response(proc.stderr).text().catch(() => '')).trim().split('\n').at(-1);
+	if (!timedOut) await log.closed;
 
-	throw new OpenCodeError(err ? `OpenCode did not start: ${err}` : 'OpenCode did not start.');
+	const logged = providerErrorText(log.recent(since).join('\n'), []);
+
+	throw new OpenCodeError(logged ? `OpenCode did not start: ${logged}` : 'OpenCode did not start.');
 }
 
 function safeJson(text: string): unknown {
@@ -94,9 +107,9 @@ function safeJson(text: string): unknown {
 	}
 }
 
-/** OpenCode's own error message from a failed response body, when it gives one. */
+/** OpenCode's own error message from a failed response body, when it gives one. An HTML page is not one. */
 function errorMessage(json: unknown): string | null {
-	if (typeof json === 'string') return json.slice(0, 300) || null;
+	if (typeof json === 'string') return json.trimStart().startsWith('<') ? null : json.slice(0, 300) || null;
 
 	const parsed = z
 		.object({
@@ -124,6 +137,8 @@ export class OpenCodeServer {
 	private starting: Promise<Running> | null = null;
 	/** The `serve` process until it has printed its address, so `stop` also ends a server that never does. */
 	private startingProcess: Bun.Subprocess | null = null;
+	/** What the `serve` processes logged, kept after one exits so its failure can still be explained. */
+	private readonly log = new ServerLog();
 
 	constructor(private readonly env: Env) {}
 
@@ -141,6 +156,19 @@ export class OpenCodeServer {
 			);
 
 		return json;
+	}
+
+	/** Where the server's log is now; pass it to {@link failureDetail} to read only what was logged after. */
+	logMark(): number {
+		return this.log.mark();
+	}
+
+	/**
+	 * What OpenCode logged since `since` about a failure with `message`, for `session` or the server as a whole;
+	 * empty when it logged nothing the message does not already say.
+	 */
+	failureDetail(session: string | undefined, message: string, since: number): string {
+		return logExcerpt(this.log.recent(since), session, message);
 	}
 
 	/** The API of the server's OpenCode version. Starts the server when it is not running. */
@@ -220,7 +248,7 @@ export class OpenCodeServer {
 
 		stopOrphanedServes();
 
-		const proc = Bun.spawn([path, 'serve', '--hostname', '127.0.0.1', '--port', '0'], {
+		const proc = Bun.spawn([path, 'serve', '--hostname', '127.0.0.1', '--port', '0', ...serveLogArgs(version)], {
 			stdout: 'pipe',
 			stderr: 'pipe',
 			env: {
@@ -231,10 +259,11 @@ export class OpenCodeServer {
 		});
 
 		this.startingProcess = proc;
+		this.log.follow(proc.stderr);
 		recordServe(proc.pid);
 		void proc.exited.then(() => forgetServe(proc.pid));
 
-		const url = await readListenUrl(proc, START_TIMEOUT_MS)
+		const url = await readListenUrl(proc, this.log, START_TIMEOUT_MS)
 			.catch((e) => {
 				proc.kill();
 				throw e;

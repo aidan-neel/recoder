@@ -37,8 +37,12 @@ const QUOTED_SECRET_FIELD = /"([a-z_-]*(?:token|password|secret|api[_-]?key)[a-z
 /** The shapes GitHub and GitLab give their tokens, wherever one appears. */
 const TOKEN_SHAPES = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})/g;
 
-/** API keys as providers shape them (`sk-…`, `sk-ant-…`, `sk-or-v1-…`) and bearer tokens quoted inside a body. */
-const KEY_SHAPES = /\b(?:sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,})/g;
+/**
+ * API keys as providers shape them (`sk-…`, `sk-ant-…`, `sk-or-v1-…`, Google's `AIza…`, Groq's `gsk_…`, xAI's
+ * `xai-…`) and bearer tokens quoted inside a body.
+ */
+const KEY_SHAPES =
+	/\b(?:sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{30,}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,})/g;
 
 /**
  * The path token of a tool slot Recoder leases to an agent CLI (`http://127.0.0.1:<port>/mcp/<token>`, see

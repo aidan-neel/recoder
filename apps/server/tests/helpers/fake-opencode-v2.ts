@@ -4,7 +4,9 @@ import { useFakeOpenCode } from './fake-opencode';
  * A fake `opencode` 2.x. Like the real one it answers only under `/api` (the old root routes give the
  * app's HTML page on GET and 405 on POST), wraps replies in `{ data }`, queues a prompt and ends the turn with an
  * `idle` message that `wait` and the message list report. The reply depends on the prompt: `denied`
- * (a provider's 403), `auth`, `slow` (runs until interrupted), `no-wait` (the wait route answers 503), `crash`
+ * (a provider's 403), `auth`, `no-route` (fails before the model answers, so only `idle` carries the error),
+ * `logged` (fails without details and logs the cause to stderr, with a key in it), `retry-<type>` (OpenCode retries a
+ * provider failure of that type until interrupted), `slow` (runs until interrupted), `no-wait` (the wait route answers 503), `crash`
  * (the server exits mid-turn) and `deaf` (the server closes its port mid-turn and exits only seconds later). Like the real one it keeps its sessions on disk, under `HOME`, so a server started
  * after a crash still lists the unfinished turn. Every turn announces its step twice, as a retried provider call
  * does. `/test/calls` lists every request.
@@ -33,8 +35,17 @@ const emit = (type, data) => {
 const tokens = { input: 10, output: 4, reasoning: 2, cache: { read: 1, write: 0 } };
 const failures = {
 	denied: { type: 'provider.http', message: 'Free tier is not available here.', status: 403 },
-	auth: { type: 'provider.auth', message: 'Key revoked' }
+	auth: { type: 'provider.auth', message: 'Key revoked' },
+	logged: { type: 'provider.unknown' }
 };
+
+const retries = {
+	'retry-rate-limit': { type: 'provider.rate-limit', message: 'fake says 429', status: 429 },
+	'retry-transport': { type: 'provider.transport', message: 'ECONNREFUSED: Unable to connect.' },
+	'retry-invalid': { type: 'provider.invalid-request', message: 'bad field', status: 400 }
+};
+
+const logError = (id, cause) => process.stderr.write('timestamp=2026-01-01T00:00:00.000Z level=ERROR run=r1 message="Failed to drain Session" cause=' + JSON.stringify(cause) + ' role=server sessionID=' + id + '\\n');
 
 function finish(session, assistant, outcome, message) {
 	session.messages.push({ id: assistant, type: 'assistant', content: message.content ?? [], tokens: message.error ? undefined : tokens, ...message });
@@ -55,6 +66,21 @@ async function run(id, session, text) {
 		emit('session.execution.interrupted', { sessionID: id });
 		return finish(session, assistant, 'interrupted', { error: { type: 'aborted', message: 'Step interrupted' } });
 	}
+	if (text === 'no-route') {
+		session.messages.push({ id: 'msg_' + ++count, type: 'idle', outcome: 'failed', error: { type: 'provider.no-route', message: 'Cannot initialize openai/m: Failed to install @ai-sdk/x' } });
+		session.running = false;
+		save();
+		for (const release of session.waiters.splice(0)) release();
+		return;
+	}
+	if (retries[text]) {
+		session.messages.push({ id: assistant, type: 'assistant', content: [], retry: { attempt: 2, at: 0, error: retries[text] } });
+		save();
+		await new Promise((resolve) => (session.interrupt = resolve));
+		session.messages.pop();
+		return finish(session, assistant, 'interrupted', { error: { type: 'aborted', message: 'Step interrupted' } });
+	}
+	if (text === 'logged') logError(id, 'AI.Error: upstream gave up\\n    at x (/$bunfs/root/a.js:1:1)\\n  [cause]: AI.Error.Transport: socket hang up with sk-live-abcdefgh12345\\n}');
 	if (failures[text]) return finish(session, assistant, 'failed', { error: failures[text] });
 	emit('session.reasoning.delta', { sessionID: id, assistantMessageID: assistant, ordinal: 0, delta: 'Thinking' });
 	emit('session.text.delta', { sessionID: 'other', assistantMessageID: assistant, ordinal: 1, delta: 'Leak' });

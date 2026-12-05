@@ -14,3 +14,11 @@ function majorVersion(version: string | null): number {
 export function apiFor(version: string | null, server: OpenCodeServer): OpenCodeApi {
 	return majorVersion(version) >= 2 ? new V2Api(server) : new V1Api(server);
 }
+
+/**
+ * The flags that make `serve` write its errors to stderr, where Recoder keeps the last few to explain a failure.
+ * Only 2.x is known to take them as spelled here.
+ */
+export function serveLogArgs(version: string | null): string[] {
+	return majorVersion(version) >= 2 ? ['--print-logs', '--log-level', 'error'] : [];
+}

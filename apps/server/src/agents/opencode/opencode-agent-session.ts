@@ -1,7 +1,6 @@
-import { z } from 'zod';
 import { OpenCodeWarmStart } from './opencode-warm-start';
 import type { ImageUpload } from '@recoder/shared';
-import { LlmError, cancelledError } from '../../models/llm/errors';
+import { LlmError } from '../../models/llm/errors';
 import { JSON_MODE_INSTRUCTION } from '../../models/llm/request-fields';
 import { promptPrefix } from '../../models/prompt-prefix';
 import { emptyDirectory } from '../cli-process';
@@ -9,7 +8,7 @@ import type { AgentPromptOptions, AgentReply, AgentRun, AgentRunOptions } from '
 import type { SessionToolLease } from '../tools/mcp-host';
 import { OPENCODE_EMPTY_DIR, isEmptyObject, variantFor, type OpenCodeChatHost } from './opencode-chat';
 import type { OpenCodeApi } from './api/types';
-import { OpenCodeError, providerError } from './opencode-error';
+import { openCodeLlmError, withServerLog } from './opencode-error';
 import { eventHandlers, followSession } from './opencode-events';
 import { leaseOpenCodeTools } from './opencode-mcp';
 import { abortSession, createSession, deleteSession, type SessionScope } from './opencode-session';
@@ -24,15 +23,6 @@ const PLAIN_RESULT = `Send your final result now. ${JSON_MODE_INSTRUCTION}`;
 /** The provider refused the forced tool call, or the model never made it. */
 export function refusesStructuredOutput(err: LlmError): boolean {
 	return /tool[_ ]?choice|structured output/i.test(err.message);
-}
-
-function asLlmError(error: unknown, aborted: boolean): LlmError {
-	if (aborted) return cancelledError();
-	if (error instanceof LlmError) return error;
-	if (error instanceof OpenCodeError) return providerError(error.status, error.message);
-	if (error instanceof z.ZodError) return new LlmError(0, 'OpenCode sent a reply Recoder could not read.');
-
-	return new LlmError(0, error instanceof Error ? error.message : 'OpenCode request failed.');
 }
 
 /**
@@ -124,6 +114,11 @@ export class OpenCodeAgentRun implements AgentRun {
 		}
 	}
 
+	/** A failed prompt's error, with what OpenCode logged about this session since the prompt began. */
+	private explained(error: LlmError, since: number): LlmError {
+		return withServerLog(error, this.scope.server, this.id, since);
+	}
+
 	private toolNames(): string[] {
 		return this.lease ? this.options.tools.map((name) => `${this.lease!.name}_${name}`) : [];
 	}
@@ -137,6 +132,7 @@ export class OpenCodeAgentRun implements AgentRun {
 
 	private async send(text: string, prompt: AgentPromptOptions, structured: boolean): Promise<AgentReply> {
 		const signal = AbortSignal.any([this.options.signal, this.stopped.signal, this.events.signal]);
+		const logSince = this.scope.server.logMark();
 
 		try {
 			this.setAnswerOnly(!prompt.tools);
@@ -172,14 +168,16 @@ export class OpenCodeAgentRun implements AgentRun {
 
 			const { tokens } = reply;
 
-			if (reply.error) return { text: answer, error: reply.error, tokens };
+			if (reply.error) return { text: answer, error: this.explained(reply.error, logSince), tokens };
 
 			if (structured && (reply.structured === undefined || isEmptyObject(reply.structured)))
 				return { text: answer, error: new LlmError(0, 'The model returned empty structured output.'), tokens };
 
 			return { structured: structured ? reply.structured : undefined, text: answer, tokens };
 		} catch (error) {
-			return { text: '', error: asLlmError(error, signal.aborted) };
+			const failure = openCodeLlmError(error, signal.aborted);
+
+			return { text: '', error: signal.aborted ? failure : this.explained(failure, logSince) };
 		} finally {
 			this.warmStart.release();
 		}
