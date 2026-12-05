@@ -1,7 +1,8 @@
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { NO_SPEND_CAP } from '../../agents/benchmark-spend.js';
-import { benchmarkLedger } from '../../eval/benchmark-ledger.js';
+import { benchmarkLedger, benchmarkLedgers } from '../../eval/benchmark-ledger.js';
+import type { BenchmarkUsage } from '../../eval/benchmark-rollup.js';
 import type { PrResult } from '../../eval/benchmark-report.js';
 import type { RegistryEgressEvent } from '../../sandbox/registry-egress.js';
 import type { ReportFinding, ReviewReport } from '../report/report.js';
@@ -50,40 +51,47 @@ export function benchReservation(capUsd: number | null, concurrency: number) {
 }
 
 export async function restoreCases(directory: string, ids: string[], ledger: string): Promise<BenchCase[]> {
-	return Promise.all(
-		ids.map(async (id) => {
-			const result = await readCaseResult(directory, id);
+	const [usage, entries] = await Promise.all([
+		benchmarkLedgers(
+			ledger,
+			ids.map((id) => new Set([`bench/${id}`]))
+		),
+		Promise.all(ids.map((id) => restoreCase(directory, id)))
+	]);
 
-			const log = await readFile(join(directory, id, 'events.log'), 'utf8').catch((error: NodeJS.ErrnoException) => {
-				if (error.code === 'ENOENT') return '';
-				throw error;
-			});
+	for (const [index, entry] of entries.entries()) applyUsage(entry, usage[index]!);
 
-			const entry: BenchCase = {
-				id,
-				status: result ? 'done' : 'queued',
-				step: result?.runs[0]?.lookup ? 'Lookup detected · scored zero' : result ? 'Checkpoint restored' : 'Waiting',
-				findings: result?.runs[0]?.findings.length,
-				published: result?.runs[0]?.findings,
-				repo: result?.codebase,
-				result: result ?? undefined,
-				events: log.trimEnd().split('\n').filter(Boolean).slice(-100)
-			};
+	return entries;
+}
 
-			await refreshUsage(entry, ledger);
+/** One case as its checkpoint, event log and egress log left it, before its usage is read from the ledger. */
+async function restoreCase(directory: string, id: string): Promise<BenchCase> {
+	const result = await readCaseResult(directory, id);
 
-			const egress = await readFile(join(directory, id, 'egress.ndjson'), 'utf8').catch(
-				(error: NodeJS.ErrnoException) => {
-					if (error.code === 'ENOENT') return '';
-					throw error;
-				}
-			);
+	const log = await readFile(join(directory, id, 'events.log'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+		if (error.code === 'ENOENT') return '';
+		throw error;
+	});
 
-			for (const line of egress.trimEnd().split('\n').filter(Boolean)) recordNetwork(entry, JSON.parse(line));
+	const entry: BenchCase = {
+		id,
+		status: result ? 'done' : 'queued',
+		step: result?.runs[0]?.lookup ? 'Lookup detected · scored zero' : result ? 'Checkpoint restored' : 'Waiting',
+		findings: result?.runs[0]?.findings.length,
+		published: result?.runs[0]?.findings,
+		repo: result?.codebase,
+		result: result ?? undefined,
+		events: log.trimEnd().split('\n').filter(Boolean).slice(-100)
+	};
 
-			return entry;
-		})
-	);
+	const egress = await readFile(join(directory, id, 'egress.ndjson'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+		if (error.code === 'ENOENT') return '';
+		throw error;
+	});
+
+	for (const line of egress.trimEnd().split('\n').filter(Boolean)) recordNetwork(entry, JSON.parse(line));
+
+	return entry;
 }
 
 function recordNetwork(entry: BenchCase, event: RegistryEgressEvent) {
@@ -100,8 +108,10 @@ function recordNetwork(entry: BenchCase, event: RegistryEgressEvent) {
 }
 
 async function refreshUsage(entry: BenchCase, ledger: string) {
-	const { all, unpricedCalls } = await benchmarkLedger(ledger, new Set([`bench/${entry.id}`]));
+	applyUsage(entry, await benchmarkLedger(ledger, new Set([`bench/${entry.id}`])));
+}
 
+function applyUsage(entry: BenchCase, { all, unpricedCalls }: BenchmarkUsage) {
 	entry.tokens = all.calls ? all.input + all.output : undefined;
 	entry.cost = all.calls && !unpricedCalls ? all.catalogUsd : undefined;
 	entry.unpriced = !!unpricedCalls;
@@ -189,12 +199,9 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 	if (code !== 0) throw new Error(`${phase} exited with code ${code}; see events.log.`);
 }
 
+/** Runs the cases not yet scored. `entries` are as {@link restoreCases} returned them, with their usage already read. */
 export async function runCases(run: CaseRun, entries: BenchCase[]) {
 	const pending = entries.filter((entry) => !entry.result);
-
-	for (const entry of entries) {
-		await refreshUsage(entry, run.ledger);
-	}
 
 	let cursor = 0;
 

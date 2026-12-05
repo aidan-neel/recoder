@@ -28,6 +28,12 @@ const MS_PER_SECOND = 1000;
 export interface ModelLookup {
 	stop: RunSignal;
 	limitMs: number;
+	/**
+	 * Listings shared by every lookup that is given this map, by agent id: one started earlier (as setup's are) is
+	 * reused, a lookup that lists records its listing here for the next one, and a listing that failed is listed again
+	 * once and replaced.
+	 */
+	listed?: Map<string, Promise<ModelEntry[]>>;
 }
 
 /** How a lookup ended. The agent's own error text is left out on purpose: it can hold tokens and private paths. */
@@ -232,7 +238,7 @@ async function listWithin(agent: AgentAdapter, lookup: ModelLookup): Promise<Lis
 
 	signal.addEventListener('abort', onStop, { once: true });
 
-	const listing = agent.models(abandoned.signal).then(
+	const listing = sharedListing(agent, lookup, abandoned.signal).then(
 		(models): Listing => ({ kind: 'listed', models }),
 		(): Listing => ({ kind: 'failed' })
 	);
@@ -243,6 +249,43 @@ async function listWithin(agent: AgentAdapter, lookup: ModelLookup): Promise<Lis
 		clearTimeout(timer);
 		signal.removeEventListener('abort', onStop);
 	}
+}
+
+/** The one listing that replaced each failed shared listing, so lookups waiting on the same failure share its retry. */
+const retries = new WeakMap<Promise<ModelEntry[]>, Promise<ModelEntry[]>>();
+
+/**
+ * The agent's listing from `lookup.listed` when one is there and has not failed, else a new one, recorded there. A
+ * shared listing ends when the run stops or its own limit passes, not when one lookup waiting on it gives up. A failed
+ * listing is listed again once, however many lookups were waiting on it, and never by a lookup that already gave up.
+ */
+function sharedListing(agent: AgentAdapter, lookup: ModelLookup, gaveUp: AbortSignal) {
+	const { listed } = lookup;
+
+	if (!listed) return agent.models(gaveUp);
+
+	const start = () => agent.models(AbortSignal.any([lookup.stop.signal, AbortSignal.timeout(lookup.limitMs)]));
+	const known = listed.get(agent.id);
+
+	if (!known) {
+		const fresh = start();
+
+		listed.set(agent.id, fresh);
+
+		return fresh;
+	}
+
+	return known.catch((error: unknown) => {
+		if (gaveUp.aborted) throw error;
+
+		const retry = retries.get(known) ?? start();
+
+		retries.set(known, retry);
+
+		if (listed.get(agent.id) === known) listed.set(agent.id, retry);
+
+		return retry;
+	});
 }
 
 /** A stop during the lookup ends the run as cancelled, as it would a moment later in the review. */
