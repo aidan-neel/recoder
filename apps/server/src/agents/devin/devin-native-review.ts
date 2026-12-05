@@ -41,7 +41,7 @@ export function openDevinNativeSandbox(binary: string, env: Env, call: NativeRev
 	return openNativeSandbox(call, {
 		binary,
 		name: 'devin',
-		async prepareHome(home) {
+		async prepareHome(home, paths) {
 			const auth = join(home, '.local', 'share', 'devin');
 			const config = join(home, '.config', 'devin');
 			const credentials = join(auth, 'credentials.toml');
@@ -49,7 +49,18 @@ export function openDevinNativeSandbox(binary: string, env: Env, call: NativeRev
 			const sandboxConfig = await callConfig(
 				env,
 				{
-					deny: [...BLOCKED, 'mcp__*', 'Read(/home/**)', 'Read(/proc/**)', 'Read(/runtime/**)', 'Read(/output/**)']
+					deny: [
+						...new Set([
+							...BLOCKED,
+							'mcp__*',
+							'Read(/home/**)',
+							'Read(/proc/**)',
+							'Read(/runtime/**)',
+							'Read(/output/**)',
+							`Read(${paths.home}/**)`,
+							`Read(${paths.output}/**)`
+						])
+					]
 				},
 				{
 					disabled_tools: BLOCKED,

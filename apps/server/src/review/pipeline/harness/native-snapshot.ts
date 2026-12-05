@@ -42,7 +42,7 @@ async function materialize(checkout: string, sha: string, head: string, signal: 
 }
 
 /** The files a native sandbox serves from `root`, and the shell its agent CLI starts. */
-export interface NativeRootFiles {
+interface NativeRootFiles {
 	call: NativeReviewCall;
 	prepareHome(home: string): Promise<void>;
 	shell: string;

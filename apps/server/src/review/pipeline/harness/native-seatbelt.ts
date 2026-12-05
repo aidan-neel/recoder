@@ -1,7 +1,8 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir, userInfo } from 'node:os';
 import { join, relative } from 'node:path';
+import { killGroup } from '../../../agents/cli-process';
 import type { NativeReviewCall } from '../../../agents/contract';
 import { registrySocket } from '../../../sandbox/registry-session.js';
 import { sandboxExecPath } from '../../../sandbox/seatbelt.js';
@@ -41,12 +42,14 @@ const TRUNCATED = '\n[output truncated; narrow the query]\n';
 const REQUEST_LIMIT_BYTES = 4 * 1024 * 1024;
 /** macOS rejects a unix socket path longer than `sun_path` holds. */
 const SOCKET_PATH_LIMIT = 103;
+/** How long output may keep arriving after a command exits, from a child that left its process group. */
+const PIPE_DRAIN_MS = 1_500;
 
 /** Folders the agent CLI may not read: the person's home, every temporary folder, and Recoder's data. */
 function seatbeltHidden(dataDir: string | undefined): string[] {
 	const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
 
-	return [homedir(), tmpdir(), '/private/tmp', ...(dataDir ? [dataDir] : [])].map(real);
+	return [userInfo().homedir, tmpdir(), '/private/tmp', ...(dataDir ? [dataDir] : [])].map(real);
 }
 
 async function createSeatbeltRoot(): Promise<string> {
@@ -71,39 +74,66 @@ function commandEnv(layout: SeatbeltLayout, execution: boolean): Record<string, 
 }
 
 /** The folder a command starts in: the caller's, when it lies in this review's folder, else the head. */
-function commandCwd(layout: SeatbeltLayout, cwd: string): string {
-	const inside = cwd && !relative(layout.root, cwd).startsWith('..') && existsSync(cwd);
+export function commandCwd(layout: SeatbeltLayout, cwd: string): string {
+	const path = relative(layout.root, cwd);
+	const inside = cwd.startsWith('/') && !path.startsWith('..') && existsSync(cwd);
 
 	return inside ? cwd : layout.head;
 }
 
-/** SIGKILL a process group, if it is still there. */
-function killGroup(pid: number): void {
-	try {
-		process.kill(-pid, 'SIGKILL');
-	} catch {}
-}
-
-/** Reads a pipe up to `limit` bytes and counts what it drops, so the command never blocks on a full pipe. */
-async function readCapped(stream: ReadableStream<Uint8Array>, limit: number) {
+/**
+ * Reads a pipe up to `limit` bytes, then calls `overflow` once, as `head -c` ends the writer under Linux. Reading
+ * stops at `deadline`, since a child that left the process group can hold the pipe open.
+ */
+async function readCapped(
+	stream: ReadableStream<Uint8Array>,
+	limit: number,
+	overflow: () => void,
+	deadline: Promise<unknown>
+) {
+	const reader = stream.getReader();
+	const stop = deadline.then(() => ({ done: true as const, value: undefined }));
 	const kept: Uint8Array[] = [];
 	let size = 0;
 	let dropped = false;
 
-	for await (const chunk of stream) {
+	for (;;) {
+		const { done, value } = await Promise.race([reader.read(), stop]);
+
+		if (done) break;
+
 		const room = limit - size;
 
-		if (room <= 0) {
-			dropped ||= chunk.length > 0;
-			continue;
-		}
+		kept.push(value.subarray(0, Math.max(0, room)));
+		size += Math.min(Math.max(0, room), value.length);
 
-		kept.push(chunk.subarray(0, room));
-		size += Math.min(room, chunk.length);
-		dropped ||= chunk.length > room;
+		if (value.length > room && !dropped) {
+			dropped = true;
+			overflow();
+		}
 	}
 
+	void reader.cancel().catch(() => {});
+
 	return { bytes: Buffer.concat(kept), dropped };
+}
+
+/**
+ * Kills the commands of this review that left their process group with `setsid`, found by a working folder inside
+ * the review folder. Seatbelt has no PID namespace to end them; one that also left the folder stays sandboxed.
+ */
+async function killStragglers(root: string): Promise<void> {
+	const lsof = Bun.spawn(['/usr/sbin/lsof', '-a', '-d', 'cwd', '-Fpn'], { stdout: 'pipe', stderr: 'ignore' });
+	let pid = 0;
+
+	for (const line of (await new Response(lsof.stdout).text()).split('\n')) {
+		if (line.startsWith('p')) pid = Number(line.slice(1));
+		if (!line.startsWith(`n${root}/`) || pid === process.pid) continue;
+
+		try {
+			process.kill(pid, 'SIGKILL');
+		} catch {}
+	}
 }
 
 /**
@@ -141,7 +171,7 @@ async function runSeatbeltCommand(
 	);
 
 	let timedOut = false;
-	const kill = () => killGroup(proc.pid);
+	const kill = () => killGroup(proc);
 
 	const timer = limits.execution
 		? setTimeout(() => {
@@ -153,15 +183,17 @@ async function runSeatbeltCommand(
 	signal.addEventListener('abort', kill, { once: true });
 
 	try {
-		const limit = limits.outputLimit ?? OUTPUT_CAP_BYTES;
-		const output = readCapped(proc.stdout, limit);
-		const errors = new Response(proc.stderr).text();
+		const drained = proc.exited.then(() => Bun.sleep(PIPE_DRAIN_MS));
+		const output = readCapped(proc.stdout, limits.outputLimit ?? OUTPUT_CAP_BYTES, kill, drained);
+		const errors = readCapped(proc.stderr, OUTPUT_CAP_BYTES, kill, drained);
 		const code = await proc.exited;
 
 		kill();
 
 		const [{ bytes, dropped }, stderr] = await Promise.all([output, errors]);
-		const text = toSandboxPaths(bytes.toString('utf8') + stderr, layout) + (dropped ? TRUNCATED : '');
+
+		const text =
+			toSandboxPaths(bytes.toString('utf8') + stderr.bytes.toString('utf8'), layout) + (dropped ? TRUNCATED : '');
 
 		return { code: timedOut ? 124 : (code ?? 137), output: text };
 	} finally {
@@ -327,30 +359,38 @@ export async function openSeatbeltSandbox(
 
 	const close = async () => {
 		await stopRelay();
+		await killStragglers(root);
 		await rm(root, { recursive: true, force: true });
 	};
 
 	try {
+		const binary = await realpath(options.binary);
+
+		if ((await Bun.file(binary).slice(0, 2).text()) === '#!')
+			throw new Error(
+				`Native review on macOS needs the ${options.name} CLI's native binary, and ${binary} is a script. Install the CLI with its native installer. ${missing}`
+			);
+
 		const layout = seatbeltLayout(
 			root,
-			await realpath(options.binary),
-			seatbeltHidden(realpathSync(serverDataDir())),
+			binary,
+			seatbeltHidden(serverDataDir()),
 			toolchain ? [await realpath(toolchain)] : []
 		);
 
-		const limits = { execution: call.execution === true, outputLimit: call.outputLimit };
+		const execution = call.execution === true;
+		const limits = { execution, outputLimit: call.outputLimit ?? (execution ? 4096 : undefined) };
 
 		await mkdir(join(root, 'bin'), { mode: 0o700 });
 		await mkdir(layout.tmp, { mode: 0o700 });
 
 		await populateNativeRoot(root, {
 			call,
-			prepareHome: options.prepareHome,
+			prepareHome: (home) => options.prepareHome(home, layout),
 			shell: layout.shell,
 			shellText: relayScript(layout.relay)
 		});
 
-		await chmod(layout.shell, 0o700);
 		stopRelay = await startCommandRelay(layout, limits);
 
 		return {

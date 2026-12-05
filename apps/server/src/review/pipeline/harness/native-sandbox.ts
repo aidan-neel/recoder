@@ -246,7 +246,7 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 
 		await populateNativeRoot(root, {
 			call,
-			prepareHome: options.prepareHome,
+			prepareHome: (home) => options.prepareHome(home, paths),
 			shell,
 			shellText: commandShell(
 				call.outputLimit ?? (execution ? 4096 : undefined),

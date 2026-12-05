@@ -40,7 +40,7 @@ export const OFFLINE_ENV = {
 /** The paths the prompts name, which a reviewer's commands use as written. */
 const MOUNTED = ['head', 'diff', 'notes'] as const;
 
-const MOUNT_NAME = new RegExp(`(?<![\\w.~/-])/(${MOUNTED.join('|')})(?![\\w.-])`, 'g');
+const MOUNT_NAME = new RegExp(`(?<![\\w.~/})-])/(${MOUNTED.join('|')})(?![\\w.-])`, 'g');
 
 /**
  * A command written against the Linux names, pointed at this review's directories. Only a name that starts a path
@@ -61,7 +61,8 @@ export interface NativeSandboxOptions {
 	cwd?: 'head' | 'notes';
 	/** The CLI runs its commands in a sandbox of its own, which Bubblewrap can nest and Seatbelt cannot. */
 	cliBlocksNetwork?: boolean;
-	prepareHome(home: string): Promise<void>;
+	/** Fills the agent's home, given by its host path; `paths` are the names the agent sees. */
+	prepareHome(home: string, paths: NativePaths): Promise<void>;
 	env?: (paths: NativePaths) => Record<string, string>;
 }
 

@@ -178,7 +178,11 @@ and Recoder runs it under a second profile that denies all network, reads only
 the system, the head, the diff and the notes, and writes only the notes and a
 scratch folder. macOS cannot mount at `/head`, `/diff` and `/notes`, so Recoder
 rewrites those names in each command to the review folder and back in its
-output; the prompts are the same on both systems.
+output; the prompts are the same on both systems. Differences from Linux: a command
+may still `stat` any path (it cannot list or read one), the CLI and its commands
+share one scratch folder, and a command that leaves its process group with
+`setsid` is killed when the review closes only if it still runs inside the
+review folder.
 
 In the Bubblewrap prototype, a minimal home could authenticate the CLI and
 list models. The Terra-high print session stopped during startup:

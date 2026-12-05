@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { toHostPaths, toSandboxPaths } from '../../../../src/review/pipeline/harness/native-paths';
-import { parseRelayRequest } from '../../../../src/review/pipeline/harness/native-seatbelt';
+import { commandCwd, parseRelayRequest } from '../../../../src/review/pipeline/harness/native-seatbelt';
 import {
 	seatbeltAgentProfile,
 	seatbeltCommandProfile,
@@ -37,6 +39,16 @@ test('a relay request is read only once every announced argument arrived', () =>
 	expect(() => parseRelayRequest(Buffer.from('/tmp\0many\0'))).toThrow('Malformed relay request.');
 });
 
+test('a relayed command starts in the review folder it asked for and in the head for any other folder', () => {
+	const own = seatbeltLayout(tmpdir(), '/usr/bin/true');
+
+	expect(commandCwd(own, tmpdir())).toBe(tmpdir());
+	expect(commandCwd(own, join(tmpdir(), '..'))).toBe(own.head);
+	expect(commandCwd(own, '/')).toBe(own.head);
+	expect(commandCwd(own, 'relative/path')).toBe(own.head);
+	expect(commandCwd(own, join(tmpdir(), 'missing-folder-for-test'))).toBe(own.head);
+});
+
 test('a reviewer command has no network and writes only its notes and scratch folder', () => {
 	const profile = rules(seatbeltCommandProfile(layout));
 	const writes = profile.filter((rule) => rule.startsWith('(allow file-write'));
@@ -49,6 +61,8 @@ test('a reviewer command has no network and writes only its notes and scratch fo
 	expect(writes[0]).toContain(`(subpath "${layout.tmp}")`);
 	expect(writes[0]).not.toContain(layout.head);
 	expect(profile.join('\n')).not.toContain('/Users/dev');
+	expect(profile.indexOf('(deny file-read* (subpath "/usr/local") (subpath "/opt/homebrew"))')).toBeGreaterThan(0);
+	expect(profile.join('\n')).not.toContain('(subpath "/opt/homebrew/etc")');
 });
 
 test('the agent CLI reads its own review folder over the hidden ones and starts only itself and the relay', () => {
@@ -67,4 +81,14 @@ test('the agent CLI reads its own review folder over the hidden ones and starts 
 	]);
 
 	expect(profile).toContain(`(allow network-outbound (remote unix-socket (path-literal "${layout.relay}")))`);
+});
+
+test('a CLI binary in a hidden folder is readable alone, not with the folder around it', () => {
+	const exposed = seatbeltLayout(layout.root, '/Users/dev/claude', layout.hidden);
+
+	expect(seatbeltAgentProfile(exposed)).toContain(
+		`(allow file-read* (subpath "${layout.root}") (literal "/Users/dev/claude"))`
+	);
+
+	expect(seatbeltAgentProfile(layout)).toContain('(subpath "/Users/dev/.local/share/claude/versions")');
 });
