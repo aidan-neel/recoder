@@ -15,6 +15,10 @@ describe('OpenCode 2 failure types', () => {
 		expect(failure).not.toBeInstanceOf(UsageLimitError);
 		expect(isProviderThrottle(failure)).toBe(true);
 		expect(failure.message).toContain('fake says 429');
+
+		const long = typedFailure({ type: 'provider.rate-limit', message: `{"body":"${'x'.repeat(700)}"}`, status: 429 });
+
+		expect(isProviderThrottle(long)).toBe(true);
 	});
 
 	test('a spent plan, a refused key and a bad request fail at once', () => {
@@ -40,7 +44,7 @@ describe('OpenCode 2 failure types', () => {
 });
 
 describe('OpenCode call failures', () => {
-	test('a lost or slow server retries, and an unreadable reply says which field was off', () => {
+	test('a lost or slow server retries, and an unreadable reply says which field was off and does not', () => {
 		expect(isTransientLlmError(openCodeLlmError(new OpenCodeError('Lost the connection to OpenCode.'), false))).toBe(
 			true
 		);
@@ -49,6 +53,6 @@ describe('OpenCode call failures', () => {
 		const unreadable = openCodeLlmError(parsed.error, false);
 
 		expect(unreadable.message).toContain('data.id');
-		expect(isTransientLlmError(unreadable)).toBe(true);
+		expect(isTransientLlmError(unreadable)).toBe(false);
 	});
 });

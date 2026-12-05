@@ -114,9 +114,9 @@ export class OpenCodeAgentRun implements AgentRun {
 		}
 	}
 
-	/** A failed prompt's error, with what OpenCode logged about this session. */
-	private explained(error: LlmError): LlmError {
-		return withServerLog(error, this.scope.server, this.id);
+	/** A failed prompt's error, with what OpenCode logged about this session since the prompt began. */
+	private explained(error: LlmError, since: number): LlmError {
+		return withServerLog(error, this.scope.server, this.id, since);
 	}
 
 	private toolNames(): string[] {
@@ -132,6 +132,7 @@ export class OpenCodeAgentRun implements AgentRun {
 
 	private async send(text: string, prompt: AgentPromptOptions, structured: boolean): Promise<AgentReply> {
 		const signal = AbortSignal.any([this.options.signal, this.stopped.signal, this.events.signal]);
+		const logSince = this.scope.server.logMark();
 
 		try {
 			this.setAnswerOnly(!prompt.tools);
@@ -167,7 +168,7 @@ export class OpenCodeAgentRun implements AgentRun {
 
 			const { tokens } = reply;
 
-			if (reply.error) return { text: answer, error: this.explained(reply.error), tokens };
+			if (reply.error) return { text: answer, error: this.explained(reply.error, logSince), tokens };
 
 			if (structured && (reply.structured === undefined || isEmptyObject(reply.structured)))
 				return { text: answer, error: new LlmError(0, 'The model returned empty structured output.'), tokens };
@@ -176,7 +177,7 @@ export class OpenCodeAgentRun implements AgentRun {
 		} catch (error) {
 			const failure = openCodeLlmError(error, signal.aborted);
 
-			return { text: '', error: signal.aborted ? failure : this.explained(failure) };
+			return { text: '', error: signal.aborted ? failure : this.explained(failure, logSince) };
 		} finally {
 			this.warmStart.release();
 		}

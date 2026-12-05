@@ -51,21 +51,26 @@ function entry(line: string): { text: string; session?: string; cause: string } 
 }
 
 /**
- * What OpenCode's log adds to a failure: its entries for `session`, or the last few when the failure has none, minus
- * any whose cause the error already says. Credentials and home directories are removed. Empty when it adds nothing.
+ * What OpenCode's log adds to a failure: its entries for `session`, or the last few that name no session when the
+ * failure has none (another session's entries may be another person's), minus any whose cause the error already
+ * says. Credentials and home directories are removed. Empty when it adds nothing.
  */
 export function logExcerpt(lines: readonly string[], session: string | undefined, message: string): string {
 	const entries = lines.flatMap((line) => entry(line) ?? []);
-	const scoped = session ? entries.filter((item) => item.session === session) : entries.slice(-SERVER_ENTRIES);
+	const scoped = entries.filter((item) => item.session === session).slice(session ? 0 : -SERVER_ENTRIES);
 	const said = (cause: string) => message.includes(providerErrorText(cause.replace(/^[\w.]+:\s*/, ''), []));
 	const fresh = scoped.filter((item) => !item.cause || !said(item.cause));
 
 	return fresh.length ? providerErrorText(fresh.map((item) => item.text).join('\n'), []) : '';
 }
 
-/** The last lines the managed `opencode serve` wrote to stderr, kept so a failure can say what OpenCode logged. */
+/**
+ * The last lines the managed `opencode serve` processes wrote to stderr, numbered from the first, so a failure can
+ * say what OpenCode logged while its own call ran. It outlives each process, so a crash can still be explained.
+ */
 export class ServerLog {
-	private readonly lines: string[] = [];
+	private readonly lines: { at: number; text: string }[] = [];
+	private written = 0;
 	private partial = '';
 	/** Settles once the followed stream has ended and every line it wrote is kept. */
 	closed: Promise<void> = Promise.resolve();
@@ -73,6 +78,8 @@ export class ServerLog {
 	/** Keeps reading `stream` in the background until it ends, so a full pipe never blocks the server. */
 	follow(stream: ReadableStream<Uint8Array>): void {
 		const decoder = new TextDecoder();
+
+		this.partial = '';
 
 		this.closed = (async () => {
 			for await (const chunk of stream) this.add(decoder.decode(chunk, { stream: true }));
@@ -84,13 +91,20 @@ export class ServerLog {
 
 		this.partial = parts.pop()!.slice(-LINE_CHARS);
 
-		for (const line of parts) if (line.trim()) this.lines.push(line.slice(0, LINE_CHARS));
+		for (const line of parts) if (line.trim()) this.lines.push({ at: this.written++, text: line.slice(0, LINE_CHARS) });
 
 		this.lines.splice(0, Math.max(0, this.lines.length - KEPT_LINES));
 	}
 
-	/** Every kept line, and the unfinished last one. */
-	recent(): string[] {
-		return this.partial.trim() ? [...this.lines, this.partial] : [...this.lines];
+	/** Where the log is now: lines written after it are `recent(mark())`. */
+	mark(): number {
+		return this.written;
+	}
+
+	/** The kept lines written since `since`, and the unfinished last one. */
+	recent(since = 0): string[] {
+		const kept = this.lines.filter((line) => line.at >= since).map((line) => line.text);
+
+		return this.partial.trim() ? [...kept, this.partial] : kept;
 	}
 }

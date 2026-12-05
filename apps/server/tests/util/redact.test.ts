@@ -81,3 +81,16 @@ test('the path token of a leased tool slot is removed from a URL a CLI quotes', 
 	expect(shown).toContain('http://127.0.0.1:41873/mcp/[redacted]');
 	expect(shown).not.toContain('Zm9vYmFy');
 });
+
+test('Google, Groq and xAI keys are removed wherever a provider error quotes them', () => {
+	const keys = [
+		'AIzaSyMadeUpKey0123456789abcdefghijk',
+		'gsk_MadeUpKey0123456789abcdef',
+		'xai-MadeUpKey0123456789abcdef'
+	];
+
+	const shown = redacted(`GET https://model.test/v1?key=${keys[0]} failed; also ${keys[1]} and ${keys[2]}`, []);
+
+	for (const key of keys) expect(shown).not.toContain(key);
+	expect(shown).toContain('failed; also');
+});

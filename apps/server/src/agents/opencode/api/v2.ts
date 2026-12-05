@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ImageUpload } from '@recoder/shared';
+import type { LlmError } from '../../../models/llm/errors';
 import { imageDataUrl } from '../../../models/llm/message-images';
 import type { SessionHandlers } from '../opencode-events';
 import { OpenCodeError } from '../opencode-error';
@@ -32,8 +33,8 @@ const CLEANUP_TIMEOUT_MS = 5_000;
 /** How often an unfinished prompt, MCP connection or sign-in is looked at again. */
 const POLL_MS = 400;
 
-/** How often a prompt in flight looks for a failure OpenCode has started retrying. */
-const RETRY_POLL_MS = 1_000;
+/** How many of the newest messages show whether OpenCode is retrying: the run's latest is the one that would be. */
+const RETRY_WINDOW = 3;
 
 /** How many times a fresh server is asked for its integrations before an empty list is believed. */
 const LOAD_ATTEMPTS = 8;
@@ -301,28 +302,35 @@ export class V2Api implements OpenCodeApi {
 	}
 
 	/** The newest messages of a session, newest first. */
-	private newest(session: string, signal?: AbortSignal): Promise<z.infer<typeof messagesSchema>> {
-		return this.data(messagesSchema, `/api/session/${encodeURIComponent(session)}/message?order=desc&limit=200`, {
-			signal
-		});
+	private newest(session: string, limit = 200, signal?: AbortSignal): Promise<z.infer<typeof messagesSchema>> {
+		const path = `/api/session/${encodeURIComponent(session)}/message?order=desc&limit=${limit}`;
+
+		return this.data(messagesSchema, path, { signal });
 	}
 
 	/**
 	 * Resolves with the failure OpenCode starts retrying on its own, once it does. OpenCode would retry until the
 	 * prompt's deadline, so the run is interrupted and the failure goes back to Recoder, which retries it with the
-	 * same backoff, limit and deadline as any other endpoint's.
+	 * same backoff, limit and deadline as any other endpoint's. The failure goes in `taken` before the interrupt,
+	 * which also ends the wait, so the prompt reports it and not the interrupted run.
 	 */
-	private async retried(request: Prompt, userId: string, signal: AbortSignal): Promise<never> {
+	private async retried(
+		request: Prompt,
+		userId: string,
+		signal: AbortSignal,
+		taken: { failure?: LlmError }
+	): Promise<never> {
 		const { session, directory } = request;
 
 		for (;;) {
-			await sleep(RETRY_POLL_MS, signal);
+			await sleep(POLL_MS, signal);
 
-			const newest = await this.newest(session, signal).catch(() => null);
+			const newest = await this.newest(session, RETRY_WINDOW, signal).catch(() => null);
 			const failure = newest && !settled(newest, userId) && retrying(newest, userId);
 
-			if (!failure) continue;
+			if (!failure || signal.aborted) continue;
 
+			taken.failure = failure;
 			await this.abort(directory, session).catch(() => {});
 
 			throw failure;
@@ -348,12 +356,19 @@ export class V2Api implements OpenCodeApi {
 
 		const settledFirst = new AbortController();
 		const scoped = AbortSignal.any([signal, settledFirst.signal]);
+		const taken: { failure?: LlmError } = {};
 
 		try {
-			return await Promise.race([
+			const reply = await Promise.race([
 				this.answer({ ...request, signal: scoped }, sent.id, serving),
-				this.retried(request, sent.id, scoped)
-			]);
+				this.retried(request, sent.id, scoped, taken)
+			]).catch((error: unknown) => {
+				throw taken.failure ?? error;
+			});
+
+			if (taken.failure) throw taken.failure;
+
+			return reply;
 		} finally {
 			settledFirst.abort();
 		}

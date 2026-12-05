@@ -47,6 +47,14 @@ const TYPE_STATUS: Record<string, number> = {
 /** The words a provider's 429 needs for {@link isProviderThrottle}, for a rate limit OpenCode typed but did not word. */
 const THROTTLE_PREFIX = 'Rate limited by the provider';
 
+/** An error from text already cleaned of credentials: a spent plan never retries, anything else by its status. */
+function classified(status: number, text: string): LlmError {
+	const error = new LlmError(status, text);
+	const spent = status === 402 || (status === 429 && !isProviderThrottle(error)) || statesPlanSpent(text);
+
+	return spent ? new UsageLimitError(status, text) : error;
+}
+
 /**
  * A failure OpenCode reports, by the HTTP status the provider (or OpenCode) gave it. OpenCode retries rate limits
  * itself, so a 402, or a 429 whose words do not say the provider is only throttling, means the plan is spent. So
@@ -54,11 +62,7 @@ const THROTTLE_PREFIX = 'Rate limited by the provider';
  * home directories removed, since providers echo keys back.
  */
 export function providerError(status: number, message: string): LlmError {
-	const text = providerErrorText(message, []);
-	const error = new LlmError(status, text);
-	const spent = status === 402 || (status === 429 && !isProviderThrottle(error)) || statesPlanSpent(text);
-
-	return spent ? new UsageLimitError(status, text) : error;
+	return classified(status, providerErrorText(message, []));
 }
 
 /** OpenCode 2's error on a message: its type, the provider's words, and the HTTP status when it had one. */
@@ -76,18 +80,21 @@ export function typedFailure(failure: TypedFailure): LlmError {
 	if (failure.type === 'aborted') return cancelledError();
 
 	const status = failure.status ?? TYPE_STATUS[failure.type] ?? 0;
-	const words = failure.message || `OpenCode reported ${failure.type} without details.`;
-	const throttle = failure.type === 'provider.rate-limit' && !isProviderThrottle(new LlmError(429, words));
+	const text = providerErrorText(failure.message || `OpenCode reported ${failure.type} without details.`, []);
+	const throttle = failure.type === 'provider.rate-limit' && !isProviderThrottle(new LlmError(429, text));
 
-	return providerError(status, throttle ? `${THROTTLE_PREFIX}: ${words}` : words);
+	return classified(status, throttle ? `${THROTTLE_PREFIX}: ${text}` : text);
 }
 
-/** The first thing a reply OpenCode sent did not match, so the error says which field was off. */
+/**
+ * The first thing a reply OpenCode sent did not match, so the error says which field was off. A reply of the wrong
+ * shape comes back the same on every try, so it is not retried.
+ */
 function unreadable(error: z.ZodError): LlmError {
 	const issue = error.issues[0];
 	const where = issue?.path.length ? `${issue.path.join('.')}: ` : '';
 
-	return new LlmError(502, `OpenCode sent a reply Recoder could not read (${where}${issue?.message ?? 'no details'}).`);
+	return new LlmError(0, `OpenCode sent a reply Recoder could not read (${where}${issue?.message ?? 'no details'}).`);
 }
 
 /**
@@ -103,13 +110,17 @@ export function openCodeLlmError(error: unknown, aborted: boolean): LlmError {
 	return new LlmError(0, error instanceof Error ? error.message : String(error));
 }
 
-/** `error` with what the server logged about it for `session`, when the log says more than the error does. */
+/**
+ * `error` with what the server logged about it for `session` since `since` (the log's mark when the call began),
+ * when the log says more than the error does.
+ */
 export function withServerLog(
 	error: LlmError,
-	server: { failureDetail(session: string | undefined, message: string): string },
-	session: string | undefined
+	server: { failureDetail(session: string | undefined, message: string, since: number): string },
+	session: string | undefined,
+	since: number
 ): LlmError {
-	const detail = server.failureDetail(session, error.message);
+	const detail = server.failureDetail(session, error.message, since);
 
 	if (detail) error.detail = detail;
 

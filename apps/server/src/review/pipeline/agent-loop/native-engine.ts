@@ -276,15 +276,17 @@ class NativeRun<T> {
 
 		if (isRateLimitError(err)) recordLlmRateLimit(this.endpoint);
 
+		const logged = err.detail ? `\n${err.detail}` : '';
+
 		if (isTransientLlmError(err) && this.canRepair()) {
-			opts.onLog?.(`${opts.label} hit a provider error; resuming: ${err.message}`);
+			opts.onLog?.(`${opts.label} hit a provider error; resuming: ${err.message}${logged}`);
 			await sleep(RESUME_BACKOFF_MS * this.repaired, opts.signal).catch(() => {});
 			throwIfAborted(opts.signal);
 
 			return { next: RESUME };
 		}
 
-		opts.onLog?.(`${opts.label} failed: ${err.message}`);
+		opts.onLog?.(`${opts.label} failed: ${err.message}${logged}`);
 
 		return { value: null, error: err.message };
 	}

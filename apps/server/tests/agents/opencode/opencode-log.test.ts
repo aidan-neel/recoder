@@ -17,11 +17,11 @@ test('an excerpt takes the failed session’s root cause without its stack, and 
 	);
 });
 
-test('an excerpt drops what the error already says, and a server failure takes the last entries', () => {
+test('an excerpt drops what the error already says, and a server failure takes only entries of no session', () => {
 	const lines = [drained('ses_1', 'AI.Error: bad field\n}'), 'level=ERROR message="listen failed" error=EADDRINUSE'];
 
 	expect(logExcerpt(lines, 'ses_1', 'bad field')).toBe('');
-	expect(logExcerpt(lines, undefined, 'Lost the connection to OpenCode.')).toContain('listen failed: EADDRINUSE');
+	expect(logExcerpt(lines, undefined, 'Lost the connection to OpenCode.')).toBe('listen failed: EADDRINUSE');
 });
 
 test('the log keeps only the last lines, split across chunks as a pipe delivers them', () => {
@@ -35,4 +35,9 @@ test('the log keeps only the last lines, split across chunks as a pipe delivers 
 	expect(recent).toHaveLength(50);
 	expect(recent.at(-1)).toBe('half done');
 	expect(recent[0]).toBe('halfline 11');
+
+	const mark = log.mark();
+
+	log.add('after the mark\n');
+	expect(log.recent(mark)).toEqual(['after the mark']);
 });

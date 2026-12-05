@@ -118,6 +118,7 @@ export async function openCodeChat(
 	const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
 	const stream = new AbortController();
 	const directory = await emptyDirectory(OPENCODE_EMPTY_DIR);
+	const logSince = host.server.logMark();
 	let turn: SessionTurn | null = null;
 	let settle: (final: string) => void = () => {};
 	let ok = false;
@@ -181,7 +182,7 @@ export async function openCodeChat(
 
 		const failure = timeout.aborted ? timedOutError(timeoutMs) : openCodeLlmError(error, false);
 
-		throw withServerLog(failure, host.server, turn?.session);
+		throw withServerLog(failure, host.server, turn?.session, logSince);
 	} finally {
 		stream.abort();
 		await turn?.end(ok, signal.aborted);
