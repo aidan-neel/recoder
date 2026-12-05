@@ -1,0 +1,107 @@
+# Central dataset server
+
+A static file server for benchmark dataset archives, so anyone can install one with:
+
+```sh
+recoder bench dataset add https://central.recoder.dev/datasets/<file> --sha256 <sha256>
+```
+
+The server is nginx with no application code. It answers:
+
+| Path                          | Response                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /healthz`                | `200`, `ok`                                                                           |
+| `GET /robots.txt`             | `200`, disallows all crawlers                                                         |
+| `GET /datasets/<name>.tar.gz` | `200` or `206` (range requests), cached as `immutable` for one year                   |
+| Anything else                 | `404`. `/datasets/` never lists files. Methods other than `GET` and `HEAD` get `403`. |
+
+Every response carries `X-Robots-Tag: noindex, nofollow` and `X-Content-Type-Options: nosniff`.
+
+Files:
+
+- `nginx.conf`: the config for a plain Ubuntu host. It listens on `127.0.0.1:8080` only.
+- `k3s/`: a Kustomize package for k3s. `k3s/nginx.conf` is the same config, except that it listens on `8080` on all pod addresses so the Service and probes can reach it.
+
+Publishing a URL makes the archive public. A blind benchmark stays blind only while its labels and manifest stay private, so publish only archives you are ready to share.
+
+## Prepare an archive
+
+`recoder bench dataset add` accepts only dataset files: `manifest.json`, `integrity.json`, `labels/*.json`, `sets/*.json`, `forges/*.git/…`, and optionally `README-dataset.txt` and `relocate-labels.py`. Any other file, such as a run report, makes the import fail. Pack the dataset folder alone, with stable ordering and owners:
+
+```sh
+tar --sort=name --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
+  -cf - README-dataset.txt relocate-labels.py <dataset-folder> | gzip -n -9 > <file>.tar.gz
+sha256sum <file>.tar.gz
+```
+
+Leave out `README-dataset.txt` and `relocate-labels.py` if the dataset has none. Before you publish the archive, import it into a throwaway data directory:
+
+```sh
+export RECODER_DATA_DIR="$(mktemp -d)"
+recoder bench dataset add ./<file>.tar.gz
+recoder bench dataset verify <name from manifest.json>
+rm -rf "$RECODER_DATA_DIR" && unset RECODER_DATA_DIR
+```
+
+Give each version a new file name, for example `<dataset>-v2.tar.gz`. Never replace a published file: caches keep it for a year, and users pin its SHA-256.
+
+## Run on an Ubuntu host
+
+```sh
+sudo apt-get install -y nginx-light
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo install -m 0644 deploy/central/nginx.conf /etc/nginx/conf.d/recoder-central.conf
+sudo install -d -m 0755 /srv/recoder-central/datasets
+sudo nginx -t && sudo systemctl enable --now nginx && sudo systemctl reload nginx
+```
+
+Removing the default site matters. Without it nginx also listens on port 80 on every interface.
+
+Add a dataset:
+
+```sh
+sudo install -m 0644 <file>.tar.gz /srv/recoder-central/datasets/
+curl -fsS http://127.0.0.1:8080/datasets/<file>.tar.gz | sha256sum
+```
+
+### Publish through Cloudflare Tunnel
+
+The host runs `cloudflared` with a remotely managed tunnel, so the route is set in the dashboard, not in a file. In Cloudflare Zero Trust, open **Networks → Tunnels**, select the host's tunnel, and add a public hostname:
+
+| Field     | Value            |
+| --------- | ---------------- |
+| Subdomain | `central`        |
+| Domain    | `recoder.dev`    |
+| Type      | `HTTP`           |
+| URL       | `127.0.0.1:8080` |
+
+A public hostname works only for a domain whose DNS is on Cloudflare. If `recoder.dev` uses another DNS provider, move the zone to Cloudflare first, or Cloudflare cannot create the `central` record.
+
+Then check it from anywhere:
+
+```sh
+curl -fsSI https://central.recoder.dev/healthz
+```
+
+## Run on k3s
+
+The package creates the `recoder-central` namespace, a 20 GiB `local-path` volume for archives, nginx as a non-root user with a read-only root filesystem, a policy that blocks all outbound traffic, a Service, and a Traefik Ingress for `central.recoder.dev`. The volume is `ReadWriteOnce`, so the Deployment runs one replica and uses the `Recreate` strategy.
+
+```sh
+kubectl kustomize deploy/central/k3s   # read the output first
+kubectl apply -k deploy/central/k3s
+```
+
+The nginx container mounts the volume read-only. To add an archive, start a short-lived pod that mounts it read-write:
+
+```sh
+kubectl -n recoder-central run loader --image=busybox:1.37 --restart=Never \
+  --overrides='{"spec":{"securityContext":{"runAsUser":101,"runAsGroup":101},"containers":[{"name":"loader","image":"busybox:1.37","command":["sleep","3600"],"volumeMounts":[{"name":"d","mountPath":"/datasets"}]}],"volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"recoder-central-datasets"}}]}}'
+kubectl -n recoder-central wait --for=condition=Ready pod/loader
+kubectl -n recoder-central cp ./<file>.tar.gz loader:/datasets/<file>.tar.gz
+kubectl -n recoder-central delete pod loader
+```
+
+This works on a single-node cluster, where both pods share the node that holds the volume.
+
+k3s exposes Traefik on the host's port 80. When the cluster runs on the same host as `cloudflared`, change the tunnel's public hostname URL to `127.0.0.1:80`. The tunnel forwards the `central.recoder.dev` host header, which the Ingress matches. Then stop the host install with `sudo systemctl disable --now nginx`.
