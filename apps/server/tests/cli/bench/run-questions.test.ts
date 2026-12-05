@@ -27,6 +27,7 @@ const option = (value: string) => ({ value, label: value });
 async function walk(replies: [message: string, reply: unknown][], given: Partial<GivenAnswers> = {}) {
 	const asked: Asked[] = [];
 	const answers: BenchAnswers = {};
+	const checked: string[] = [];
 
 	const reply = (message: string) => {
 		const next = replies.shift();
@@ -49,6 +50,7 @@ async function walk(replies: [message: string, reply: unknown][], given: Partial
 		},
 		datasets: async () => ['alpha', 'beta'],
 		datasetShown: () => undefined,
+		datasetChosen: (name) => void checked.push(`${name} before ${asked.at(-1)?.message}`),
 		cases: async () => [`${answers.dataset}-001`, `${answers.dataset}-002`],
 		harnesses: async (native) => ['codex', 'claude-code', ...(native ? [] : ['opencode'])].map(option),
 		models: async (harness, withLocal) =>
@@ -69,7 +71,7 @@ async function walk(replies: [message: string, reply: unknown][], given: Partial
 
 	expect(replies).toEqual([]);
 
-	return { asked, answers };
+	return { asked, answers, checked };
 }
 
 /** The questions a native run asks after the Reviewer, answered in one go. */
@@ -198,7 +200,7 @@ test('a Specialist that follows the Reviewer asks for no Specialist model', asyn
 });
 
 test('a custom subset asks for a case from the chosen dataset, and a new dataset drops the earlier case', async () => {
-	const { asked, answers } = await walk([
+	const { asked, answers, checked } = await walk([
 		['Dataset', 'alpha'],
 		['Reviewer mode', 'scoped'],
 		['Case subset', 'custom'],
@@ -223,4 +225,5 @@ test('a custom subset asks for a case from the chosen dataset, and a new dataset
 	expect(asked[5]).toMatchObject({ initial: 'alpha-002' });
 	expect(asked[11]).toMatchObject({ values: ['beta-001', 'beta-002'], initial: undefined });
 	expect(answers.customCase).toBe('beta-001');
+	expect(checked).toEqual(['alpha before Dataset', 'beta before Dataset']);
 });

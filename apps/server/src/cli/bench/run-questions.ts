@@ -30,6 +30,8 @@ export type GivenAnswers = Pick<
 
 /** One question with one answer out of a list. */
 export interface BenchQuestion<Value> {
+	/** Which answer the question gives. */
+	key: keyof BenchAnswers;
 	message: string;
 	options: readonly SelectOption<Value>[];
 	/** The answer given before going back, which the question starts on. */
@@ -44,6 +46,8 @@ export interface QuestionSources {
 	datasets: () => Promise<string[]>;
 	/** Runs once the Dataset question is on screen, so the agent checks start behind it. */
 	datasetShown: () => void;
+	/** Runs once a dataset is chosen, so its check starts while the next questions are asked. */
+	datasetChosen: (name: string) => void;
 	/** The chosen dataset's case ids. */
 	cases: () => Promise<string[]>;
 	/** The ready agents: only those that can review natively when `native`. */
@@ -57,6 +61,8 @@ interface Offer<Value> {
 	message: string;
 	options: readonly SelectOption<Value>[];
 	shown?: () => void;
+	/** Runs once the answer is kept. */
+	answered?: () => void;
 	/** The answers that depend on this one, dropped when it changes so their questions start afresh. */
 	clears?: readonly (keyof BenchAnswers)[];
 }
@@ -80,8 +86,8 @@ export function benchQuestions(given: GivenAnswers, answers: BenchAnswers, sourc
 			delete answers[key];
 		},
 		ask: async (canGoBack) => {
-			const { message, options, shown, clears = [] } = await offer();
-			const asked = sources.ask({ message, options, initial: answers[key], canGoBack });
+			const { message, options, shown, answered, clears = [] } = await offer();
+			const asked = sources.ask({ key, message, options, initial: answers[key], canGoBack });
 
 			shown?.();
 
@@ -92,6 +98,7 @@ export function benchQuestions(given: GivenAnswers, answers: BenchAnswers, sourc
 			if (answer !== answers[key]) for (const dependent of clears) delete answers[dependent];
 
 			answers[key] = answer;
+			answered?.();
 		}
 	});
 
@@ -119,6 +126,7 @@ export function benchQuestions(given: GivenAnswers, answers: BenchAnswers, sourc
 					message: 'Dataset',
 					options: choices(names),
 					shown: names.length ? sources.datasetShown : undefined,
+					answered: () => sources.datasetChosen(answers.dataset!),
 					clears: ['customCase']
 				};
 			}

@@ -94,13 +94,16 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 
 	const awaitDataset = () => awaitStarted('Checking the dataset', terminal, checkDataset(datasetName()!));
 
-	/** Asks one question; a dataset check that has already failed is reported first, since the answer could not be used. */
-	const ask = async <Value>({ message, options, initial, canGoBack }: BenchQuestion<Value>) => {
+	/**
+	 * Asks one question. A dataset check that has already failed is reported first, since the answer could not be
+	 * used, except on the Dataset question, where going back to choose another dataset is the way out.
+	 */
+	const ask = async <Value>({ key, message, options, initial, canGoBack }: BenchQuestion<Value>) => {
 		if (!options.length) throw notReadyError(`No choices available for ${message}.`);
 
 		const name = datasetName();
 
-		if (name && checkDataset(name).isDone()) await checkDataset(name).work;
+		if (key !== 'dataset' && name && checkDataset(name).isDone()) await checkDataset(name).work;
 
 		const isFilterable = options.length > FILTERABLE_FROM;
 		const escape = canGoBack ? 'back' : 'stay';
@@ -114,6 +117,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 		ask,
 		datasets: listDatasets,
 		datasetShown: () => void startAgentChecks(),
+		datasetChosen: (name) => void checkDataset(name),
 		cases: async () => readLabels((await awaitDataset()).path).map(({ id }) => id),
 		harnesses: async (native) =>
 			(await startAgentChecks().statuses(native))
