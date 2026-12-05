@@ -274,8 +274,11 @@ test('a vLLM call the endpoint refuses names the endpoint and its reason, never 
 	const endpoint = Bun.serve({
 		hostname: '127.0.0.1',
 		port: 0,
-		fetch: () =>
-			Response.json({ object: 'error', message: 'Unauthorized: invalid API key', code: 401 }, { status: 401 })
+		fetch: (request) =>
+			Response.json(
+				{ object: 'error', message: `Unauthorized: ${request.headers.get('authorization')}`, code: 401 },
+				{ status: 401 }
+			)
 	});
 
 	try {
@@ -298,3 +301,64 @@ test('a vLLM call the endpoint refuses names the endpoint and its reason, never 
 		await endpoint.stop(true);
 	}
 });
+
+test.skipIf(!sandboxAvailable)(
+	'a vLLM native reply its parser rejects reaches the caller as thrown, so a malformed-output retry recognizes it',
+	async () => {
+		const directory = await mkdtemp(join(tmpdir(), 'opencode-vllm-parse-'));
+
+		const endpoint = Bun.serve({
+			hostname: '127.0.0.1',
+			port: 0,
+			fetch: () =>
+				Response.json({
+					choices: [{ message: { content: 'not json' } }],
+					usage: { prompt_tokens: 1, completion_tokens: 1 }
+				})
+		});
+
+		class Malformed extends Error {}
+
+		try {
+			Bun.spawnSync(['git', '-C', directory, 'init']);
+			await writeFile(join(directory, 'src.txt'), 'tracked');
+			Bun.spawnSync(['git', '-C', directory, 'add', 'src.txt']);
+
+			Bun.spawnSync([
+				'git',
+				'-C',
+				directory,
+				'-c',
+				'user.name=T',
+				'-c',
+				'user.email=t@example.test',
+				'commit',
+				'-m',
+				'x'
+			]);
+
+			const head = Bun.spawnSync(['git', '-C', directory, 'rev-parse', 'HEAD']).stdout.toString().trim();
+			const agent = new OpenCodeAgent(await fakeOpenCode());
+
+			const review = agent.nativeVllmReview(
+				{ model: 'org/local', baseUrl: endpoint.url.origin, apiKey: '', contextWindow: 32768 },
+				{
+					model: 'org/local',
+					checkout: directory,
+					headSha: head,
+					prompt: 'blind review',
+					diff: ' diff',
+					signal: new AbortController().signal
+				},
+				() => {
+					throw new Malformed('not a review');
+				}
+			);
+
+			await expect(review).rejects.toBeInstanceOf(Malformed);
+		} finally {
+			await endpoint.stop(true);
+			await rm(directory, { recursive: true, force: true });
+		}
+	}
+);

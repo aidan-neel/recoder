@@ -143,7 +143,6 @@ export class V2Api implements OpenCodeApi {
 	/** The tools each session may call right now, so a prompt changes permissions only when they differ. */
 	private readonly allowed = new Map<string, string>();
 	private readonly registered = new Set<string>();
-	private loaded: Promise<void> | undefined;
 
 	constructor(private readonly server: OpenCodeServer) {}
 
@@ -151,17 +150,12 @@ export class V2Api implements OpenCodeApi {
 		return (wrapped(schema).parse(await this.server.request(path, init)) as { data: z.infer<T> }).data;
 	}
 
-	/** The catalog reads wait for the server's location to settle, which is checked once per server; see {@link settledLocation}. */
-	private ready(): Promise<void> {
-		return (this.loaded ??= settledLocation(this.server));
-	}
-
 	/**
 	 * A fresh server answers `[]` until it has loaded its integrations, which takes a moment and starts with
 	 * the first ask, so an empty list is asked again. A server always knows some, so empty means not loaded yet.
 	 */
 	private async integrations(): Promise<Integration[]> {
-		await this.ready();
+		await settledLocation(this.server);
 
 		for (let attempt = 1; ; attempt++) {
 			const list = await this.data(z.array(integrationSchema), '/api/integration');
@@ -174,7 +168,7 @@ export class V2Api implements OpenCodeApi {
 
 	/** Asked after the integrations, which are what a fresh server loads first. */
 	private async models(): Promise<z.infer<typeof modelSchema>[]> {
-		await this.ready();
+		await settledLocation(this.server);
 
 		return this.data(z.array(modelSchema), '/api/model');
 	}

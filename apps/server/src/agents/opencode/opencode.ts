@@ -282,12 +282,18 @@ export class OpenCodeAgent implements AgentAdapter {
 		return nativeOpenCodeReview(this.env, 'opencode', call, (options) => this.openRun(options), parse, [], selfHosted);
 	}
 
-	nativeVllmReview<T>(target: ModelConfig, call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
-		return this.withVllmProvider(target, (agent, model) =>
-			nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), parse, [
+	/**
+	 * The reply is parsed outside {@link withVllmProvider}, which rewrites every error it sees to hide the key, so a
+	 * parse failure reaches the caller as the parser threw it and a malformed-output retry still recognizes it.
+	 */
+	async nativeVllmReview<T>(target: ModelConfig, call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		const reply = await this.withVllmProvider(target, (agent, model) =>
+			nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), String, [
 				target.apiKey
 			])
 		);
+
+		return parse(reply);
 	}
 
 	async completeVllm(

@@ -99,7 +99,7 @@ The adapters are listed in `AGENTS` in `apps/server/src/agents/registry.ts`. `ag
 OpenCode (`apps/server/src/agents/opencode/`):
 
 - `OpenCodeServer` in `apps/server/src/agents/opencode/opencode-server.ts` starts one `opencode serve` on `127.0.0.1`, with an OS-assigned port and a random password. Later calls share it.
-- Models are listed live from the CLI, providers from the user's `opencode.json` (a vLLM or other OpenAI-compatible endpoint) included. OpenCode 2 loads its config and plugins after it starts listening, and until then answers a partial provider list and an older model list, so the first catalog read of each `serve` process waits until `/api/plugin` lists plugins (`settledLocation` in `api/v2-settle.ts`, at most 10 s).
+- Models are listed live from the CLI, providers from the user's `opencode.json` (a vLLM or other OpenAI-compatible endpoint) included. OpenCode 2 loads its config and plugins after it starts listening, and until then answers a partial provider list and an older model list, so each catalog read first waits until `/api/plugin` lists plugins (`settledLocation` in `api/v2-settle.ts`, at most 10 s; one request once settled, since OpenCode can unload an idle location). A timed-out or failed probe is asked again; a server that refuses the route is read at once.
 - `opencode.complete()` runs a plain call through that server. Sign-in and provider keys go through its HTTP API; Recoder never reads OpenCode's credential file.
 - `RECODER_OPENCODE_BIN` pins the binary. With no process per call it shares the endpoint ceiling.
 
