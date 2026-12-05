@@ -1,10 +1,12 @@
 # Central dataset server
 
-A static file server for benchmark dataset archives, so anyone can install one with:
+A static file server for benchmark dataset archives, so anyone can install one by name:
 
 ```sh
-recoder bench dataset add https://central.recoder.dev/datasets/<file> --sha256 <sha256>
+recoder bench dataset add frontier-pr-v1
 ```
+
+The CLI downloads `/datasets/<name>.tar.gz` and checks it against the SHA-256 it ships for that release. For a release newer than the CLI, it checks against `/datasets/<name>.sha256` instead. `--sha256 <digest>` overrides both. `RECODER_CENTRAL_URL` points the CLI at another server, such as a mirror or an SSH tunnel.
 
 The server is nginx with no application code. It answers:
 
@@ -13,7 +15,9 @@ The server is nginx with no application code. It answers:
 | `GET /healthz`                | `200`, `ok`                                                                                    |
 | `GET /robots.txt`             | `200`, disallows all crawlers                                                                  |
 | `GET /datasets/<name>.tar.gz` | `200` or `206` (range requests), cached as `immutable` for one year                            |
-| Anything else                 | `404`. `/datasets/` never lists files. Archive requests other than `GET` and `HEAD` get `403`. |
+| `GET /datasets/<name>`        | The same archive, for a lowercase `<name>` with no extension                                   |
+| `GET /datasets/<name>.sha256` | `200`, the archive digest as `sha256sum` prints it                                             |
+| Anything else                 | `404`. `/datasets/` never lists files. Requests other than `GET` and `HEAD` get `403`.         |
 
 Every response carries `X-Robots-Tag: noindex, nofollow` and `X-Content-Type-Options: nosniff`.
 
@@ -43,7 +47,7 @@ recoder bench dataset verify <name from manifest.json>
 rm -rf "$RECODER_DATA_DIR" && unset RECODER_DATA_DIR
 ```
 
-Give each version a new file name, for example `<dataset>-v2.tar.gz`. Never replace a published file: caches keep it for a year, and users pin its SHA-256.
+Give each version a new file name, for example `<dataset>-v2.tar.gz`, using only lowercase letters, digits and hyphens before `.tar.gz`, so the name works with `recoder bench dataset add <dataset>-v2`. Never replace a published file: caches keep it for a year, and users pin its SHA-256. To pin a release in the CLI, add its name and digest to the table in `apps/server/src/cli/bench/dataset-source.ts`.
 
 ## Run on an Ubuntu host
 
@@ -62,8 +66,12 @@ Add a dataset:
 ```sh
 sudo install -m 0644 <file>.tar.gz /srv/recoder-central/datasets/<file>.tar.gz.part
 sudo mv /srv/recoder-central/datasets/<file>.tar.gz.part /srv/recoder-central/datasets/<file>.tar.gz
-curl -fsS http://127.0.0.1:8080/datasets/<file>.tar.gz | sha256sum
+(cd /srv/recoder-central/datasets && sha256sum <file>.tar.gz | sudo tee <file>.sha256.part >/dev/null \
+  && sudo mv <file>.sha256.part <file>.sha256 && sha256sum -c <file>.sha256)
+curl -fsS http://127.0.0.1:8080/datasets/<file> | sha256sum
 ```
+
+To publish one archive under a second name, such as `frontier-pr-v1` for `real-pr-curated-v1`, hard-link it with `sudo ln <old>.tar.gz <new>.tar.gz` and write `<new>.sha256` the same way.
 
 ### Publish through Cloudflare Tunnel
 

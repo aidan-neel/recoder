@@ -2,15 +2,21 @@ import { resolve } from 'node:path';
 import { parseCommandLine } from '../args/parse.js';
 import { usageError } from '../exit.js';
 import { parseBenchRunArgs, type BenchRunArgs } from './bench-run-args.js';
+import { datasetSource, type DatasetSource } from './dataset-source.js';
 
 export type BenchRequest =
-	| { kind: 'add'; source: string; sha256?: string }
+	| { kind: 'add'; source: DatasetSource }
 	| { kind: 'list' }
 	| { kind: 'verify'; name: string }
 	| { kind: 'audit'; name: string; caseId: string; prompts?: string }
 	| { kind: 'run'; args: BenchRunArgs };
 
-export function parseBenchArgs(argv: string[], cwd: string): BenchRequest {
+/** `centralUrl` is `RECODER_CENTRAL_URL`, the server a bare dataset name installs from. */
+export function parseBenchArgs(
+	argv: string[],
+	cwd: string,
+	centralUrl = process.env.RECODER_CENTRAL_URL
+): BenchRequest {
 	const [command, ...args] = argv;
 	const [action, ...rest] = args;
 
@@ -33,14 +39,9 @@ export function parseBenchArgs(argv: string[], cwd: string): BenchRequest {
 	switch (action) {
 		case 'add':
 			if (first && positionals.length === 1) {
-				const remote = /^https?:\/\//i.test(first);
 				const sha256 = typeof values.sha256 === 'string' ? values.sha256 : undefined;
 
-				if (remote && !/^[a-f0-9]{64}$/i.test(sha256 ?? ''))
-					throw usageError('Remote dataset archives require --sha256 <expected archive digest>.');
-				if (!remote && sha256) throw usageError('--sha256 is only used for remote dataset archives.');
-
-				return { kind: 'add', source: remote ? first : resolve(cwd, first), sha256 };
+				return { kind: 'add', source: datasetSource(first, sha256, cwd, centralUrl) };
 			}
 
 			break;
@@ -61,5 +62,7 @@ export function parseBenchArgs(argv: string[], cwd: string): BenchRequest {
 			break;
 	}
 
-	throw usageError('Use dataset add <path-or-url>, list, verify <name>, or audit <name> <case> [--prompts <path>].');
+	throw usageError(
+		'Use dataset add <path, url or name>, list, verify <name>, or audit <name> <case> [--prompts <path>].'
+	);
 }
