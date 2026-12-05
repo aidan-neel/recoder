@@ -100,7 +100,7 @@ recoder bench dataset audit real-pr-curated case-001
 recoder bench run
 ```
 
-`dataset add` also accepts a dataset directory or an HTTP(S) archive URL. To host archives for URL imports, see [the central dataset server](../../deploy/central/README.md). The interactive run asks for the dataset, subset, reviewer mode, harness and model for each applicable role, concurrency and spend cap. In the dashboard, use ↑/↓ to select a case, Enter to see its events, Space to pause or resume scheduling, C to cancel active work, and Q to stop scheduling and let active cases finish.
+`dataset add` also accepts a dataset directory or an HTTP(S) archive URL. To host archives for URL imports, see [the central dataset server](../../deploy/central/README.md). The interactive run asks for the dataset, subset, reviewer mode, harness and model for each applicable role, concurrency and spend cap. Choose No limit, or pass `--budget-cap none` (also `no-limit` or `unlimited`), to run without a spend cap; the ledger still records every call's spend and the dashboard shows it against no limit. In the dashboard, use ↑/↓ to select a case, Enter to see its events, Space to pause or resume scheduling, C to cancel active work, and Q to stop scheduling and let active cases finish.
 
 For automation, set the reviewer and judge to installed CLI model IDs:
 

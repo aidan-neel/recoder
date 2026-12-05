@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { NO_SPEND_CAP } from '../../agents/benchmark-spend.js';
 import { benchmarkLedger } from '../../eval/benchmark-ledger.js';
 import type { PrResult } from '../../eval/benchmark-report.js';
 import type { RegistryEgressEvent } from '../../sandbox/registry-egress.js';
@@ -44,8 +45,8 @@ interface CaseRun {
 	onChange: (entry: BenchCase) => void;
 }
 
-export function benchReservation(capUsd: number, concurrency: number) {
-	return Math.min(3, capUsd / (concurrency + 1));
+export function benchReservation(capUsd: number | null, concurrency: number) {
+	return capUsd === null ? 3 : Math.min(3, capUsd / (concurrency + 1));
 }
 
 export async function restoreCases(directory: string, ids: string[], ledger: string): Promise<BenchCase[]> {
@@ -128,7 +129,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 		RECODER_WORKDIR: join(folder, 'work'),
 		RECODER_BENCHMARK_LEDGER_PATH: ledger,
 		RECODER_BENCHMARK_LEDGER_RUN: `bench/${id}`,
-		RECODER_BENCHMARK_CAP_USD: String(config.budgetCap),
+		RECODER_BENCHMARK_CAP_USD: config.budgetCap === null ? NO_SPEND_CAP : String(config.budgetCap),
 		RECODER_BENCHMARK_RESERVATION_USD: String(benchReservation(config.budgetCap, config.concurrency))
 	};
 

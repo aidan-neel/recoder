@@ -150,7 +150,10 @@ const COMMAND_HELP: Record<Exclude<HelpTopic, 'main'>, CommandHelp> = {
 						'--reviewer <id> --judge <id>',
 						'Use registered harness:model ids; --specialist <id> sets the optional Specialist'
 					],
-					['--concurrency <n> --budget-cap <usd>', 'Set parallel cases and the spend reservation cap'],
+					[
+						'--concurrency <n> --budget-cap <usd|none>',
+						'Set parallel cases and the spend reservation cap, or none for no limit'
+					],
 					['--no-exec', 'Use the read-only native reviewer instead of offline functional tests'],
 					['--network', 'Allow only audited, date-filtered npm registry traffic during native execution'],
 					['--verbose', 'Include the full benchmark rollup in the final results'],

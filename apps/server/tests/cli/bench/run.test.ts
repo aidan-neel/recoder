@@ -33,6 +33,32 @@ test('selects a custom subset when given case ids', () => {
 	});
 });
 
+test.each(['none', 'No-Limit', 'UNLIMITED', 'no limit'])('--budget-cap %s runs with no spend cap', (value) => {
+	expect(parseBenchRunArgs(['--budget-cap', value], root).budgetCap).toBeNull();
+});
+
+test.each(['0', '-3', 'abc', '', 'Infinity'])('--budget-cap %p is refused as neither dollars nor no limit', (value) => {
+	expect(() => parseBenchRunArgs([`--budget-cap=${value}`], root)).toThrow(
+		'--budget-cap must be a positive dollar amount'
+	);
+});
+
+test('a run saved with no spend cap resumes with no spend cap', async () => {
+	const { directory } = await createBenchState({
+		dataset: 'fixture',
+		datasetDigest: 'a'.repeat(64),
+		subset: 'full',
+		cases: ['case-001'],
+		mode: 'native',
+		reviewer: 'codex:fixture',
+		judge: 'claude-code:fixture',
+		concurrency: 1,
+		budgetCap: null
+	});
+
+	expect((await readBenchState(directory)).config.budgetCap).toBeNull();
+});
+
 test('operator execution kill switch overrides an enabled run or checkpoint', () => {
 	expect(benchExecution(true, 'off')).toBe(false);
 	expect(benchExecution(true, 'on')).toBe(true);

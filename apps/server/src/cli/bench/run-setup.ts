@@ -4,6 +4,7 @@ import { agentById, agentForModel, agentStatuses } from '../../agents/registry.j
 import { readLabels, readTaskSet } from '../../eval/task-set.js';
 import { providerSwitches } from '../../models/provider-switches.js';
 import { vllmEntries } from '../../models/vllm/vllm-models.js';
+import { checkGit } from '../doctor/system-checks.js';
 import { CliError, EXIT, notReadyError, usageError } from '../exit.js';
 import { writeStderrLine } from '../output/streams.js';
 import { bootHeadless } from '../run/boot.js';
@@ -47,6 +48,10 @@ function caseIds(dataset: DatasetSummary, subset: BenchConfig['subset'], only?: 
 
 export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?: BenchState) {
 	bootHeadless();
+
+	const git = checkGit();
+
+	if (!git.ok) throw notReadyError(`${git.detail} ${git.fix}`);
 
 	const interactive = !args.yes && terminal.out.isInteractive && canPrompt(terminal);
 
@@ -185,13 +190,14 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 					)
 				: 1),
 		budgetCap:
-			args.budgetCap ??
-			(interactive
-				? await pick(
-						'Accounted spend cap',
-						[10, 25, 50, 100].map((value) => ({ value, label: `$${value}` }))
-					)
-				: 50)
+			args.budgetCap !== undefined
+				? args.budgetCap
+				: interactive
+					? await pick('Accounted spend cap', [
+							...[10, 25, 50, 100].map((value) => ({ value, label: `$${value}` })),
+							{ value: null, label: 'No limit' }
+						])
+					: 50
 	};
 
 	const config = { ...requested, execution: benchExecution(requested.execution) };
@@ -248,7 +254,9 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 		);
 
 		writeStderrLine(
-			`  Accounted spend cap: $${config.budgetCap}; in-flight calls can settle above their reservations.`
+			config.budgetCap === null
+				? '  Accounted spend cap: no limit; spend is still recorded in the ledger.'
+				: `  Accounted spend cap: $${config.budgetCap}; in-flight calls can settle above their reservations.`
 		);
 
 		if (!(await ask(confirmPrompt(resumed ? 'Resume this benchmark?' : 'Start this benchmark?', false), terminal.err)))
