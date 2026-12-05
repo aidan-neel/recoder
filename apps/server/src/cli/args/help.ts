@@ -153,7 +153,10 @@ const COMMAND_HELP: Record<Exclude<HelpTopic, 'main'>, CommandHelp> = {
 			{
 				title: 'Dataset commands',
 				rows: [
-					['dataset add <path-or-url>', 'Install a local directory or archive; URLs require --sha256 <digest>'],
+					[
+						'dataset add <path, url or name>',
+						'Install a local directory or archive, or a central release such as frontier-pr-v1; other URLs require --sha256 <digest>'
+					],
 					['dataset list', 'List installed datasets'],
 					['dataset verify <name>', 'Validate all cases and their stored checksums'],
 					['dataset audit <name> <case>', 'Check a blind case and optionally pass --prompts <path>']

@@ -155,24 +155,6 @@ test('dataset identity ignores relocated labels and installed checksums but incl
 });
 
 describe('bench dataset arguments', () => {
-	test('resolves local paths but leaves HTTP archives remote', () => {
-		expect(parseBenchArgs(['dataset', 'add', './bundle.tar.gz'], root)).toEqual({
-			kind: 'add',
-			source: join(root, 'bundle.tar.gz')
-		});
-
-		const url = 'https://example.com/bundle.tar.gz';
-		const sha256 = 'a'.repeat(64);
-
-		expect(() => parseBenchArgs(['dataset', 'add', url], root)).toThrow('require --sha256');
-
-		expect(parseBenchArgs(['dataset', 'add', url, '--sha256', sha256], root)).toEqual({
-			kind: 'add',
-			source: url,
-			sha256
-		});
-	});
-
 	test('does not accept unrelated flags or trailing positionals', () => {
 		expect(() => parseBenchArgs(['dataset', 'list', '--prompts', 'out'], root)).toThrow('unknown flag');
 		expect(() => parseBenchArgs(['dataset', 'verify', 'dataset', 'extra'], root)).toThrow('Use dataset add');

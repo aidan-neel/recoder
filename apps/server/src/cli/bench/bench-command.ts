@@ -10,9 +10,7 @@ export async function runBenchCommand(request: BenchRequest, terminal: Terminal)
 		writeStdout(`${terminal.audience === 'program' ? JSON.stringify({ schemaVersion: 1, ...data }) : human}\n`);
 
 	if (request.kind === 'add' || request.kind === 'verify') {
-		const summary = await (request.kind === 'add'
-			? addDataset(request.source, request.sha256)
-			: verifyDataset(request.name));
+		const summary = await (request.kind === 'add' ? addDataset(request.source) : verifyDataset(request.name));
 
 		await print({ dataset: summary }, datasetSummaryView(summary, terminal.out));
 

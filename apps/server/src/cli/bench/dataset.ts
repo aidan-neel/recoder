@@ -10,15 +10,15 @@ import { readRealPrManifest, type RealPrCase } from '../../eval/real-pr-manifest
 import { readTaskSet } from '../../eval/task-set.js';
 import { serverDataDir } from '../../util/data-dir.js';
 import { copyDataset, datasetArchive, datasetFiles } from './dataset-files.js';
+import { DATASET_NAME, remoteArchive, type DatasetSource } from './dataset-source.js';
 
-const NAME = /^[a-z0-9][a-z0-9-]*$/;
 const SHA = /^[a-f0-9]{40}$/;
 const DIGEST = z.string().regex(/^[a-f0-9]{64}$/);
 
 const integritySchema = z.object({
 	version: z.literal(1),
 	manifest: DIGEST,
-	cases: z.record(z.string().regex(NAME), DIGEST),
+	cases: z.record(z.string().regex(DATASET_NAME), DIGEST),
 	sets: DIGEST
 });
 
@@ -42,7 +42,7 @@ function store(): string {
 }
 
 function datasetPath(name: string): string {
-	if (!NAME.test(name)) throw new Error('Use the dataset name shown by recoder bench dataset list.');
+	if (!DATASET_NAME.test(name)) throw new Error('Use the dataset name shown by recoder bench dataset list.');
 
 	return join(store(), name);
 }
@@ -230,11 +230,13 @@ async function exists(path: string) {
 	);
 }
 
-export async function addDataset(source: string, sha256?: string): Promise<DatasetSummary> {
-	const directory = await lstat(source).then(
-		(entry) => entry.isDirectory(),
-		() => false
-	);
+export async function addDataset(source: DatasetSource): Promise<DatasetSummary> {
+	const directory =
+		source.kind === 'local' &&
+		(await lstat(source.path).then(
+			(entry) => entry.isDirectory(),
+			() => false
+		));
 
 	const dest = store();
 
@@ -243,8 +245,12 @@ export async function addDataset(source: string, sha256?: string): Promise<Datas
 	const staging = await mkdtemp(join(dest, '.import-'));
 
 	try {
-		if (directory) await copyDataset(source, staging);
-		else await datasetArchive(source, staging, sha256);
+		if (source.kind !== 'local') {
+			const { url, sha256 } = await remoteArchive(source);
+
+			await datasetArchive(url, staging, sha256);
+		} else if (directory) await copyDataset(source.path, staging);
+		else await datasetArchive(source.path, staging);
 
 		const children = await readdir(staging);
 
@@ -274,7 +280,7 @@ export async function listDatasets() {
 	});
 
 	return directories
-		.filter((dir) => dir.isDirectory() && NAME.test(dir.name))
+		.filter((dir) => dir.isDirectory() && DATASET_NAME.test(dir.name))
 		.map((dir) => dir.name)
 		.sort();
 }

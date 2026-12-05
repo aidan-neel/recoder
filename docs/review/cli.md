@@ -87,19 +87,18 @@ The status object has exactly these fields: `schemaVersion`, `runId`, `state` (`
 
 ## Run a blind benchmark locally
 
-Use a private dataset bundle and sign in to the registered agent CLIs you want to use. Native review needs Linux with Bubblewrap; the doctor can check your setup.
-For URL imports, pass `--sha256 <digest>` with the archive digest obtained from a trusted source.
+Install a published release by name, or use a private dataset bundle, and sign in to the registered agent CLIs you want to use. Native review needs Linux with Bubblewrap; the doctor can check your setup.
 
 ```sh
 recoder doctor
-recoder bench dataset add ./recoder-real-pr-v1.tar.gz
+recoder bench dataset add frontier-pr-v1
 recoder bench dataset list
 recoder bench dataset verify real-pr-curated
 recoder bench dataset audit real-pr-curated case-001
 recoder bench run
 ```
 
-`dataset add` also accepts a dataset directory or an HTTP(S) archive URL. To host archives for URL imports, see [the central dataset server](../../deploy/central/README.md). The interactive run asks for the dataset, subset, reviewer mode, harness and model for each applicable role, concurrency and spend cap. In the dashboard, use ↑/↓ to select a case, Enter to see its events, Space to pause or resume scheduling, C to cancel active work, and Q to stop scheduling and let active cases finish.
+A bare name such as `frontier-pr-v1` installs that release from `https://central.recoder.dev` (or `RECODER_CENTRAL_URL`), unless a file or folder with that name exists in the current directory. A release installs under the name in its manifest, so `frontier-pr-v1` installs as `real-pr-curated`. The CLI checks the archive against the digest it ships for known releases, or against the `<name>.sha256` file the server publishes beside a newer one. `dataset add` also accepts a local archive, a dataset directory, or an HTTP(S) archive URL; a URL on another host needs `--sha256 <digest>` from a trusted source. To host archives, see [the central dataset server](../../deploy/central/README.md). The interactive run asks for the dataset, subset, reviewer mode, harness and model for each applicable role, concurrency and spend cap. In the dashboard, use ↑/↓ to select a case, Enter to see its events, Space to pause or resume scheduling, C to cancel active work, and Q to stop scheduling and let active cases finish.
 
 For automation, set the reviewer and judge to installed CLI model IDs:
 
