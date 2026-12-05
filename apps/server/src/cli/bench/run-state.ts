@@ -32,7 +32,8 @@ const configSchema = z.object({
 	judge: model,
 	judgeEffort: effort,
 	concurrency: z.number().int().min(1).max(16),
-	budgetCap: z.number().positive()
+	/** Null runs with no spend cap; spend is still recorded in the ledger. */
+	budgetCap: z.number().positive().nullable()
 });
 
 const stateSchema = z.object({

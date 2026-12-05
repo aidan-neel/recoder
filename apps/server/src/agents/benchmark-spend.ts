@@ -7,6 +7,10 @@ import { loadPriceLookup, tokenCost, type PriceLookup } from '../models/model-pr
 type Env = Record<string, string | undefined>;
 
 const DEFAULT_CAP_USD = 50;
+
+/** The `RECODER_BENCHMARK_CAP_USD` value that admits every call while the ledger still records its spend. */
+export const NO_SPEND_CAP = 'none';
+
 const judge = new AsyncLocalStorage<boolean>();
 const dollars = z.number().finite().nonnegative();
 
@@ -139,10 +143,13 @@ export class BenchmarkSpend {
 		const { catalogModel } = this;
 		const price = (await this.loadPrices())(catalogModel);
 		const unpriced = !price && (this.harness === 'vllm' || this.selfHosted);
-		const capUsd = Number(this.env.RECODER_BENCHMARK_CAP_USD ?? DEFAULT_CAP_USD);
+		const cap = this.env.RECODER_BENCHMARK_CAP_USD ?? String(DEFAULT_CAP_USD);
+		const uncapped = cap === NO_SPEND_CAP;
+		const capUsd = uncapped ? Infinity : Number(cap);
 		const minimum = Number(this.env.RECODER_BENCHMARK_RESERVATION_USD ?? this.env.RECODER_DEVIN_RESERVATION_USD ?? 3);
 
-		if (!Number.isFinite(capUsd) || capUsd <= 0) throw new Error('Benchmark spend cap must be a positive amount.');
+		if (!uncapped && (!Number.isFinite(capUsd) || capUsd <= 0))
+			throw new Error(`Benchmark spend cap must be a positive amount or ${NO_SPEND_CAP}.`);
 		if (!unpriced && (!Number.isFinite(minimum) || minimum <= 0 || minimum > capUsd))
 			throw new Error(`Benchmark spend reservation must be positive and no greater than $${capUsd}.`);
 

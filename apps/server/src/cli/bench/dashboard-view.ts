@@ -306,8 +306,11 @@ export function dashboardView(opts: DashboardOptions) {
 			{ label: 'Progress', ratio: progress, value: `${done + failed}/${entries.length} · ETA ${eta}` },
 			{
 				label: 'Spend',
-				ratio: (spend / config.budgetCap) * 100,
-				value: fullSpend === null ? 'Not fully priced' : `${money(spend)} / ${money(config.budgetCap)}`
+				ratio: config.budgetCap === null ? undefined : (spend / config.budgetCap) * 100,
+				value:
+					fullSpend === null
+						? 'Not fully priced'
+						: `${money(spend)} / ${config.budgetCap === null ? 'no limit' : money(config.budgetCap)}`
 			},
 			...subscriptionMeters(subscriptions)
 		]),

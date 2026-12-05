@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BenchmarkSpend } from '../../src/agents/benchmark-spend';
+import { BenchmarkSpend, NO_SPEND_CAP } from '../../src/agents/benchmark-spend';
 import { localOpenCodeEndpoint } from '../../src/agents/opencode/opencode-endpoint';
 import { benchmarkLedger } from '../../src/eval/benchmark-ledger';
 
@@ -76,3 +76,41 @@ test.each([
 		}
 	}
 );
+
+test('with no spend cap every call is admitted and its spend is still recorded', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'uncapped-spend-'));
+	const ledger = join(directory, 'spend.ndjson');
+	const run = 'bench/uncapped';
+	const tokens = { inputTokens: 1_000, outputTokens: 1_000, totalTokens: 2_000 };
+
+	const spend = new BenchmarkSpend(
+		{
+			RECODER_BENCHMARK_LEDGER_PATH: ledger,
+			RECODER_BENCHMARK_LEDGER_RUN: run,
+			RECODER_BENCHMARK_ALL_HARNESSES: '1',
+			RECODER_BENCHMARK_CAP_USD: NO_SPEND_CAP,
+			RECODER_BENCHMARK_RESERVATION_USD: '3'
+		},
+		'priced/example',
+		'priced/example',
+		() => ({ ...tokens, cachedInputTokens: 0, cacheWriteInputTokens: null, reasoningOutputTokens: null }),
+		'claude-code',
+		'reviewer',
+		async () => () => ({ input: 1_000, output: 1_000, cacheRead: null, cacheWrite: null })
+	);
+
+	try {
+		for (let call = 0; call < 4; call++)
+			expect(
+				await spend.attempt(
+					new AbortController().signal,
+					async () => 'ok',
+					() => false
+				)
+			).toBe('ok');
+
+		expect(await benchmarkLedger(ledger, new Set([run]))).toMatchObject({ review: { calls: 4, catalogUsd: 8 } });
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
+});

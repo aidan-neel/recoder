@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { captureTree, pathsSince } from '../../src/eval/harness-tree';
+import { captureTree, headCommit, pathsSince } from '../../src/eval/harness-tree';
 import { git } from '../helpers/git';
 
 let repo = '';
@@ -58,3 +58,11 @@ test('outside a git checkout there is no tree', async () => {
 		await rm(outside, { recursive: true, force: true });
 	}
 });
+
+test.each([join(tmpdir(), 'recoder-no-such-folder'), '/$bunfs/root'])(
+	'%s has no commit or tree instead of failing to spawn git there',
+	(folder) => {
+		expect(headCommit(folder)).toBeNull();
+		expect(captureTree(folder)).toBeNull();
+	}
+);
