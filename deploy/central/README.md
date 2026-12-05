@@ -8,12 +8,12 @@ recoder bench dataset add https://central.recoder.dev/datasets/<file> --sha256 <
 
 The server is nginx with no application code. It answers:
 
-| Path                          | Response                                                                              |
-| ----------------------------- | ------------------------------------------------------------------------------------- |
-| `GET /healthz`                | `200`, `ok`                                                                           |
-| `GET /robots.txt`             | `200`, disallows all crawlers                                                         |
-| `GET /datasets/<name>.tar.gz` | `200` or `206` (range requests), cached as `immutable` for one year                   |
-| Anything else                 | `404`. `/datasets/` never lists files. Methods other than `GET` and `HEAD` get `403`. |
+| Path                          | Response                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| `GET /healthz`                | `200`, `ok`                                                                                    |
+| `GET /robots.txt`             | `200`, disallows all crawlers                                                                  |
+| `GET /datasets/<name>.tar.gz` | `200` or `206` (range requests), cached as `immutable` for one year                            |
+| Anything else                 | `404`. `/datasets/` never lists files. Archive requests other than `GET` and `HEAD` get `403`. |
 
 Every response carries `X-Robots-Tag: noindex, nofollow` and `X-Content-Type-Options: nosniff`.
 
@@ -26,7 +26,7 @@ Publishing a URL makes the archive public. A blind benchmark stays blind only wh
 
 ## Prepare an archive
 
-`recoder bench dataset add` accepts only dataset files: `manifest.json`, `integrity.json`, `labels/*.json`, `sets/*.json`, `forges/*.git/…`, and optionally `README-dataset.txt` and `relocate-labels.py`. Any other file, such as a run report, makes the import fail. Pack the dataset folder alone, with stable ordering and owners:
+`recoder bench dataset add` accepts only dataset files: `manifest.json`, `integrity.json`, `labels/*.json`, `sets/*.json`, `forges/*.git/…`, and optionally `README-dataset.txt` and `relocate-labels.py`. Any other file, such as a run report, makes the import fail. Pack only the dataset folder, with the two optional helper files beside it at the archive root, using stable ordering and owners:
 
 ```sh
 tar --sort=name --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
@@ -34,7 +34,7 @@ tar --sort=name --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' \
 sha256sum <file>.tar.gz
 ```
 
-Leave out `README-dataset.txt` and `relocate-labels.py` if the dataset has none. Before you publish the archive, import it into a throwaway data directory:
+Leave out `README-dataset.txt` and `relocate-labels.py` if you have none. Before you publish the archive, import it into a throwaway data directory:
 
 ```sh
 export RECODER_DATA_DIR="$(mktemp -d)"
@@ -60,7 +60,8 @@ Removing the default site matters. Without it nginx also listens on port 80 on e
 Add a dataset:
 
 ```sh
-sudo install -m 0644 <file>.tar.gz /srv/recoder-central/datasets/
+sudo install -m 0644 <file>.tar.gz /srv/recoder-central/datasets/<file>.tar.gz.part
+sudo mv /srv/recoder-central/datasets/<file>.tar.gz.part /srv/recoder-central/datasets/<file>.tar.gz
 curl -fsS http://127.0.0.1:8080/datasets/<file>.tar.gz | sha256sum
 ```
 
@@ -97,11 +98,12 @@ The nginx container mounts the volume read-only. To add an archive, start a shor
 ```sh
 kubectl -n recoder-central run loader --image=busybox:1.37 --restart=Never \
   --overrides='{"spec":{"securityContext":{"runAsUser":101,"runAsGroup":101},"containers":[{"name":"loader","image":"busybox:1.37","command":["sleep","3600"],"volumeMounts":[{"name":"d","mountPath":"/datasets"}]}],"volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"recoder-central-datasets"}}]}}'
-kubectl -n recoder-central wait --for=condition=Ready pod/loader
-kubectl -n recoder-central cp ./<file>.tar.gz loader:/datasets/<file>.tar.gz
+kubectl -n recoder-central wait --for=condition=Ready --timeout=180s pod/loader
+kubectl -n recoder-central cp ./<file>.tar.gz loader:/datasets/<file>.tar.gz.part
+kubectl -n recoder-central exec loader -- mv /datasets/<file>.tar.gz.part /datasets/<file>.tar.gz
 kubectl -n recoder-central delete pod loader
 ```
 
 This works on a single-node cluster, where both pods share the node that holds the volume.
 
-k3s exposes Traefik on the host's port 80. When the cluster runs on the same host as `cloudflared`, change the tunnel's public hostname URL to `127.0.0.1:80`. The tunnel forwards the `central.recoder.dev` host header, which the Ingress matches. Then stop the host install with `sudo systemctl disable --now nginx`.
+k3s exposes Traefik on the host's port 80 by default. When the cluster runs on the same host as `cloudflared`, change the tunnel's public hostname URL to `127.0.0.1:80`, so the Ingress receives the request. The Ingress matches on the `central.recoder.dev` host header, so if it answers 404, set the hostname's **HTTP Host Header** option to `central.recoder.dev`. Check `curl -fsSI https://central.recoder.dev/healthz`, then stop the host install with `sudo systemctl disable --now nginx`. This step has not been tried on a live cluster yet.
