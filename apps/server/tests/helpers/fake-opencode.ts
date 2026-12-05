@@ -18,7 +18,8 @@ import { fakeBin } from './fake-bin';
  * `sdkEvents`, the session only on the part, as OpenCode 1.x's published event types have it),
  * and the answer carries each tool result. An abort between steps ends the run with
  * `MessageAbortedError`; later prompts in that session answer at once, after the tool calls of the script's
- * `finalSteps` when it has them (a model that tries its tools on the final turn).
+ * `finalSteps` when it has them (a model that tries its tools on the final turn). A `recoder-vllm` model calls the
+ * endpoint in `OPENCODE_CONFIG_CONTENT`, and an error status there fails the reply as OpenCode's `APIError`.
  * Any other prompt streams "Hello" and " world" before replying. Each chat adds a user and a
  * reply message to its session, which can be listed and deleted. `/test/calls`
  * lists every chat request it saw.
@@ -113,13 +114,18 @@ async function chat(session, body, signal) {
 		if (!provider.models[model] || provider.npm !== '@ai-sdk/openai-compatible') throw new Error('Missing provider');
 		const tools = Object.keys(body.tools).filter((name) => body.tools[name]);
 		const messages = [{ role: 'user', content: text }];
-		const complete = async () => (await fetch(provider.options.baseURL + '/chat/completions', {
-			method: 'POST',
-			headers: { authorization: 'Bearer ' + provider.options.apiKey, 'content-type': 'application/json' },
-			body: JSON.stringify({ model, messages, ...(tools.length && { tools }) }),
-			signal
-		})).json();
+		const complete = async () => {
+			const response = await fetch(provider.options.baseURL + '/chat/completions', {
+				method: 'POST',
+				headers: { authorization: 'Bearer ' + provider.options.apiKey, 'content-type': 'application/json' },
+				body: JSON.stringify({ model, messages, ...(tools.length && { tools }) }),
+				signal
+			});
+			const json = await response.json();
+			return response.ok ? json : { error: { name: 'APIError', data: { message: json.message, statusCode: response.status } } };
+		};
 		let result = await complete();
+		if (result.error) return { info: { error: result.error }, parts: [] };
 		const replyTokens = (usage) => ({ input: usage.prompt_tokens, output: usage.completion_tokens, reasoning: 0, cache: { read: 0, write: 0 } });
 		const first = result.choices[0].message;
 		if (first.tool_calls?.length) {

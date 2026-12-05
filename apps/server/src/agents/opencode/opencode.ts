@@ -20,6 +20,7 @@ import { outOfUsage } from '../../models/out-of-usage';
 import { withUsageResources } from '../../models/usage-resources';
 import type { ChatOptions } from '../../models/llm/types';
 import { vllmOutputTokens } from '../../models/vllm/vllm-models';
+import { vllmHost } from '../../models/vllm/vllm-store';
 import type {
 	AgentAdapter,
 	AgentModelSettings,
@@ -264,7 +265,7 @@ export class OpenCodeAgent implements AgentAdapter {
 			return await withUsageResources(randomUUID(), () => run(agent, `${provider}/${model}`));
 		} catch (error) {
 			// eslint-disable-next-line preserve-caught-error -- the original error can contain endpoint credentials
-			throw new Error(providerErrorText(error, [apiKey]));
+			throw new Error(`vLLM server ${vllmHost(baseUrl)}: ${providerErrorText(error, [apiKey])}`);
 		} finally {
 			agent.stop();
 		}

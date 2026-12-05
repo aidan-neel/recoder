@@ -269,3 +269,32 @@ test('vLLM deletes its cache session before stopping OpenCode even inside an out
 		await rm(directory, { recursive: true, force: true });
 	}
 });
+
+test('a vLLM call the endpoint refuses names the endpoint and its reason, never the key', async () => {
+	const endpoint = Bun.serve({
+		hostname: '127.0.0.1',
+		port: 0,
+		fetch: () =>
+			Response.json({ object: 'error', message: 'Unauthorized: invalid API key', code: 401 }, { status: 401 })
+	});
+
+	try {
+		const agent = new OpenCodeAgent(await fakeOpenCode());
+
+		const call = agent.completeVllm(
+			{ baseUrl: `${endpoint.url.origin}/v1`, apiKey: 'fixture-secret-key', model: 'test', contextWindow: 32768 },
+			{ messages: [{ role: 'user', content: 'review' }] }
+		);
+
+		const error = await call.then(
+			() => null,
+			(cause: Error) => cause.message
+		);
+
+		expect(error).toContain(`vLLM server ${endpoint.url.host}`);
+		expect(error).toContain('Unauthorized');
+		expect(error).not.toContain('fixture-secret-key');
+	} finally {
+		await endpoint.stop(true);
+	}
+});
