@@ -46,7 +46,7 @@
     },
     "apps/server": {
       "name": "@recoder/server",
-      "version": "0.5.3",
+      "version": "0.5.4",
       "dependencies": {
         "@recoder/shared": "workspace:*",
         "hono": "^4.13.5",
