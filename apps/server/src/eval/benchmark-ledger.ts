@@ -40,7 +40,19 @@ function add(target: ModelUsageTotals, finish: Extract<z.infer<typeof event>, { 
 
 /** Reads finished costs, including failures, for exactly the requested run tags from a shared ledger. */
 export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): Promise<BenchmarkUsage> {
-	const result: BenchmarkUsage = {
+	return (await benchmarkLedgers(path, [runs]))[0]!;
+}
+
+/**
+ * {@link benchmarkLedger} for several groups of run tags from one read of the ledger, so a resumed run restores every
+ * case's usage without parsing the shared ledger once per case. Each group gets what it would get read alone, also
+ * when groups share a tag.
+ */
+export async function benchmarkLedgers(
+	path: string,
+	groups: readonly ReadonlySet<string>[]
+): Promise<BenchmarkUsage[]> {
+	const results = groups.map((): BenchmarkUsage => ({
 		all: empty(),
 		review: empty(),
 		judge: empty(),
@@ -48,9 +60,15 @@ export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): 
 		reservationChargesUsd: 0,
 		unknownCalls: 0,
 		openCalls: 0
-	};
+	}));
 
-	const starts = new Map<string, Extract<z.infer<typeof event>, { type: 'start' }>>();
+	const groupsOf = new Map<string, BenchmarkUsage[]>();
+
+	groups.forEach((runs, index) => {
+		for (const run of runs) groupsOf.set(run, [...(groupsOf.get(run) ?? []), results[index]!]);
+	});
+
+	const starts = new Map<string, { row: Extract<z.infer<typeof event>, { type: 'start' }>; of: BenchmarkUsage[] }>();
 	let raw: string;
 
 	try {
@@ -70,31 +88,40 @@ export async function benchmarkLedger(path: string, runs: ReadonlySet<string>): 
 		if (row.type === 'subscription') continue;
 
 		if (row.type === 'start') {
-			if (row.run && runs.has(row.run)) starts.set(row.id, row);
+			const of = row.run === undefined ? undefined : groupsOf.get(row.run);
+
+			if (of) starts.set(row.id, { row, of });
 
 			continue;
 		}
 
-		const start = starts.get(row.id);
+		const open = starts.get(row.id);
 
-		if (!start) continue;
+		if (!open) continue;
 
 		starts.delete(row.id);
-
-		const cost = row.catalogUsd ?? start.reserveUsd;
-
-		if (start.reserveUsd === 0 && row.catalogUsd === null && (start.harness === 'vllm' || start.harness === 'opencode'))
-			result.unpricedCalls = (result.unpricedCalls ?? 0) + 1;
-		if (row.tokens === null || row.catalogUsd === null) result.unknownCalls++;
-		if (row.catalogUsd === null) result.reservationChargesUsd += cost;
-		add(result.all, row, cost);
-		add(start.stage === 'judge' ? result.judge : result.review, row, cost);
-		if (row.outcome === 'failed') add(result.failedAttempts, row, cost);
+		for (const result of open.of) addFinish(result, open.row, row);
 	}
 
-	result.openCalls = starts.size;
+	for (const { of } of starts.values()) for (const result of of) result.openCalls++;
 
-	return result;
+	return results;
+}
+
+function addFinish(
+	result: BenchmarkUsage,
+	start: Extract<z.infer<typeof event>, { type: 'start' }>,
+	row: Extract<z.infer<typeof event>, { type: 'finish' }>
+): void {
+	const cost = row.catalogUsd ?? start.reserveUsd;
+
+	if (start.reserveUsd === 0 && row.catalogUsd === null && (start.harness === 'vllm' || start.harness === 'opencode'))
+		result.unpricedCalls = (result.unpricedCalls ?? 0) + 1;
+	if (row.tokens === null || row.catalogUsd === null) result.unknownCalls++;
+	if (row.catalogUsd === null) result.reservationChargesUsd += cost;
+	add(result.all, row, cost);
+	add(start.stage === 'judge' ? result.judge : result.review, row, cost);
+	if (row.outcome === 'failed') add(result.failedAttempts, row, cost);
 }
 
 export async function subscriptionSnapshots(path: string, arm: string) {

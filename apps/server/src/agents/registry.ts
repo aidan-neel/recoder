@@ -109,16 +109,21 @@ const CHECK_WAIT_MS = 5_000;
 export function agentStatuses(refresh = false): Promise<AgentStatus[]> {
 	if (refresh) relist();
 
-	return Promise.all(
-		AGENTS.map(async (agent) => {
-			const status = await agent.detect(refresh);
+	return Promise.all(AGENTS.map((agent) => statusOf(agent, refresh)));
+}
 
-			if (!agentReady(status)) return status;
-			if (refresh || retryable(agent)) await modelsOf(agent, CHECK_WAIT_MS);
+/** One agent's status, read the way {@link agentStatuses} reads each, for a caller that needs only some agents. */
+export function agentStatus(agent: AgentAdapter): Promise<AgentStatus> {
+	return statusOf(agent, false);
+}
 
-			return listed.get(agent.id) === null ? { ...status, error: UNLISTED } : status;
-		})
-	);
+async function statusOf(agent: AgentAdapter, refresh: boolean): Promise<AgentStatus> {
+	const status = await agent.detect(refresh);
+
+	if (!agentReady(status)) return status;
+	if (refresh || retryable(agent)) await modelsOf(agent, CHECK_WAIT_MS);
+
+	return listed.get(agent.id) === null ? { ...status, error: UNLISTED } : status;
 }
 
 /**

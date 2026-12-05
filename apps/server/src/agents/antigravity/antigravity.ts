@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { supportedEffort, type AgentStatus, type ModelEntry, type ReasoningEffort } from '@recoder/shared';
 import { LlmError } from '../../models/llm/errors';
 import type { ChatOptions } from '../../models/llm/types';
+import { CheckedCatalog } from '../checked-catalog';
 import { CliAgent, callDeadline, emptyDirectory, findCli, stopOnShutdown } from '../cli-process';
 import { promptText, systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, LineSplitter } from '../cli-stream';
@@ -56,10 +57,16 @@ export class AntigravityAgent extends CliAgent {
 	};
 
 	private readonly known = new Map<string, ModelEntry>();
+	/** The catalog the last sign-in check printed, since that check is itself `agy models`. */
+	private readonly checked = new CheckedCatalog<ModelEntry[]>();
 	private readonly conversations = new ConversationLedger(this.env, this.running);
 
 	/** Lists the account's models via `agy --output-format json models`, aborting the child immediately on `signal`. */
 	async models(signal?: AbortSignal): Promise<ModelEntry[]> {
+		const checked = this.checked.take(signal);
+
+		if (checked) return checked;
+
 		const binary = this.requireBinary();
 		const { code, stdout, stderr } = await this.probeModels(binary, MODELS_TIMEOUT_MS, signal);
 
@@ -195,6 +202,7 @@ export class AntigravityAgent extends CliAgent {
 
 				if (listed.length > 0) {
 					this.cacheModels(listed);
+					this.checked.keep(listed);
 
 					return { signedIn: true };
 				}

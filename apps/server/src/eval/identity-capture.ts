@@ -24,6 +24,7 @@ import {
 	type StageModel,
 	type TaskIdentity
 } from './identity';
+import { gitSlots } from './real-pr-git';
 import type { ServerIdentity } from './server-identity';
 import { sourceVersion } from './source-hash';
 
@@ -50,12 +51,17 @@ export interface IdentityInput {
 	judge: JudgeModel;
 	/** What `GET /health/identity` answered; null from a server older than the route, which answers 404. */
 	server: ServerIdentity | null;
+	/** The harness's source version when the caller already took it, as a benchmark does from its in-process server. */
+	harness?: string;
 	execution: RunIdentity['execution'];
 }
 
 type ForgeReader = (url: string) => Promise<LocalForge | null>;
 
-/** Reads each forge repo's PR metadata once; null for a repo that is not a readable local forge. */
+/**
+ * Reads each forge repo's PR metadata once; null for a repo that is not a readable local forge. Each read runs git, so
+ * reads share the git cap with every other git child, as do head reads.
+ */
 function forgeReader(): ForgeReader {
 	const forges = new Map<string, Promise<LocalForge | null>>();
 
@@ -63,7 +69,7 @@ function forgeReader(): ForgeReader {
 		if (!forges.has(url))
 			forges.set(
 				url,
-				readLocalForge(url).catch(() => null)
+				gitSlots(() => readLocalForge(url)).catch(() => null)
 			);
 
 		return forges.get(url)!;
@@ -72,7 +78,7 @@ function forgeReader(): ForgeReader {
 
 async function forgeHead(url: string): Promise<string> {
 	try {
-		return await localGit(localRepoPath(url), ['rev-parse', 'HEAD']);
+		return await gitSlots(() => localGit(localRepoPath(url), ['rev-parse', 'HEAD']));
 	} catch {
 		return UNKNOWN;
 	}
@@ -106,9 +112,10 @@ function decided(adjudications: Adjudications): Record<string, string> {
 /** The hashes of the dataset's label files and of its human decisions, which a rescore records again. */
 export function datasetHashes(
 	dataset: string,
-	adjudications: Adjudications
+	adjudications: Adjudications,
+	files = labelFiles(dataset)
 ): Pick<RunIdentity['dataset'], 'labels' | 'adjudications'> {
-	return { labels: contentHash(labelFiles(dataset)), adjudications: contentHash(decided(adjudications)) };
+	return { labels: contentHash(files), adjudications: contentHash(decided(adjudications)) };
 }
 
 /** The judge as an identity records it: the model, the judge's version and its fixed seed. */
@@ -136,13 +143,17 @@ async function datasetIdentity(
 
 	const forges = await Promise.all(
 		[...repos].map(async ([codebase, url]) => {
-			const metadata = await forge(url);
+			const [metadata, head] = await Promise.all([forge(url), forgeHead(url)]);
 
-			return [codebase, { head: await forgeHead(url), metadata: metadata ? contentHash(metadata) : UNKNOWN }];
+			return [codebase, { head, metadata: metadata ? contentHash(metadata) : UNKNOWN }];
 		})
 	);
 
-	return { name: basename(dataset), ...datasetHashes(dataset, adjudications), forges: Object.fromEntries(forges) };
+	return {
+		name: basename(dataset),
+		...datasetHashes(dataset, adjudications, files),
+		forges: Object.fromEntries(forges)
+	};
 }
 
 /** Each task with the base commit its forge says the PR was cut from, sorted by task id. */
@@ -264,7 +275,7 @@ export async function captureIdentity(input: IdentityInput): Promise<RunIdentity
 	const forge = forgeReader();
 	const { settings, judge } = input;
 	const server = serverParts(input.server);
-	const harness = sourceVersion();
+	const harness = input.harness ?? sourceVersion();
 	const resolved = 'resolvedModels' in settings;
 
 	return withHash({

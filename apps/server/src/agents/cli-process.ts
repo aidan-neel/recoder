@@ -1,5 +1,5 @@
 import { existsSync, rmSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentStatus, ModelEntry, ModelFailure, ReasoningEffort } from '@recoder/shared';
@@ -56,15 +56,52 @@ export function childEnv(env: Env): Record<string, string> {
 	return out;
 }
 
-/** Run an agent CLI's `--version`. Throws when the binary cannot be run at all. */
+/** How long a probed version is reused: one setup and the run it starts, not the life of a long-running server. */
+const PROBE_REUSE_MS = 60_000;
+
+/**
+ * The last version probed for each binary path, with the binary's size and change times, so a reinstalled CLI is
+ * probed again and replaces its entry: the map holds one entry per path.
+ */
+const probed = new Map<string, { stamp: string; at: number; probe: Promise<string | null> }>();
+
+/**
+ * Run an agent CLI's `--version`, reusing a recent probe of the same binary: setup, the run's identity and the
+ * OpenCode server each ask, and each probe starts a process. Throws when the binary cannot be run at all. A probe
+ * that failed, timed out, exited non-zero or printed no version is not kept.
+ */
 export async function probeVersion(path: string, env: Env): Promise<string | null> {
+	const { size, mtimeMs, ctimeMs } = await stat(path);
+	const stamp = `${size}\0${mtimeMs}\0${ctimeMs}`;
+	const known = probed.get(path);
+
+	if (known?.stamp === stamp && Date.now() - known.at < PROBE_REUSE_MS) return known.probe;
+
+	const run = runVersion(path, env);
+	const probe = run.then(({ version }) => version);
+
+	/** Drops this probe, unless a newer probe of the same path has replaced it. */
+	const forget = () => {
+		if (probed.get(path)?.probe === probe) probed.delete(path);
+	};
+
+	probed.set(path, { stamp, at: Date.now(), probe });
+
+	run.then(({ version, code }) => {
+		if (version === null || code !== 0) forget();
+	}, forget);
+
+	return probe;
+}
+
+async function runVersion(path: string, env: Env): Promise<{ version: string | null; code: number }> {
 	const proc = Bun.spawn([path, '--version'], { stdout: 'pipe', stderr: 'pipe', env: childEnv(env) });
 	const timer = setTimeout(() => proc.kill(), VERSION_TIMEOUT_MS);
-	const [out] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+	const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
 
 	clearTimeout(timer);
 
-	return parseVersion(out);
+	return { version: parseVersion(out), code };
 }
 
 /** How to run a short CLI command: its environment, the directory it runs in, and when to give up on it. */

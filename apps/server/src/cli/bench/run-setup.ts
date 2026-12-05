@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { agentReady } from '@recoder/shared';
-import { agentById, agentForModel, agentStatuses } from '../../agents/registry.js';
+import { agentForModel } from '../../agents/registry.js';
 import { readLabels, readTaskSet } from '../../eval/task-set.js';
 import { providerSwitches } from '../../models/provider-switches.js';
 import { vllmEntries } from '../../models/vllm/vllm-models.js';
@@ -11,10 +11,12 @@ import { bootHeadless } from '../run/boot.js';
 import { confirmPrompt } from '../terminal/prompt/confirm.js';
 import { ask, canPrompt } from '../terminal/prompt/prompt.js';
 import { selectPrompt, type SelectOption } from '../terminal/prompt/select.js';
+import { awaitStarted, started } from '../terminal/spinner.js';
 import type { Terminal } from '../terminal/terminal.js';
 import type { BenchRunArgs } from './bench-run-args.js';
 import { validateNetworkDates } from './case-network.js';
 import { listDatasets, verifyDataset, type DatasetSummary } from './dataset.js';
+import { benchAgents } from './run-agents.js';
 import { benchExecution, type BenchConfig, type BenchState } from './run-state.js';
 
 async function datasetDigest(dataset: DatasetSummary) {
@@ -55,7 +57,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 
 	const interactive = !args.yes && terminal.out.isInteractive && canPrompt(terminal);
 
-	const pick = async <T>(message: string, options: readonly SelectOption<T>[]) => {
+	const choose = async <T>(message: string, options: readonly SelectOption<T>[]) => {
 		if (!options.length) throw notReadyError(`No choices available for ${message}.`);
 
 		return (await ask(selectPrompt({ message, options, isFilterable: options.length > 8 }), terminal.err)).value;
@@ -63,38 +65,68 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 
 	const choices = <T extends string>(values: readonly T[]) => values.map((value) => ({ label: value, value }));
 
-	const dataset = await verifyDataset(
-		resumed?.config.dataset ??
-			args.dataset ??
-			(interactive ? await pick('Dataset', choices(await listDatasets())) : missing('--dataset'))
-	);
+	const givenReviewer = resumed?.config.reviewer ?? args.reviewer;
+	const givenJudge = resumed?.config.judge ?? args.judge;
+	const givenSpecialist = resumed?.config.specialist ?? args.specialist;
+	const givenMode = resumed?.config.mode ?? args.mode;
 
-	const digest = await datasetDigest(dataset);
+	/** Whether setup will still ask for a Specialist: only a new interactive run in a mode that has one, or whose mode is not chosen yet. */
+	const asksSpecialist =
+		interactive &&
+		!resumed &&
+		!givenSpecialist &&
+		(givenMode === undefined || givenMode === 'current' || givenMode === 'scoped-specialist');
 
-	if (resumed && digest !== resumed.config.datasetDigest)
-		throw new Error('The installed dataset differs from the run checkpoint.');
+	/** Every model the run uses, when none is left to ask for; then only the agents that run them are checked and listed. */
+	const chosen =
+		givenReviewer && givenJudge && !asksSpecialist
+			? [givenReviewer, givenJudge, ...(givenSpecialist ? [givenSpecialist] : [])]
+			: undefined;
 
-	const statuses = await agentStatuses();
+	let checked: ReturnType<typeof benchAgents> | undefined;
 
-	if (interactive) {
-		for (const status of statuses) {
-			const state = !status.installed
-				? 'not installed'
-				: status.signedIn === false
-					? 'signed out'
-					: status.error
-						? 'unavailable'
-						: status.signedIn
-							? 'signed in'
-							: 'installed; sign-in not reported';
+	/**
+	 * Starts the agent checks once. They start dozens of processes, so the Dataset question is drawn first and they
+	 * run while the person reads it.
+	 */
+	const startAgentChecks = () => (checked ??= benchAgents(terminal, interactive, chosen));
 
-			writeStderrLine(`  ${status.name}: ${state}`);
-		}
-	}
+	const askDataset = async () => {
+		const options = choices(await listDatasets());
+		const answer = choose('Dataset', options);
+
+		if (options.length) startAgentChecks();
+
+		return answer;
+	};
+
+	/** A run without prompts names every answer as a flag; a missing one is reported before any check starts. */
+	const absent = [
+		['--dataset', resumed?.config.dataset ?? args.dataset],
+		['--reviewer', givenReviewer],
+		['--judge', givenJudge]
+	].find(([, given]) => !given);
+
+	if (!interactive && absent) missing(absent[0]!);
+
+	const name = resumed?.config.dataset ?? args.dataset ?? (interactive ? await askDataset() : missing('--dataset'));
+
+	/**
+	 * The dataset check runs while the person answers the questions that do not need the dataset. It starts before the
+	 * agent checks when nothing was asked, since their start scans PATH synchronously.
+	 */
+	const check = started(verifyDataset(name));
+	const agents = startAgentChecks();
+
+	/** Asks one question; a dataset check that has already failed is reported first, since the answer could not be used. */
+	const pick = async <T>(message: string, options: readonly SelectOption<T>[]) => {
+		if (check.isDone()) await check.work;
+
+		return choose(message, options);
+	};
 
 	const mode =
-		resumed?.config.mode ??
-		args.mode ??
+		givenMode ??
 		(interactive
 			? await pick('Reviewer mode', choices(['native', 'scoped', 'scoped-specialist', 'current'] as const))
 			: 'native');
@@ -102,8 +134,8 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 	const selectModel = async (role: string, native: boolean, allowFollow = false) => {
 		const local = providerSwitches().onlyPickable(vllmEntries().filter(({ unavailable }) => !unavailable));
 
-		const options = statuses
-			.filter((status) => agentReady(status) && (!native || agentById(status.id)?.nativeReview))
+		const options = (await agents.statuses(native))
+			.filter(agentReady)
 			.map((status) => ({ value: status.id, label: status.name }));
 
 		if (allowFollow) options.unshift({ value: '', label: 'Follow reviewer' });
@@ -112,7 +144,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 
 		if (!selected) return undefined;
 
-		const models = await agentById(selected)!.models(AbortSignal.timeout(15_000));
+		const models = await agents.models(selected, options.find(({ value }) => value === selected)!.label);
 
 		const aliases =
 			selected === 'opencode' && (role === 'Judge' || (role === 'Reviewer' && mode === 'native')) ? local : [];
@@ -129,35 +161,67 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 			? await pick('Case subset', choices(['full', 'dev', 'held-out', 'custom'] as const))
 			: 'full');
 
+	/** Only a custom subset needs the dataset now, to list its cases; the model questions run while it is checked. */
 	const only =
 		args.only ??
 		(subset === 'custom' && interactive
 			? [
 					await pick(
 						'Custom case (use --only to select multiple)',
-						choices(readLabels(dataset.path).map(({ id }) => id))
+						choices(readLabels((await awaitStarted('Checking the dataset', terminal, check)).path).map(({ id }) => id))
 					)
 				]
 			: undefined);
 
 	const reviewer =
-		resumed?.config.reviewer ??
-		args.reviewer ??
+		givenReviewer ??
 		(interactive ? await selectModel('Reviewer', mode !== 'current') : undefined) ??
 		missing('--reviewer');
 
 	const specialist =
-		resumed?.config.specialist ??
-		args.specialist ??
+		givenSpecialist ??
 		(interactive && !resumed && (mode === 'current' || mode === 'scoped-specialist')
 			? await selectModel('Specialist', mode !== 'current', true)
 			: undefined);
 
-	const judge =
-		resumed?.config.judge ??
-		args.judge ??
-		(interactive ? await selectModel('Judge', false) : undefined) ??
-		missing('--judge');
+	const judge = givenJudge ?? (interactive ? await selectModel('Judge', false) : undefined) ?? missing('--judge');
+
+	/** The last questions need neither the dataset nor the agents, so the dataset check runs on while they are asked. */
+	const execution =
+		!resumed &&
+		mode === 'native' &&
+		benchExecution(true) &&
+		!args.noExec &&
+		(!interactive ||
+			(await pick('Code execution', [
+				{ value: true, label: 'Offline functional tests and verification' },
+				{ value: false, label: 'Read-only review' }
+			])));
+
+	const concurrency =
+		args.concurrency ??
+		(interactive && !resumed
+			? await pick(
+					'Cases running at once',
+					[1, 2, 3, 4, 8].map((value) => ({ value, label: String(value) }))
+				)
+			: 1);
+
+	const budgetCap =
+		args.budgetCap !== undefined
+			? args.budgetCap
+			: interactive && !resumed
+				? await pick('Accounted spend cap', [
+						...[10, 25, 50, 100].map((value) => ({ value, label: `$${value}` })),
+						{ value: null, label: 'No limit' }
+					])
+				: 50;
+
+	const dataset = await awaitStarted('Checking the dataset', terminal, check);
+	const digest = await datasetDigest(dataset);
+
+	if (resumed && digest !== resumed.config.datasetDigest)
+		throw new Error('The installed dataset differs from the run checkpoint.');
 
 	const requested: BenchConfig = resumed?.config ?? {
 		dataset: dataset.name,
@@ -165,15 +229,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 		subset,
 		cases: caseIds(dataset, subset, only),
 		mode,
-		execution:
-			mode === 'native' &&
-			benchExecution(true) &&
-			!args.noExec &&
-			(!interactive ||
-				(await pick('Code execution', [
-					{ value: true, label: 'Offline functional tests and verification' },
-					{ value: false, label: 'Read-only review' }
-				]))),
+		execution,
 		network: args.network,
 		reviewer,
 		reviewerEffort: args.reviewerEffort,
@@ -181,23 +237,8 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 		specialistEffort: args.specialistEffort,
 		judge,
 		judgeEffort: args.judgeEffort,
-		concurrency:
-			args.concurrency ??
-			(interactive
-				? await pick(
-						'Cases running at once',
-						[1, 2, 3, 4, 8].map((value) => ({ value, label: String(value) }))
-					)
-				: 1),
-		budgetCap:
-			args.budgetCap !== undefined
-				? args.budgetCap
-				: interactive
-					? await pick('Accounted spend cap', [
-							...[10, 25, 50, 100].map((value) => ({ value, label: `$${value}` })),
-							{ value: null, label: 'No limit' }
-						])
-					: 50
+		concurrency,
+		budgetCap
 	};
 
 	const config = { ...requested, execution: benchExecution(requested.execution) };
@@ -205,6 +246,8 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 	if (config.network && !config.execution)
 		throw usageError('--network requires whole-PR native execution and is not available with RECODER_EXEC=off.');
 	if (config.network) await validateNetworkDates(dataset.path, config.cases);
+
+	const statuses = await agents.statusesOf([config.reviewer, config.specialist, config.judge]);
 
 	for (const [role, model, native] of [
 		['Reviewer', config.reviewer, mode !== 'current'],
@@ -263,7 +306,7 @@ export async function setupRun(args: BenchRunArgs, terminal: Terminal, resumed?:
 			throw new CliError('Benchmark not started.', EXIT.cancelled);
 	}
 
-	return { dataset, config };
+	return { dataset, config, listed: agents.listed() };
 }
 
 function missing(flag: string): never {

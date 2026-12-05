@@ -7,6 +7,7 @@ import {
 	type TokenUsage
 } from '@recoder/shared';
 import { LlmError } from '../../models/llm/errors';
+import { CheckedCatalog } from '../checked-catalog';
 import { cliFailure } from '../cli-failure';
 import { DEFAULT_TIMEOUT_MS, type ChatOptions } from '../../models/llm/types';
 import { callDeadline, cliEnv, emptyDirectory, killGroup, stopOnShutdown } from '../cli-process';
@@ -75,6 +76,8 @@ export class CustomCommandAgent implements AgentAdapter {
 
 	/** The last model list, by model id, for efforts. */
 	private known = new Map<string, ModelEntry>();
+	/** What the last status check's `describe` printed, since a listing runs the same `describe`. */
+	private readonly checked = new CheckedCatalog<Awaited<ReturnType<typeof runDescribe>>>();
 
 	constructor(private readonly env: Env = process.env) {}
 
@@ -107,9 +110,10 @@ export class CustomCommandAgent implements AgentAdapter {
 
 		if (config.kind === 'ready') {
 			try {
-				status.version = (
-					await runDescribe(await this.host(config.command), AbortSignal.timeout(DESCRIBE_TIMEOUT_MS))
-				).agentVersion;
+				const described = await runDescribe(await this.host(config.command), AbortSignal.timeout(DESCRIBE_TIMEOUT_MS));
+
+				this.checked.keep(described);
+				status.version = described.agentVersion;
 			} catch (error) {
 				status.error = error instanceof Error ? error.message : `${config.command.name} could not be run.`;
 			}
@@ -132,7 +136,7 @@ export class CustomCommandAgent implements AgentAdapter {
 	async models(signal?: AbortSignal): Promise<ModelEntry[]> {
 		const timeout = AbortSignal.timeout(DESCRIBE_TIMEOUT_MS);
 		const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
-		const described = await runDescribe(await this.host(this.command()), stop);
+		const described = this.checked.take(signal) ?? (await runDescribe(await this.host(this.command()), stop));
 
 		const entries = described.models.map((model): ModelEntry => ({
 			id: `${ID}:${model.id}`,

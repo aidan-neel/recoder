@@ -1,7 +1,6 @@
 import { availableParallelism, release } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { probeVersion } from '../agents/opencode/opencode-server';
-import { agentStatuses } from '../agents/registry';
+import { findOpenCode, probeVersion } from '../agents/opencode/opencode-server';
 import { CHECKPOINT_VERSION } from '../review/session/review-checkpoint';
 import { REVIEW_POLICY } from '../review/session/review-policy';
 import { resolveLimits } from '../sandbox/host-load';
@@ -93,32 +92,28 @@ const caches = {
 	'commit-prs': moduleVersion('../forge/pr-context.ts')
 } satisfies Record<ServerCache, string>;
 
-/** The `node` on the server's PATH, which the sandboxed checks run with; `unknown` only when it would not say. */
-async function nodeVersion(): Promise<string> {
-	const path = Bun.which('node');
-
+/**
+ * A CLI's version from its own `--version`; `unknown` only when it would not say. OpenCode is probed this way too,
+ * because its full status starts its server just to record this string.
+ */
+async function cliVersion(path: string | null): Promise<string> {
 	if (!path) return 'not installed';
 
 	return (await probeVersion(path, process.env).catch(() => null)) || UNKNOWN;
-}
-
-async function opencodeVersion(): Promise<string> {
-	const status = (await agentStatuses().catch(() => [])).find((agent) => agent.id === 'opencode');
-
-	if (status && !status.installed) return 'not installed';
-
-	return status?.version ?? UNKNOWN;
 }
 
 export async function serverIdentity(): Promise<ServerIdentity> {
 	const cpus = availableParallelism();
 	const env = capturedEnv(process.env);
 
+	/** The `node` on the server's PATH is the one the sandboxed checks run with. */
+	const [node, opencode] = await Promise.all([cliVersion(Bun.which('node')), cliVersion(findOpenCode(process.env))]);
+
 	return {
 		flags: env.flags,
 		policy: { ...REVIEW_POLICY },
 		caches,
-		tools: { bun: Bun.version, node: await nodeVersion(), opencode: await opencodeVersion() },
+		tools: { bun: Bun.version, node, opencode },
 		host: {
 			os: `${process.platform} ${release()}`,
 			arch: process.arch,

@@ -13,7 +13,7 @@ import { vllmEndpointIdentity } from '../../models/vllm/vllm-models.js';
 import { effectiveReportLowSeverity, effectiveReviewEnv } from '../../review/session/review-settings.js';
 import { parseReviewArgs } from '../args/review-args.js';
 import { bootHeadless } from '../run/boot.js';
-import { MODEL_LOOKUP_LIMIT_MS } from '../run/model-choices.js';
+import { MODEL_LOOKUP_LIMIT_MS, type ModelLookup } from '../run/model-choices.js';
 import { withRunScope } from '../run/run-scope.js';
 import { subagentCapOf } from '../run/run-settings.js';
 import { openRunSignal } from '../run/run-signal.js';
@@ -75,85 +75,100 @@ export async function captureBenchIdentity(
 	root: string,
 	labels: PrLabel[],
 	signal: AbortSignal,
+	listed: ModelLookup['listed'] = new Map(),
 	readServer = serverIdentity,
 	readAgent = agentVersion
 ) {
 	const { tuning, timeoutMs } = benchReviewOptions(config, root, config.cases[0]!);
 
+	/**
+	 * The dataset fingerprint re-reads every file, so it starts first and runs beside the server and model capture. It
+	 * is awaited only after them, so its failure is marked handled here and is still thrown at that await.
+	 */
+	const fingerprint = benchmarkDatasetIdentity(root);
+
+	fingerprint.catch(() => undefined);
+
 	bootHeadless();
 
 	const judge = judgeModel(config.judge, config.judgeEffort, signal).model;
 
-	return withRunScope(tuning, { stop: openRunSignal(signal, timeoutMs), limitMs: MODEL_LOOKUP_LIMIT_MS }, async () => {
-		const server = await readServer();
-		const { RECODER_REVIEW_NETWORK_ALLOWLIST: _productAllowlist, ...serverFlags } = server.flags;
-		const selected = new Set(config.cases);
-		const { maxFiles, maxDiffChars, maxFileChars } = effectiveReviewEnv();
+	return withRunScope(
+		tuning,
+		{ stop: openRunSignal(signal, timeoutMs), limitMs: MODEL_LOOKUP_LIMIT_MS, listed },
+		async () => {
+			const selected = new Set(config.cases);
+			const { maxFiles, maxDiffChars, maxFileChars } = effectiveReviewEnv();
 
-		const models = {
-			orchestrator: stage(configForOrchestrator()),
-			specialist: stage(configForSubagent()),
-			...(config.mode === 'current' && { verifier: stage(configForVerifier()) })
-		};
+			const models = {
+				orchestrator: stage(configForOrchestrator()),
+				specialist: stage(configForSubagent()),
+				...(config.mode === 'current' && { verifier: stage(configForVerifier()) })
+			};
 
-		const providers = new Set([...Object.values(models).map(({ provider }) => provider), judge.provider]);
+			const providers = new Set([...Object.values(models).map(({ provider }) => provider), judge.provider]);
 
-		providers.delete('opencode');
+			providers.delete('opencode');
 
-		const versions = await Promise.all(
-			[...providers].map(async (provider) => [provider, await readAgent(provider)] as const)
-		);
+			const [server, versions] = await Promise.all([
+				readServer(),
+				Promise.all([...providers].map(async (provider) => [provider, await readAgent(provider)] as const))
+			]);
 
-		const agents = Object.fromEntries(
-			versions.filter((entry): entry is readonly [string, string] => entry[1] !== undefined)
-		);
+			const { RECODER_REVIEW_NETWORK_ALLOWLIST: _productAllowlist, ...serverFlags } = server.flags;
 
-		const binary = isCompiledBinary() ? fileVersion(process.execPath) : undefined;
+			const agents = Object.fromEntries(
+				versions.filter((entry): entry is readonly [string, string] => entry[1] !== undefined)
+			);
 
-		const captured = await captureIdentity({
-			dataset: root,
-			tasks: labels.filter(({ id }) => selected.has(id)),
-			taskSet: config.subset,
-			adjudications: {},
-			settings: {
-				resolvedModels: models,
-				limits: {
-					maxFiles,
-					maxDiffChars,
-					maxFileChars,
-					subagentCap: subagentCapOf(tuning),
-					tokenBudget: tuning.budget,
-					reportLowSeverity: effectiveReportLowSeverity(),
-					benchmarkBudgetUsd: config.budgetCap ?? NO_SPEND_CAP
+			const binary = isCompiledBinary() ? fileVersion(process.execPath) : undefined;
+
+			const captured = await captureIdentity({
+				dataset: root,
+				tasks: labels.filter(({ id }) => selected.has(id)),
+				taskSet: config.subset,
+				adjudications: {},
+				settings: {
+					resolvedModels: models,
+					limits: {
+						maxFiles,
+						maxDiffChars,
+						maxFileChars,
+						subagentCap: subagentCapOf(tuning),
+						tokenBudget: tuning.budget,
+						reportLowSeverity: effectiveReportLowSeverity(),
+						benchmarkBudgetUsd: config.budgetCap ?? NO_SPEND_CAP
+					}
+				},
+				judge,
+				harness: server.code,
+				server: {
+					...server,
+					flags: { ...serverFlags, ...benchWorkerFlags(config), benchmarkNetwork: String(!!config.network) }
+				},
+				execution: {
+					mode: config.subset === 'full' ? 'full' : 'partial',
+					auto: false,
+					concurrency: config.concurrency,
+					timeoutMs: timeoutMs ?? server.policy.analysisDeadlineMs ?? 0,
+					runsPerPr: 1,
+					baselineCache: false
 				}
-			},
-			judge,
-			server: {
-				...server,
-				flags: { ...serverFlags, ...benchWorkerFlags(config), benchmarkNetwork: String(!!config.network) }
-			},
-			execution: {
-				mode: config.subset === 'full' ? 'full' : 'partial',
-				auto: false,
-				concurrency: config.concurrency,
-				timeoutMs: timeoutMs ?? server.policy.analysisDeadlineMs ?? 0,
-				runsPerPr: 1,
-				baselineCache: false
-			}
-		});
+			});
 
-		const { hash: _hash, version: _version, ...fields } = captured;
+			const { hash: _hash, version: _version, ...fields } = captured;
 
-		return withHash({
-			...fields,
-			code: binary ? { server: binary, harness: binary } : captured.code,
-			tools: { ...captured.tools, agents },
-			caches: binary
-				? Object.fromEntries(
-						Object.entries(captured.caches).map(([key, value]) => [key, value === UNKNOWN ? binary : value])
-					)
-				: captured.caches,
-			dataset: { ...captured.dataset, labels: await benchmarkDatasetIdentity(root) }
-		});
-	});
+			return withHash({
+				...fields,
+				code: binary ? { server: binary, harness: binary } : captured.code,
+				tools: { ...captured.tools, agents },
+				caches: binary
+					? Object.fromEntries(
+							Object.entries(captured.caches).map(([key, value]) => [key, value === UNKNOWN ? binary : value])
+						)
+					: captured.caches,
+				dataset: { ...captured.dataset, labels: await fingerprint }
+			});
+		}
+	);
 }

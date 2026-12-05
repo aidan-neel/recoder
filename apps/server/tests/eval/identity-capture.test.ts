@@ -148,6 +148,7 @@ test('local benchmark identities allow matching runs and refuse changed dataset 
 			local,
 			labels,
 			new AbortController().signal,
+			new Map(),
 			async () => ({ ...server, flags: { ...server.flags, RECODER_REVIEW_NETWORK_ALLOWLIST: productAllowlist } }),
 			async (provider) => (provider === 'claude-code' ? version : 'unknown')
 		);
@@ -216,6 +217,7 @@ test('local benchmark identities record the CLI budget and its subagent cap', as
 			local,
 			readLabels(local),
 			new AbortController().signal,
+			new Map(),
 			async () => server,
 			async () => undefined
 		);

@@ -13,6 +13,7 @@ import {
 	removeScratchDir,
 	stopOnShutdown
 } from '../cli-process';
+import { CheckedCatalog } from '../checked-catalog';
 import { promptText, systemText } from '../cli-prompt';
 import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
 import { writeImageFiles } from '../image-files';
@@ -63,12 +64,15 @@ export class PiAgent extends CliAgent {
 		signIn: null
 	};
 
+	/** The catalog the last sign-in check printed, since that check is itself `pi --list-models`. */
+	private readonly checked = new CheckedCatalog<ModelEntry[]>();
+
 	/**
 	 * The models Pi can run now, from `pi --list-models`; throws when the CLI is missing or lists none, which is how
 	 * a missing sign-in shows. When `signal` aborts, the CLI is killed and the call rejects.
 	 */
 	async models(signal?: AbortSignal): Promise<ModelEntry[]> {
-		const listed = parsePiModels(await this.output(this.requirePath(), LIST_ARGS, signal));
+		const listed = this.checked.take(signal) ?? parsePiModels(await this.output(this.requirePath(), LIST_ARGS, signal));
 
 		if (!listed.length) throw new LlmError(0, `Pi listed no models. Sign in: ${PI_LOGIN}`);
 
@@ -173,7 +177,11 @@ export class PiAgent extends CliAgent {
 	/** Pi has no status command; it is signed in when it lists a model, which only providers it can call give. */
 	protected async signIn(path: string): Promise<Pick<AgentStatus, 'signedIn'>> {
 		try {
-			return { signedIn: parsePiModels(await this.output(path, LIST_ARGS)).length > 0 };
+			const listed = parsePiModels(await this.output(path, LIST_ARGS));
+
+			if (listed.length) this.checked.keep(listed);
+
+			return { signedIn: listed.length > 0 };
 		} catch {
 			return { signedIn: null };
 		}

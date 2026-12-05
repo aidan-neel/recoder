@@ -1,6 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { git, snapshotsContain } from './real-pr-git';
+import { gitAsync, snapshotsContain } from './real-pr-git';
 import { readRealPrManifest, type RealPrCase } from './real-pr-manifest';
 
 export function privateCaseMarkers(entry: RealPrCase) {
@@ -13,22 +13,29 @@ export function privateCaseMarkers(entry: RealPrCase) {
 	];
 }
 
-function checkHistory(repo: string) {
-	const base = git(repo, ['rev-parse', 'refs/heads/main']);
-	const head = git(repo, ['rev-parse', 'refs/pull/1/head']);
-	const refs = git(repo, ['for-each-ref', '--format=%(refname)']);
-	const commits = git(repo, ['rev-list', '--all', '--parents', '--topo-order']);
+async function checkHistory(repo: string) {
+	const [base, head, refs, commits] = await Promise.all([
+		gitAsync(repo, ['rev-parse', 'refs/heads/main']),
+		gitAsync(repo, ['rev-parse', 'refs/pull/1/head']),
+		gitAsync(repo, ['for-each-ref', '--format=%(refname)']),
+		gitAsync(repo, ['rev-list', '--all', '--parents', '--topo-order'])
+	]);
 
 	if (refs !== 'refs/heads/main\nrefs/pull/1/head' || commits !== `${head} ${base}\n${base}`)
 		throw new Error('Expected exactly one root base and its review head');
 
-	if (git(repo, ['remote']) || git(repo, ['count-objects', '-v']).includes('alternate:'))
+	const [remotes, counts, all, visible] = await Promise.all([
+		gitAsync(repo, ['remote']),
+		gitAsync(repo, ['count-objects', '-v']),
+		gitAsync(repo, ['cat-file', '--batch-all-objects', '--batch-check=%(objectname)']),
+		gitAsync(repo, ['rev-list', '--all', '--objects', '--no-object-names'])
+	]);
+
+	if (remotes || counts.includes('alternate:'))
 		throw new Error('The review forge has a remote or an alternate object store');
 
-	const all = git(repo, ['cat-file', '--batch-all-objects', '--batch-check=%(objectname)']).split('\n').sort();
-	const visible = git(repo, ['rev-list', '--all', '--objects', '--no-object-names']).split('\n').sort();
-
-	if (all.join('\n') !== visible.join('\n')) throw new Error('Found Git objects outside the review snapshots');
+	if (all.split('\n').sort().join('\n') !== visible.split('\n').sort().join('\n'))
+		throw new Error('Found Git objects outside the review snapshots');
 
 	return { base, head, refs };
 }
@@ -40,12 +47,21 @@ export async function auditRealPrCase(dataset: string, id: string, prompts?: str
 
 	if (!entry) throw new Error(`Unknown case: ${id}`);
 
+	return auditCase(dataset, entry, prompts);
+}
+
+/** {@link auditRealPrCase} for a case whose manifest entry the caller already read, such as a dataset check. */
+export async function auditCase(dataset: string, entry: RealPrCase, prompts?: string) {
+	const id = entry.id;
 	const repo = join(dataset, 'forges', `${entry.id}.git`);
-	const history = checkHistory(repo);
+	const history = await checkHistory(repo);
 	const metadata = JSON.parse(await readFile(join(repo, 'recoder-forge.json'), 'utf8'));
-	const patch = git(repo, ['diff', '--no-ext-diff', '--no-textconv', history.base, history.head]);
-	const messages = git(repo, ['log', '--format=%B', history.head]);
-	const trees = [history.base, history.head].map((sha) => git(repo, ['ls-tree', '-r', sha]));
+
+	const [patch, messages, ...trees] = await Promise.all([
+		gitAsync(repo, ['diff', '--no-ext-diff', '--no-textconv', history.base, history.head]),
+		gitAsync(repo, ['log', '--format=%B', history.head]),
+		...[history.base, history.head].map((sha) => gitAsync(repo, ['ls-tree', '-r', sha]))
+	]);
 
 	const reviewerPrompts = prompts
 		? await Promise.all(
@@ -65,7 +81,7 @@ export async function auditRealPrCase(dataset: string, id: string, prompts?: str
 
 	if (
 		markers.some((marker) => exposed.includes(marker.toLowerCase())) ||
-		snapshotsContain(repo, [history.base, history.head], markers)
+		(await snapshotsContain(repo, [history.base, history.head], markers))
 	)
 		throw new Error('A private provenance or fix marker appeared in reviewer-visible evidence');
 

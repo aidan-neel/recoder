@@ -60,5 +60,9 @@ const manifest = z
 export type RealPrCase = z.infer<typeof manifest>['cases'][number];
 
 export async function readRealPrManifest(path: string) {
-	return manifest.parse(await Bun.file(path).json());
+	return parseRealPrManifest(await Bun.file(path).json());
+}
+
+export function parseRealPrManifest(value: unknown) {
+	return manifest.parse(value);
 }

@@ -130,6 +130,17 @@ describe('AntigravityAgent.models and modelSettings', () => {
 			expect(error.message).toContain('agy acp --login');
 		}
 	});
+
+	test('the first listing after a sign-in check uses its catalog, and later listings run the CLI again', async () => {
+		const env = await fakeAntigravity();
+		const agent = new AntigravityAgent(env);
+
+		await agent.detect();
+		env.FAKE_ANTIGRAVITY_SIGNED_IN = '0';
+
+		expect((await agent.models()).length).toBeGreaterThan(0);
+		await expect(agent.models()).rejects.toThrow('agy acp --login');
+	});
 });
 
 describe('AntigravityAgent.complete', () => {

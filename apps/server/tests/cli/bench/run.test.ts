@@ -190,7 +190,7 @@ test.each(
 	expect(() => parseBenchRunArgs(argv, root)).toThrow();
 });
 
-test('restores completed cases and queues cases without a saved result', async () => {
+test('restores completed cases and queues cases without a saved result, each with its spend from the ledger', async () => {
 	const { directory, state } = await createBenchState({
 		dataset: 'fixture',
 		datasetDigest: 'a'.repeat(64),
@@ -222,12 +222,23 @@ test('restores completed cases and queues cases without a saved result', async (
 		runs: [{ score: { matched: [] }, findings: [] }]
 	});
 
+	const tokens = { inputTokens: 5, cachedInputTokens: 0, outputTokens: 3 };
+
+	const ledger = [
+		{ type: 'start', id: 'a', stage: 'reviewer', run: 'bench/case-001', reserveUsd: 1 },
+		{ type: 'finish', id: 'a', outcome: 'ok', catalogUsd: 0.25, tokens },
+		{ type: 'start', id: 'b', stage: 'reviewer', run: 'bench/case-002', reserveUsd: 1 },
+		{ type: 'finish', id: 'b', outcome: 'ok', catalogUsd: 0.5, tokens }
+	];
+
+	await writeFile(join(directory, 'usage.ndjson'), ledger.map((row) => `${JSON.stringify(row)}\n`).join(''));
+
 	const restored = await readBenchState(directory);
 
 	expect(restored).toEqual(state);
 
 	expect(await restoreCases(directory, restored.config.cases, join(directory, 'usage.ndjson'))).toMatchObject([
-		{ id: 'case-001', status: 'done', findings: 0, network: { allowed: 1, denied: 1 } },
-		{ id: 'case-002', status: 'queued' }
+		{ id: 'case-001', status: 'done', findings: 0, network: { allowed: 1, denied: 1 }, tokens: 8, cost: 0.25 },
+		{ id: 'case-002', status: 'queued', tokens: 8, cost: 0.5 }
 	]);
 });
