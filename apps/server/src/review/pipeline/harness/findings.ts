@@ -181,15 +181,24 @@ export function claimTerms(finding: ClaimSource, anchor: string): ClaimTerms {
  * defect on the line shares few of the result's terms either way.
  */
 export function sameClaim(a: ClaimTerms, b: ClaimTerms): boolean {
-	const shared = [...a.terms].filter((term) => b.terms.has(term)).length;
-
 	if (a.stated !== b.stated) {
 		const result = a.stated ? b : a;
 
-		return result.terms.size > 0 && shared / result.terms.size >= SAME_CLAIM;
+		return result.terms.size > 0 && sharedTerms(a, b) / result.terms.size >= SAME_CLAIM;
 	}
 
-	return a.terms.size + b.terms.size > 0 && (2 * shared) / (a.terms.size + b.terms.size) >= SAME_CLAIM;
+	return claimDice(a, b) >= SAME_CLAIM;
+}
+
+/** The Dice coefficient of two claims' terms: twice the terms they share over the terms both hold; 0 when neither holds any. */
+export function claimDice(a: ClaimTerms, b: ClaimTerms): number {
+	const size = a.terms.size + b.terms.size;
+
+	return size > 0 ? (2 * sharedTerms(a, b)) / size : 0;
+}
+
+function sharedTerms(a: ClaimTerms, b: ClaimTerms): number {
+	return [...a.terms].filter((term) => b.terms.has(term)).length;
 }
 
 /**

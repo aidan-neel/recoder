@@ -32,12 +32,12 @@ export async function nativeOpenCodeReview<T>(
 		call.model,
 		() => usage,
 		harness,
-		'reviewer',
+		call.stage ?? 'reviewer',
 		undefined,
 		selfHosted
 	);
 
-	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, 'opencode'));
+	const metric = withTokenStage(call.stage ?? 'reviewer', () => trackTokenCall(call.model, 'opencode'));
 
 	try {
 		await retainReviewerPrompt(call.prompt, env, 'opencode');
@@ -61,7 +61,7 @@ export async function nativeOpenCodeReview<T>(
 				const agent = await withMcpToolCatalog(catalog, () =>
 					open({
 						model: call.model,
-						stage: 'reviewer',
+						stage: call.stage ?? 'reviewer',
 						reasoningEffort: call.reasoningEffort,
 						system: allowExec
 							? 'You are a code reviewer. Use the provided read, grep and list tools to inspect the repository and /diff, and run checks only through the provided exec tool.'

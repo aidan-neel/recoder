@@ -24,8 +24,16 @@ export async function runNativeJsonCli<T>(
 	session: NativeJsonSession,
 	parse: (text: string) => T
 ): Promise<T> {
-	const meter = new BenchmarkSpend(env, call.model, call.model, () => session.usage(), session.harness, 'reviewer');
-	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, session.harness));
+	const meter = new BenchmarkSpend(
+		env,
+		call.model,
+		call.model,
+		() => session.usage(),
+		session.harness,
+		call.stage ?? 'reviewer'
+	);
+
+	const metric = withTokenStage(call.stage ?? 'reviewer', () => trackTokenCall(call.model, session.harness));
 
 	try {
 		await retainReviewerPrompt(call.prompt + (session.stdin ? `\n\n${session.stdin}` : ''), env, session.harness);

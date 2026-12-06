@@ -1,5 +1,5 @@
-import { findingKind } from '@recoder/shared';
 import { env } from '../../../env.js';
+import { readBlob } from '../../../evidence/git.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import { configForOrchestrator } from '../../../models/models.js';
 import { withProductRegistry } from '../../../sandbox/product-registry.js';
@@ -16,6 +16,8 @@ import { nativePatch, nativePrompt } from './native-prompt.js';
 import { nativeRetries, nativeReviewer } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
+import { runEnsemble } from './native-samples.js';
+import { parseSkeptic } from './native-skeptic.js';
 import { applyNativeRepro, nativeRepros, verifyNativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
@@ -73,89 +75,108 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	if (!patch.files.length) return completeReview(run, consolidate(run));
 
 	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
+	const count = env.RECODER_NATIVE_SAMPLES;
 
-	const unit: ReviewUnit = {
-		id: 'native',
-		title: 'Native review',
+	const units: ReviewUnit[] = Array.from({ length: count }, (_, index) => ({
+		id: index ? `native-${index + 1}` : 'native',
+		title: index ? `Native review pass ${index + 1}` : 'Native review',
 		reason: 'The reviewer CLI examines the changed hunks and checks its findings.',
 		scope: patch.files.map((file) => ({ path: file.path, hunkIds: file.hunks.map(({ id }) => id) })),
 		lenses
-	};
+	}));
 
 	run.candidates = [];
-	run.units = [unit];
+	run.units = units;
 
-	run.assignments = [
-		{ ...unit, role: 'reviewer', status: 'running', model: config.model, startedAt: new Date().toISOString() }
-	];
+	run.assignments = units.map((unit) => ({
+		...unit,
+		role: 'reviewer',
+		status: 'running',
+		model: config.model,
+		startedAt: new Date().toISOString()
+	}));
 
-	assignCoverage(run.coverage, unit);
+	assignCoverage(run.coverage, units[0]);
 	publishUnits(run, 1);
 	publishCoverage(run);
 	events?.onStage?.('reviewing');
-	await reviewPausePoint(signal);
-	run.budget.spend();
-	publishBudget(run);
 
-	const { output, repros } = await review(
-		{
-			model: config.model,
-			reasoningEffort: config.reasoningEffort,
-			checkout: revision.checkoutPath,
-			headSha: revision.headSha,
-			prompt: nativePrompt(run, patch, lenses, {
-				compact,
-				execution,
-				readTools: agent?.id === 'opencode',
-				contextWindow: config.contextWindow
-			}),
-			diff: patch.diff,
-			signal,
-			outputLimit: compact ? 16_384 : undefined,
-			execution,
-			onLog: (line) => events?.onLog?.(line),
-			...nativeRetries(run)
+	const call = {
+		model: config.model,
+		reasoningEffort: config.reasoningEffort,
+		checkout: revision.checkoutPath,
+		headSha: revision.headSha,
+		diff: patch.diff,
+		signal,
+		onLog: (line: string) => events?.onLog?.(line),
+		...nativeRetries(run)
+	};
+
+	const prompt = nativePrompt(run, patch, lenses, {
+		compact,
+		execution,
+		readTools: agent?.id === 'opencode',
+		contextWindow: config.contextWindow
+	});
+
+	let verifying = false;
+
+	const enterVerify = () => {
+		if (!verifying) events?.onStage?.('verify');
+		verifying = true;
+	};
+
+	const spendCall = async () => {
+		await reviewPausePoint(signal);
+		run.budget.spend();
+		publishBudget(run);
+	};
+
+	await runEnsemble(count, run.inventory, {
+		signal,
+		log: (line) => events?.onLog?.(line),
+		async review(index) {
+			await spendCall();
+
+			const { output, repros } = await review(
+				{ ...call, prompt, outputLimit: compact ? 16_384 : undefined, execution },
+				(text) => {
+					const raw = extractJsonValue(text);
+					const parsed = parseReviewerOutput(raw);
+					const output = parsed ?? salvageReviewerOutput(raw);
+
+					if (!output) throw new Error(`${agent?.name ?? config.model} did not return a valid native review result.`);
+
+					return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
+				}
+			);
+
+			const start = run.candidates.length;
+
+			applyUnitResult(
+				units[index],
+				run.assignments,
+				{ ...poolContext(run), subagentRequests: 0, onFinished: undefined },
+				config.model,
+				output,
+				[]
+			);
+
+			const candidates = run.candidates.slice(start);
+
+			for (const candidate of candidates) {
+				if (candidate.valid)
+					candidate.verification = {
+						status: 'unverified',
+						outcome: 'not-run',
+						reason: 'Not verified: the native reviewer self-checked it without an independent verifier.'
+					};
+			}
+
+			return { candidates, repros };
 		},
-		(text) => {
-			const raw = extractJsonValue(text);
-			const parsed = parseReviewerOutput(raw);
-			const output = parsed ?? salvageReviewerOutput(raw);
-
-			if (!output) throw new Error(`${agent?.name ?? config.model} did not return a valid native review result.`);
-
-			return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
-		}
-	);
-
-	applyUnitResult(
-		unit,
-		run.assignments,
-		{ ...poolContext(run), subagentRequests: 0, onFinished: undefined },
-		config.model,
-		output,
-		[]
-	);
-
-	for (const candidate of run.candidates) {
-		if (candidate.valid)
-			candidate.verification = {
-				status: 'unverified',
-				outcome: 'not-run',
-				reason: 'Not verified: the native reviewer self-checked it without an independent verifier.'
-			};
-	}
-
-	if (execution && repros.some(Boolean)) {
-		events?.onStage?.('verify');
-
-		let remaining = 3;
-
-		for (const [index, repro] of repros.entries()) {
-			const candidate = run.candidates[index];
-
-			if (!repro || !candidate?.valid || candidate.category === 'security' || findingKind(candidate.category) !== 'bug')
-				continue;
-			if (!remaining--) break;
+		async repro(candidate, repro) {
+			enterVerify();
 			await reviewPausePoint(signal);
 
 			try {
@@ -186,8 +207,22 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 					reason: 'The native verification sandbox could not rerun the check.'
 				};
 			}
+		},
+		async skeptic(skepticPrompt) {
+			if (!run.budget.canSpend(1, { consumeReserve: true })) throw new Error('Native review ran out of model calls.');
+			await spendCall();
+			enterVerify();
+
+			return review({ ...call, prompt: skepticPrompt, outputLimit: 8_192, stage: 'verifier' }, (text) =>
+				parseSkeptic(extractJsonValue(text))
+			);
+		},
+		async readHead(file) {
+			const blob = await readBlob(revision.checkoutPath, revision.headSha, file, signal);
+
+			return blob.ok ? blob.text : null;
 		}
-	}
+	});
 
 	publishCoverage(run);
 

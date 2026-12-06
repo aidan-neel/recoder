@@ -1,0 +1,209 @@
+import { expect, test } from 'bun:test';
+import type { CandidateFinding } from '../../../../src/review/pipeline/consolidate';
+import { mergeSamples, runEnsemble, type EnsembleCalls } from '../../../../src/review/pipeline/harness/native-samples';
+import type { SkepticVerdict } from '../../../../src/review/pipeline/harness/native-skeptic';
+import type { NativeRepro } from '../../../../src/review/pipeline/harness/native-verification';
+import { buildInventory } from '../../../../src/review/pipeline/inventory';
+
+const inventory = buildInventory('');
+
+const OFF_BY_ONE = {
+	title: 'Armenian locale reads the second allowed literal for a single-value error',
+	message:
+		'The formatter reads issue.values[1] instead of issue.values[0], so a single allowed literal prints undefined.'
+};
+
+const MISSING_ESCAPE = {
+	title: 'Hostname with a trailing at sign raises IndexError in replace',
+	message: 'An empty netloc makes hostname[-1] index an empty string, so replace raises IndexError for relative URLs.'
+};
+
+function candidate(id: string, line: number, text = OFF_BY_ONE): CandidateFinding {
+	return {
+		id,
+		candidateId: id,
+		valid: true,
+		kind: 'bug',
+		category: 'correctness',
+		severity: 'error',
+		file: 'src/locale.ts',
+		line,
+		...text,
+		verification: { status: 'unverified', outcome: 'not-run', reason: 'Not verified.' }
+	};
+}
+
+const REPRO: NativeRepro = {
+	command: 'bun test locale',
+	expected: 'prints the literal',
+	failureOutput: 'Expected "a"'
+};
+
+interface Harness {
+	calls: EnsembleCalls;
+	reviews: number[];
+	repros: string[];
+	skeptics: string[];
+	logs: string[];
+}
+
+/** Fake calls: pass `index` returns `passes[index]` (an Error rejects), and the skeptic answers `verdicts`. */
+function harness(
+	passes: (CandidateFinding[] | Error)[],
+	verdicts: SkepticVerdict[] | Error = [],
+	repros: Record<string, NativeRepro> = {},
+	reproduced: string[] = []
+): Harness {
+	const seen: Harness = { reviews: [], repros: [], skeptics: [], logs: [], calls: undefined as never };
+
+	seen.calls = {
+		signal: new AbortController().signal,
+		log: (line) => seen.logs.push(line),
+		async review(index) {
+			seen.reviews.push(index);
+
+			const pass = passes[index];
+
+			if (pass instanceof Error) throw pass;
+
+			return { candidates: pass, repros: pass.map(({ id }) => repros[id]) };
+		},
+		async repro(lead) {
+			seen.repros.push(lead.id);
+			if (reproduced.includes(lead.id))
+				lead.verification = { status: 'verified', outcome: 'reproduced', method: 'run', reason: 'reproduced' };
+		},
+		async skeptic(prompt) {
+			seen.skeptics.push(prompt);
+			if (verdicts instanceof Error) throw verdicts;
+
+			return verdicts;
+		},
+		readHead: async () => 'if (issue.values.length === 1) return issue.values[0];'
+	};
+
+	return seen;
+}
+
+test('one pass makes a single review call and never merges or asks the skeptic', async () => {
+	const lone = candidate('a1', 10);
+	const fake = harness([[lone]], [{ id: 'a1', verdict: 'drop', reason: 'no' }], { a1: REPRO });
+
+	await runEnsemble(1, inventory, fake.calls);
+
+	expect(fake.reviews).toEqual([0]);
+	expect(fake.repros).toEqual(['a1']);
+	expect(fake.skeptics).toEqual([]);
+	expect(lone.valid).toBe(true);
+});
+
+test('three passes reporting one bug merge into one lead holding three votes', () => {
+	const reports = [candidate('a1', 10), candidate('b1', 12), candidate('c1', 18)];
+	const clusters = mergeSamples([[reports[0]], [reports[1]], [reports[2]]], inventory);
+
+	expect(clusters).toHaveLength(1);
+	expect(clusters[0].lead.id).toBe('a1');
+	expect(clusters[0].members).toHaveLength(3);
+
+	expect(reports.slice(1).map(({ valid, dropStage }) => [valid, dropStage])).toEqual([
+		[false, 'covered'],
+		[false, 'covered']
+	]);
+});
+
+test('different claims near each other, and two reports from one pass, stay apart', () => {
+	const clusters = mergeSamples(
+		[[candidate('a1', 10), candidate('a2', 11)], [candidate('b1', 12, MISSING_ESCAPE)]],
+		inventory
+	);
+
+	expect(clusters.map(({ lead, members }) => [lead.id, members.length])).toEqual([
+		['a1', 1],
+		['a2', 1],
+		['b1', 1]
+	]);
+});
+
+test('the same claim more than ten lines away stays a separate report', () => {
+	const clusters = mergeSamples([[candidate('a1', 10)], [candidate('b1', 21)]], inventory);
+
+	expect(clusters).toHaveLength(2);
+});
+
+test('the skeptic runs once and drops a refuted singleton while a consensus claim it cannot quote stays', async () => {
+	const consensus = [candidate('a1', 10), candidate('b1', 10)];
+	const singleton = candidate('c1', 40, MISSING_ESCAPE);
+
+	const fake = harness(
+		[[consensus[0]], [consensus[1], singleton], []],
+		[
+			{ id: 'a1', verdict: 'drop', reason: 'guarded', quote: 'a line that is not on the head at all' },
+			{ id: 'c1', verdict: 'drop', reason: 'the caller already checks netloc' }
+		]
+	);
+
+	await runEnsemble(3, inventory, fake.calls);
+
+	expect(fake.reviews).toEqual([0, 1, 2]);
+	expect(fake.skeptics).toHaveLength(1);
+	expect(fake.skeptics[0]).toContain('"votes":"2/3"');
+	expect(consensus[0].valid).toBe(true);
+	expect(consensus[0].verification?.reason).toContain('2 of 3');
+	expect([singleton.valid, singleton.dropStage]).toEqual([false, 'evidence']);
+});
+
+test('a consensus claim falls when the skeptic quotes head lines that guard it', async () => {
+	const reports = [candidate('a1', 10), candidate('b1', 10)];
+	const quote = 'if (issue.values.length === 1)\n  return issue.values[0];';
+
+	const fake = harness([[reports[0]], [reports[1]]], [{ id: 'a1', verdict: 'drop', reason: 'guarded', quote }]);
+
+	await runEnsemble(2, inventory, fake.calls);
+
+	expect(reports[0].valid).toBe(false);
+});
+
+test('the skeptic is skipped when no pass raised a candidate or every claim reproduced', async () => {
+	const empty = harness([[], [], []]);
+
+	await runEnsemble(3, inventory, empty.calls);
+	expect(empty.skeptics).toEqual([]);
+
+	const proven = harness([[candidate('a1', 10)], [candidate('b1', 10)]], [], { a1: REPRO }, ['a1']);
+
+	await runEnsemble(2, inventory, proven.calls);
+	expect(proven.repros).toEqual(['a1']);
+	expect(proven.skeptics).toEqual([]);
+});
+
+test('a claim reruns the repro of a later report when its lead gave none', async () => {
+	const fake = harness([[candidate('a1', 10)], [candidate('b1', 10)]], [], { b1: REPRO });
+
+	await runEnsemble(2, inventory, fake.calls);
+
+	expect(fake.repros).toEqual(['a1']);
+});
+
+test('a skeptic that fails keeps every candidate and the review goes on', async () => {
+	const lone = candidate('a1', 10);
+	const fake = harness([[lone], []], new Error('timed out'));
+
+	await runEnsemble(2, inventory, fake.calls);
+
+	expect(lone.valid).toBe(true);
+	expect(fake.logs.at(-1)).toContain('Native skeptic failed');
+});
+
+test('a failed pass is logged and the others carry the review; only all failing fails it', async () => {
+	const lone = candidate('b1', 10);
+	const fake = harness([new Error('rate limited'), [lone], []]);
+
+	await runEnsemble(3, inventory, fake.calls);
+
+	expect(fake.logs[0]).toBe('Native pass 1 of 3 failed: rate limited');
+	expect(fake.skeptics[0]).toContain('"votes":"1/2"');
+
+	const broken = harness([new Error('first'), new Error('second')]);
+
+	await expect(runEnsemble(2, inventory, broken.calls)).rejects.toThrow('first');
+});

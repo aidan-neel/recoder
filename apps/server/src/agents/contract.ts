@@ -91,6 +91,8 @@ export interface NativeReviewCall {
 	diff: string;
 	signal: AbortSignal;
 	outputLimit?: number;
+	/** The token stage the call is metered under: a review pass, or the skeptic that checks merged passes. Default reviewer. */
+	stage?: 'reviewer' | 'verifier';
 	/** Give shell commands a writable scratch snapshot for time-bounded offline tests. */
 	execution?: boolean;
 	/** When the review must be over (`Date.now` time): an adapter that retries a provider's transient failure stops by then. */

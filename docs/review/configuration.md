@@ -38,6 +38,18 @@ or a container without Bubblewrap.
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
 
+**RECODER_NATIVE_SAMPLES**: How many independent passes a whole-PR native review
+(`compact` or `full`) runs. `1` by default; a whole number from 1 to 3. With 2 or 3:
+
+- The passes run at once, each in its own sandbox, and each costs one model call.
+- Candidates that two passes raise in one file within 10 lines, with claims that share at least half their terms, merge into one candidate. Its votes count the passes that raised it. Two reports from one pass never merge.
+- At most one functional repro runs per merged candidate, up to 3 per pass.
+- One more call on the same model checks the merged bugs no repro proved. This skeptic can only refute or merge. It may drop a single-vote bug that is not real on the head. It can drop a bug that 2 or more passes raised only by quoting head lines that the server then finds in the file. It may fold a restatement of one root cause into another.
+- A review with no unproven bug makes no skeptic call. A skeptic that fails keeps every candidate.
+- A pass that fails is logged, and the review goes on with the others.
+
+Benchmark ledgers record the passes under stage `reviewer` and the skeptic under `verifier`.
+
 **RECODER_OPENCODE_NATIVE_TIMEOUT_MS**: Hard deadline in milliseconds for one OpenCode
 native review call, every turn included. Default 300000. A whole number from 10000 to
 3600000; any other value fails the review with the reason. It never runs past the
