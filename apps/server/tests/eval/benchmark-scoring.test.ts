@@ -167,6 +167,27 @@ test('a rescore starts no review and asks the judge nothing again about findings
 	expect(requests.every((request) => request.startsWith('GET '))).toBe(true);
 });
 
+test.each([
+	['a transient failure the judge already retried', new LlmError(503, 'Fixture overloaded'), 1],
+	['a judge timeout', new LlmError(0, 'Model request timed out after 300s'), 2]
+])('%s is asked of the judge %i time(s) before the run is left unscored', async (_name, failure, asked) => {
+	let judged = 0;
+
+	const judge: Judge = {
+		chat: async () => {
+			judged++;
+
+			throw failure;
+		},
+		model: { model: `judge-${crypto.randomUUID()}`, provider: 'test', effort: null }
+	};
+
+	const scored = await scoreRun(judge, { id: 'pr-1', defects: [defect] }, { ...run }, 'http://server', {}, []);
+
+	expect(scored.score).toBeNull();
+	expect(judged).toBe(asked);
+});
+
 /**
  * Scores a run from its saved pool with a judge that always gives `verdict`,
  * refusing any server call, and the PR the report would print it under.

@@ -1,4 +1,5 @@
 import { chatCompletion } from '../models/llm';
+import { isTransientLlmError } from '../models/llm/errors';
 import { withRetries } from '../models/llm/retry';
 import { opencode } from '../agents/opencode/opencode';
 import { BenchmarkSpend, withBenchmarkJudge } from '../agents/benchmark-spend';
@@ -135,7 +136,8 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
  * judged the same findings against the same defects, so a rerun that finds
  * the same things costs no judge call. A judge call that fails, mostly on its
  * time limit, is made once more: a resume reviews an unjudged run again, which
- * costs far more than a second judge call.
+ * costs far more than a second judge call. A transient failure is not: the
+ * judge's own retries already waited it out.
  */
 async function cachedJudgement(
 	judge: Judge,
@@ -147,7 +149,11 @@ async function cachedJudgement(
 
 	if (cached) return cached;
 
-	const score = await judgePr(judge.chat, defects, findings).catch(() => judgePr(judge.chat, defects, findings));
+	const score = await judgePr(judge.chat, defects, findings).catch((error: unknown) => {
+		if (isTransientLlmError(error)) throw error;
+
+		return judgePr(judge.chat, defects, findings);
+	});
 
 	writeCache('benchmark-judge', key, score);
 
