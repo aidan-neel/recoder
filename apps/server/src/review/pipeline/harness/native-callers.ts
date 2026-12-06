@@ -1,5 +1,6 @@
 import { buildChangeModel } from '../change-model/change-model.js';
 import { languageFor } from '../change-model/languages.js';
+import { escapeRegExp } from '../change-model/reference-kinds.js';
 import { readTracked } from '../change-model/repo.js';
 import { isTestPath, testStem } from '../change-model/test-files.js';
 import type { ChangedSymbol, ChangeModel, SymbolReference } from '../change-model/types.js';
@@ -57,8 +58,13 @@ const CONTAINERS = new Set<ChangedSymbol['kind']>(['class', 'interface', 'type',
  * old contract; exported before private.
  */
 function symbolOrder(symbols: ChangedSymbol[]): ChangedSymbol[] {
-	const rank = (symbol: ChangedSymbol) =>
-		(CONTAINERS.has(symbol.kind) ? 4 : 0) + (symbol.change === 'added' ? 2 : 0) + (symbol.exported ? 0 : 1);
+	const rank = (symbol: ChangedSymbol) => {
+		const container = CONTAINERS.has(symbol.kind) ? 4 : 0;
+		const added = symbol.change === 'added' ? 2 : 0;
+		const local = symbol.exported ? 0 : 1;
+
+		return container + added + local;
+	};
 
 	return symbols
 		.map((symbol, index) => ({ symbol, index }))
@@ -67,8 +73,8 @@ function symbolOrder(symbols: ChangedSymbol[]): ChangedSymbol[] {
 }
 
 /** Uses at the head that this diff did not write, so the reviewer sees code that still expects the old contract. */
-function outside(refs: SymbolReference[] | undefined, kind: SymbolReference['kind']): SymbolReference[] {
-	return (refs ?? []).filter((ref) => ref.kind === kind && !ref.inDiff);
+function outside(refs: SymbolReference[], kind: SymbolReference['kind']): SymbolReference[] {
+	return refs.filter((ref) => ref.kind === kind && !ref.inDiff);
 }
 
 /** Call sites outside tests: the model's picked callers, else any call reference in a file that names the module. */
@@ -109,8 +115,6 @@ function testLeads(symbol: ChangedSymbol): Lead[] {
 		findName: symbol.name
 	}));
 }
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const wordIn = (word: string, text: string) => new RegExp(`(?<![\\w$])${escapeRegExp(word)}(?![\\w$])`).test(text);
 
@@ -229,9 +233,11 @@ export async function callerAppendix(
 		bytes += size;
 	}
 
-	const blocks = symbols.flatMap((symbol, index) =>
-		picked[index].length ? [[heading(symbol), ...picked[index].map(({ text }) => text)].join('\n\n')] : []
-	);
+	const blocks = symbols.flatMap((symbol, index) => {
+		const texts = picked[index].map(({ text }) => text);
+
+		return texts.length ? [[heading(symbol), ...texts].join('\n\n')] : [];
+	});
 
 	const all = picked.flat();
 
