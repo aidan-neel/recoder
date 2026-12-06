@@ -1,7 +1,13 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { opencode, type OpenCodeAgent } from '../../../src/agents/opencode/opencode';
 import { chatCompletion } from '../../../src/models/llm';
-import { isProviderThrottle, isTransientLlmError, LlmError, UsageLimitError } from '../../../src/models/llm/errors';
+import {
+	isProviderThrottle,
+	isTransientLlmError,
+	LlmError,
+	TimedOutError,
+	UsageLimitError
+} from '../../../src/models/llm/errors';
 import { useFakeOpenCodeV2 } from '../../helpers/fake-opencode-v2';
 import { ask, calls, type Call } from '../../helpers/opencode-chat';
 import { useRetryWaits } from '../../helpers/retry-waits';
@@ -101,11 +107,36 @@ describe('Recoder retries what OpenCode 2 stopped retrying', () => {
 		const controller = new AbortController();
 		const call = chatThrough(target, 'slow', controller.signal).catch((error: unknown) => error);
 
-		for (let i = 0; i < 100 && !prompts(await calls(target)); i++) await Bun.sleep(10);
+		while (!prompts(await calls(target))) await Bun.sleep(10);
 		controller.abort();
 
 		expect(await call).toMatchObject({ message: 'Model request cancelled' });
 		expect(waits()).toEqual([]);
 		expect(prompts(await calls(target))).toBe(1);
+	});
+
+	test('a prompt that outlives its own time limit fails as a timeout, which Recoder never retries', async () => {
+		const target = await start();
+
+		const run = await target.openRun({
+			model: 'openai/m',
+			system: 'Review',
+			tools: [],
+			onEvent: () => {},
+			signal: new AbortController().signal,
+			runTool: async () => ({ text: '', isError: false })
+		});
+
+		try {
+			const error = await run.prompt('slow', { tools: false, timeoutMs: 50 }).then(
+				(reply) => reply.error,
+				(cause: unknown) => cause
+			);
+
+			expect(error).toBeInstanceOf(TimedOutError);
+			expect(isTransientLlmError(error)).toBe(false);
+		} finally {
+			await run.close();
+		}
 	});
 });

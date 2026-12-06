@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ImageUpload } from '@recoder/shared';
-import type { LlmError } from '../../../models/llm/errors';
+import { type LlmError, timedOutError } from '../../../models/llm/errors';
 import { imageDataUrl } from '../../../models/llm/message-images';
 import type { SessionHandlers } from '../opencode-events';
 import { OpenCodeError } from '../opencode-error';
@@ -382,7 +382,8 @@ export class V2Api implements OpenCodeApi {
 	/**
 	 * Waits for the session to go idle and reads what the run left. The wait route blocks until then; polling the
 	 * messages covers a server that answers it early or not at all. A server that stops ends the prompt at once: the
-	 * run it held stopped with it, and a new server would never finish it.
+	 * run it held stopped with it, and a new server would never finish it. Running out of `timeoutMs` is a timeout,
+	 * never retried: a model too slow for one prompt would be as slow on the next.
 	 */
 	private async answer(request: Prompt, userId: string, serving: () => boolean): Promise<Reply> {
 		const { session, signal, timeoutMs } = request;
@@ -395,7 +396,8 @@ export class V2Api implements OpenCodeApi {
 				signal
 			})
 			.catch((error: unknown) => {
-				if (signal.aborted || !serving() || (error instanceof OpenCodeError && error.status === 504)) throw error;
+				if (signal.aborted || !serving()) throw error;
+				if (error instanceof OpenCodeError && error.status === 504) throw timedOutError(timeoutMs);
 			});
 
 		for (;;) {
@@ -404,8 +406,7 @@ export class V2Api implements OpenCodeApi {
 			const reply = settled(await this.newest(session), userId);
 
 			if (reply) return reply;
-			if (deadline.aborted)
-				throw signal.aborted ? signal.reason : new OpenCodeError('OpenCode took too long to answer.', 504);
+			if (deadline.aborted) throw signal.aborted ? signal.reason : timedOutError(timeoutMs);
 
 			await sleep(POLL_MS, deadline).catch(() => {});
 		}

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LlmError, cancelledError, isSpentPlan } from '../../../models/llm/errors';
+import { LlmError, cancelledError, isSpentPlan, timedOutError } from '../../../models/llm/errors';
 import { imageDataUrl } from '../../../models/llm/message-images';
 import { sleep } from '../../../models/llm/retry';
 import type { SessionHandlers } from '../opencode-events';
@@ -270,36 +270,43 @@ export class V1Api implements OpenCodeApi {
 	/**
 	 * OpenCode answers a JSON schema by calling its `StructuredOutput` tool, so
 	 * that one tool stays on when a schema is sent; every other tool is off but
-	 * the ones named.
+	 * the ones named. Running out of `timeoutMs` is a timeout, never retried: a model too slow for one prompt would be
+	 * as slow on the next.
 	 */
 	private async send(request: Prompt, signal: AbortSignal): Promise<Reply> {
 		const { schema, variant, system } = request;
 
-		const raw = await this.server.request(this.sessionPath(request.directory, request.session, '/message'), {
-			method: 'POST',
-			body: {
-				model: splitModel(request.model),
-				...(system ? { system } : {}),
-				...(variant ? { variant } : {}),
-				tools: {
-					'*': false,
-					...Object.fromEntries(request.tools.map((name) => [name, true])),
-					...(schema ? { StructuredOutput: true } : {})
+		const raw = await this.server
+			.request(this.sessionPath(request.directory, request.session, '/message'), {
+				method: 'POST',
+				body: {
+					model: splitModel(request.model),
+					...(system ? { system } : {}),
+					...(variant ? { variant } : {}),
+					tools: {
+						'*': false,
+						...Object.fromEntries(request.tools.map((name) => [name, true])),
+						...(schema ? { StructuredOutput: true } : {})
+					},
+					...(schema ? { format: { type: 'json_schema', schema } } : {}),
+					parts: [
+						{ type: 'text', text: request.text },
+						...request.images.map((image) => ({
+							type: 'file',
+							mime: image.type,
+							filename: image.name,
+							url: imageDataUrl(image)
+						}))
+					]
 				},
-				...(schema ? { format: { type: 'json_schema', schema } } : {}),
-				parts: [
-					{ type: 'text', text: request.text },
-					...request.images.map((image) => ({
-						type: 'file',
-						mime: image.type,
-						filename: image.name,
-						url: imageDataUrl(image)
-					}))
-				]
-			},
-			timeoutMs: request.timeoutMs,
-			signal
-		});
+				timeoutMs: request.timeoutMs,
+				signal
+			})
+			.catch((error: unknown) => {
+				if (signal.aborted || !(error instanceof OpenCodeError && error.status === 504)) throw error;
+
+				throw timedOutError(request.timeoutMs);
+			});
 
 		const { info, parts } = replySchema.parse(raw);
 
