@@ -108,7 +108,7 @@ metadata:
 spec:
   ingressClassName: traefik
   rules:
-    - host: central.recoder.dev
+    - host: api.recoder.dev
       http:
         paths:
           - path: /
