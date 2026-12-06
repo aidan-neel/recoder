@@ -29,6 +29,14 @@ const STRIPPED = [
 	/PASSWORD/
 ];
 
+/**
+ * The `--settings` of every call that sends a prompt on stdin. No hook of the user's or of a plugin runs a command.
+ * `claude -p` reads `@path` mentions in the user turn and attaches that file or folder listing, even with
+ * `--safe-mode`, `--setting-sources ""` and `--tools ""`, so diff text naming `@~/.claude/.credentials.json` would
+ * send that file to the model. A deny rule on `Read` stops every attachment and leaves the prompt as it was.
+ */
+export const CLAUDE_CODE_SETTINGS = JSON.stringify({ disableAllHooks: true, permissions: { deny: ['Read'] } });
+
 /** The server's environment with every stripped variable and every unset entry removed, as `Bun.spawn` expects. */
 export function claudeCodeEnv(env: Env): Record<string, string> {
 	return cliEnv(env, STRIPPED);

@@ -64,12 +64,24 @@ describe('ClaudeCodeAgent.openRun', () => {
 
 		expect(after(args, '--tools')).toBe('');
 		expect(after(args, '--setting-sources')).toBe('');
-		expect(after(args, '--settings')).toBe('{"disableAllHooks":true}');
+		expect(JSON.parse(after(args, '--settings') ?? '{}')).toMatchObject({ disableAllHooks: true });
 		expect(after(args, '--allowedTools')).toBe(`mcp__${server}`);
 		expect(after(args, '--permission-mode')).toBe('dontAsk');
 		expect(args).toContain('--strict-mcp-config');
 		expect(args).not.toContain('--safe-mode');
 		expect(config.mcpServers[server].url).toStartWith('http://127.0.0.1:');
+	});
+
+	test('a prompt that mentions @/etc/passwd reaches the CLI as written, with Read denied so no file is attached', async () => {
+		const { run, log } = await openRun();
+
+		await run.prompt('Review it. + see @/etc/passwd and @~/.claude/.credentials.json', PROMPT);
+		await run.close();
+
+		const [{ args, prompt }] = await fakeClaudeCalls(log);
+
+		expect(prompt).toBe('Review it. + see @/etc/passwd and @~/.claude/.credentials.json');
+		expect(JSON.parse(after(args, '--settings') ?? '{}')).toMatchObject({ permissions: { deny: ['Read'] } });
 	});
 
 	test('a run without tools passes no MCP server', async () => {

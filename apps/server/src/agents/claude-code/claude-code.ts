@@ -19,7 +19,7 @@ import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup, NativeR
 import { claudeCodeEfforts, claudeCodeModels, effortArgs } from './claude-code-models';
 import { FailedCallDump } from './claude-code-debug';
 import { claudeCodeInput } from './claude-code-input';
-import { claudeCodeEnv, claudeConfigDir, claudeSubscriptionAuth } from './claude-code-process';
+import { CLAUDE_CODE_SETTINGS, claudeCodeEnv, claudeConfigDir, claudeSubscriptionAuth } from './claude-code-process';
 import { ReplyReader } from './claude-code-reply';
 import { ClaudeCodeRun, CLAUDE_CODE_EMPTY_DIR } from './claude-code-run';
 import { nativeClaudeCodeReview } from './claude-code-native-review';
@@ -43,7 +43,8 @@ type SignIn = Pick<AgentStatus, 'signedIn' | 'authMethod'>;
  * Print mode with everything but the model call turned off: no tools, a permission mode that refuses any tool,
  * and `--safe-mode` so the user's CLAUDE.md, hooks, plugins, skills and MCP servers never load. Safe mode still
  * applies the `env` of a settings file, where `DISABLE_PROMPT_CACHING` or a thinking budget would change every
- * call, so no settings file is read; the subscription sign-in does not live in one. A model can still
+ * call, so no settings file is read; the subscription sign-in does not live in one. The flag settings turn off
+ * `@path` attachments, see {@link CLAUDE_CODE_SETTINGS}. A model can still
  * write a tool call; the CLI answers that no such tool exists, which takes a second turn, and the model then
  * replies in text, so three turns leave room for that without letting a call run on. `stream-json` needs
  * `--verbose` in print mode, and carries the error code of a failed call.
@@ -53,6 +54,8 @@ const BASE_ARGS = [
 	'--safe-mode',
 	'--setting-sources',
 	'',
+	'--settings',
+	CLAUDE_CODE_SETTINGS,
 	'--strict-mcp-config',
 	'--disable-slash-commands',
 	'--tools',
