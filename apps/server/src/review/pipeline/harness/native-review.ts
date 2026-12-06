@@ -9,7 +9,8 @@ import { LENSES } from '../lenses/lenses.js';
 import { publishHeldBack } from '../consolidate.js';
 import { parseReviewerOutput, salvageReviewerOutput } from '../reviewer.js';
 import type { ReviewUnit } from '../units.js';
-import { assignCoverage } from './assignments.js';
+import { canLaunchInvestigation } from '../agent-loop/budget.js';
+import { assignCoverage, recordFor, updateAssignment } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
@@ -126,6 +127,12 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		verifying = true;
 	};
 
+	const failPass = (unit: ReviewUnit) => {
+		if (signal.aborted) return;
+		updateAssignment(run.assignments, unit.id, { status: 'error', completedAt: new Date().toISOString() });
+		events?.onAssignment?.(recordFor(run.assignments, unit.id));
+	};
+
 	const spendCall = async () => {
 		await reviewPausePoint(signal);
 		run.budget.spend();
@@ -149,7 +156,10 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 					return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
 				}
-			);
+			).catch((error: unknown) => {
+				failPass(units[index]);
+				throw error;
+			});
 
 			const start = run.candidates.length;
 
@@ -209,7 +219,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			}
 		},
 		async skeptic(skepticPrompt) {
-			if (!run.budget.canSpend(1, { consumeReserve: true })) throw new Error('Native review ran out of model calls.');
+			if (!canLaunchInvestigation(run.deadlineAt, run.budget))
+				throw new Error('Native review has no time or model calls left for the skeptic.');
 			await spendCall();
 			enterVerify();
 

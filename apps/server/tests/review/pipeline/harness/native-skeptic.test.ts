@@ -52,6 +52,20 @@ test('a consensus drop needs a quote of at least a few words found in the head f
 	expect([short.candidate.valid, elsewhere.candidate.valid, quoted.candidate.valid]).toEqual([true, true, false]);
 });
 
+test("quoting the consensus claim's own flagged line back does not refute it", async () => {
+	const flagged = voted('c1', 2);
+
+	flagged.candidate.line = 2;
+
+	await applySkeptic(
+		[flagged],
+		[{ id: 'c1', verdict: 'drop', reason: 'guarded', quote: 'if (x < 0) return 0;' }],
+		readHead
+	);
+
+	expect(flagged.candidate.valid).toBe(true);
+});
+
 test('a duplicate folds the claim with fewer votes into the other, whichever side the skeptic named', async () => {
 	const single = voted('c1', 1);
 	const consensus = voted('c2', 3);

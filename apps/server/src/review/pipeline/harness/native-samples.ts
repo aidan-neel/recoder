@@ -123,7 +123,7 @@ async function settlePasses(count: number, calls: EnsembleCalls): Promise<Sample
 		}
 
 		calls.signal.throwIfAborted();
-		calls.log(`Native pass ${index + 1} of ${count} failed: ${errorText(result.reason)}`);
+		if (count > 1) calls.log(`Native pass ${index + 1} of ${count} failed: ${errorText(result.reason)}`);
 	}
 
 	const failure = settled.find((result) => result.status === 'rejected');

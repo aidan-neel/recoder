@@ -79,7 +79,7 @@ function harness(
 
 			return verdicts;
 		},
-		readHead: async () => 'if (issue.values.length === 1) return issue.values[0];'
+		readHead: async () => 'if (issue.values.length === 1)\n\treturn issue.values[0];'
 	};
 
 	return seen;

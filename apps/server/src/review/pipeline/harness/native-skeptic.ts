@@ -71,10 +71,15 @@ function flat(text: string): string {
 	return text.replace(/\s+/g, ' ').trim();
 }
 
-/** Whether `quote` is at least `MIN_QUOTE` characters and appears in the head copy of `file`. */
-async function quotedOnHead(
+/**
+ * Whether `quote` refutes `candidate` from the head: it appears in the head copy of `file`, and one of its lines of at
+ * least `MIN_QUOTE` characters is a whole head line outside the lines the candidate cites, so quoting the flagged code
+ * back proves nothing.
+ */
+async function refutingQuote(
 	quote: string | undefined,
 	file: string | null,
+	candidate: CandidateFinding,
 	readHead: (file: string) => Promise<string | null>
 ): Promise<boolean> {
 	const wanted = flat(quote ?? '');
@@ -83,7 +88,19 @@ async function quotedOnHead(
 
 	const text = await readHead(file);
 
-	return text !== null && flat(text).includes(wanted);
+	if (text === null || !flat(text).includes(wanted)) return false;
+
+	const lines = new Set(
+		(quote ?? '')
+			.split('\n')
+			.map(flat)
+			.filter((line) => line.length >= MIN_QUOTE)
+	);
+
+	const first = file === candidate.file ? (candidate.line ?? 0) : 0;
+	const last = file === candidate.file ? (candidate.endLine ?? first) : -1;
+
+	return text.split('\n').some((line, index) => lines.has(flat(line)) && (index + 1 < first || index + 1 > last));
 }
 
 function label({ candidate, votes }: VotedCandidate): string {
@@ -92,7 +109,7 @@ function label({ candidate, votes }: VotedCandidate): string {
 
 /**
  * Applies the skeptic's verdicts to `candidates`, refute-only. A verdict on an id it was not asked about is set aside.
- * A drop removes a single-vote candidate; a candidate more passes raised falls only to a quote found on the head.
+ * A drop removes a single-vote candidate; a candidate more passes raised falls only to head lines it does not cite.
  * A duplicate folds the candidate with fewer votes into the other, so one root cause stays one finding. Returns a log
  * line for each candidate's fate.
  */
@@ -113,7 +130,7 @@ export async function applySkeptic(
 
 		const file = sanitizeRepoPath(verdict.quoteFile ?? item.candidate.file);
 
-		if (item.votes >= 2 && !(await quotedOnHead(verdict.quote, file, readHead))) {
+		if (item.votes >= 2 && !(await refutingQuote(verdict.quote, file, item.candidate, readHead))) {
 			log.push(`refused a drop of ${label(item)}: no head quote refutes a consensus claim`);
 			continue;
 		}
