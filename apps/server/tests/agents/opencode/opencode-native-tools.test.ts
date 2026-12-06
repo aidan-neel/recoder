@@ -133,6 +133,10 @@ describe('native review limits', () => {
 		expect(limits).toEqual({ deadlineMs: 600_000, toolBudget: 40, softMs: 420_000 });
 	});
 
+	test('shorten the deadline and the soft stop to the time the review has left', () => {
+		expect(nativeReviewLimits({}, 100_000)).toEqual({ deadlineMs: 100_000, toolBudget: 24, softMs: 70_000 });
+	});
+
 	test.each(['abc', '5', '1.5'])('reject a deadline of %p and name the variable to fix', (value) => {
 		expect(() => nativeReviewLimits({ RECODER_OPENCODE_NATIVE_TIMEOUT_MS: value })).toThrow(
 			/^RECODER_OPENCODE_NATIVE_TIMEOUT_MS is not valid/

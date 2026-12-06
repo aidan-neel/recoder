@@ -40,7 +40,8 @@ or a container without Bubblewrap.
 
 **RECODER_OPENCODE_NATIVE_TIMEOUT_MS**: Hard deadline in milliseconds for one OpenCode
 native review call, every turn included. Default 300000. A whole number from 10000 to
-3600000; any other value fails the review with the reason. After 70% of it, the model
+3600000; any other value fails the review with the reason. It never runs past the
+review's own deadline. After 70% of it, the model
 stops exploring and gets one turn without tools to send its findings from what it read.
 Read by `nativeReviewLimits` in `apps/server/src/agents/opencode/opencode-native-tools.ts`.
 

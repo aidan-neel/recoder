@@ -18,7 +18,7 @@ export async function nativeOpenCodeReview<T>(
 	redact: string[] = [],
 	selfHosted = false
 ): Promise<T> {
-	const limits = nativeReviewLimits(env);
+	const limits = nativeReviewLimits(env, (call.deadlineAt ?? Infinity) - Date.now());
 	const allowExec = call.execution === true && env.RECODER_EXEC !== 'off';
 	const sandbox = await openNativeCommandSession({ ...call, execution: allowExec });
 	const catalog = nativeReviewTools(allowExec);

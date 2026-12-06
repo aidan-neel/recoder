@@ -39,7 +39,8 @@ const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
  * Runs the review prompt with tools until the model answers or a soft budget ends exploring: the tool budget, or
  * `limits.softMs` on the clock. Then one turn without tools asks for the result from what the model already read,
  * in the time left before the hard deadline, so a model that would explore forever still answers. The reply
- * carries the tokens of both turns, and a failure says what the review spent on tools.
+ * carries the tokens of both turns, and a failure says what the review spent on tools. An answer that lands as
+ * exploring is stopped is kept, with no wrap-up turn.
  */
 export async function reviewTurns(
 	agent: AgentRun,
@@ -64,6 +65,9 @@ export async function reviewTurns(
 		await agent.abort();
 
 		const cut = await exploring;
+
+		if (!cut.error) return withToolSummary(cut, loop);
+
 		const timeoutMs = Math.max(1, limits.deadlineMs - (now() - started));
 		const reply = await agent.prompt(wrapUp(first), { tools: false, timeoutMs });
 

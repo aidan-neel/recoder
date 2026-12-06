@@ -28,7 +28,14 @@ const limitsSchema = z.object({
 	RECODER_OPENCODE_NATIVE_TOOL_BUDGET: whole(1, 500, 24)
 });
 
-export function nativeReviewLimits(env: Record<string, string | undefined>): NativeReviewLimits {
+/**
+ * The limits `env` sets, with the deadline cut to `remainingMs` when the review itself ends sooner, so the wrap-up
+ * turn still runs before the review is stopped.
+ */
+export function nativeReviewLimits(
+	env: Record<string, string | undefined>,
+	remainingMs = Infinity
+): NativeReviewLimits {
 	const parsed = limitsSchema.safeParse(env);
 
 	if (!parsed.success) {
@@ -39,8 +46,10 @@ export function nativeReviewLimits(env: Record<string, string | undefined>): Nat
 		);
 	}
 
-	const { RECODER_OPENCODE_NATIVE_TIMEOUT_MS: deadlineMs, RECODER_OPENCODE_NATIVE_TOOL_BUDGET: toolBudget } =
+	const { RECODER_OPENCODE_NATIVE_TIMEOUT_MS: timeoutMs, RECODER_OPENCODE_NATIVE_TOOL_BUDGET: toolBudget } =
 		parsed.data;
+
+	const deadlineMs = Math.max(1, Math.min(timeoutMs, remainingMs));
 
 	return { deadlineMs, toolBudget, softMs: Math.round(deadlineMs * SOFT_SHARE) };
 }
@@ -58,7 +67,7 @@ interface NativeToolLoopOptions {
 	run(command: string): Promise<{ stdout: string; stderr: string; code: number }>;
 	/** Hears each trace line, already redacted. */
 	log(line: string): void;
-	/** Values no trace line may show, such as the endpoint's API key. */
+	/** Values no trace line may show, such as a vLLM endpoint's API key. */
 	secrets: string[];
 	now(): number;
 }

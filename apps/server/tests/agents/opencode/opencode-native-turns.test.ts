@@ -65,15 +65,6 @@ function toolLoop(budget: number, lines: string[] = []) {
 }
 
 describe('native review turns', () => {
-	test('a model that answers while exploring gets no wrap-up turn', async () => {
-		const loop = toolLoop(3);
-		const { agent, prompts } = fakeAgent(loop, async () => ({ text: FINDINGS }));
-		const reply = await reviewTurns(agent, 'Review the change.', loop, LIMITS, () => 0);
-
-		expect(JSON.parse(reply.text)).toEqual(JSON.parse(FINDINGS));
-		expect(prompts).toHaveLength(1);
-	});
-
 	test('a model that keeps calling tools past the budget answers in one turn without tools', async () => {
 		const lines: string[] = [];
 		const loop = toolLoop(3, lines);
@@ -115,6 +106,26 @@ describe('native review turns', () => {
 		expect(JSON.parse(reply.text)).toEqual(JSON.parse(FINDINGS));
 		expect(prompts[1]!.options).toEqual({ tools: false, timeoutMs: LIMITS.deadlineMs - LIMITS.softMs });
 		expect(prompts[1]!.text).toContain('210 s of the 300 s deadline passed');
+	});
+
+	/** Answers once the budget has refused a call, so the answer lands as exploring is stopped. */
+	const answersAtTheStop: Explore = async (loop) => {
+		await loop.run('read', { path: '/head/a.ts' });
+		await loop.run('read', { path: '/head/a.ts' });
+
+		return { text: FINDINGS };
+	};
+
+	test.each([
+		['answers while exploring', (async () => ({ text: FINDINGS })) as Explore],
+		['answers as the budget stops exploring', answersAtTheStop]
+	])('a model that %s keeps its answer and gets no wrap-up turn', async (_, explore) => {
+		const loop = toolLoop(1);
+		const { agent, prompts } = fakeAgent(loop, explore);
+		const reply = await reviewTurns(agent, 'Review the change.', loop, LIMITS, () => 0);
+
+		expect(JSON.parse(reply.text)).toEqual(JSON.parse(FINDINGS));
+		expect(prompts).toHaveLength(1);
 	});
 
 	test('a wrap-up turn that runs out of time says how far the review got and why exploring stopped', async () => {
