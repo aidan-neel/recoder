@@ -9,7 +9,9 @@ import { useFakeOpenCode } from './fake-opencode';
  * provider failure of that type until interrupted), `slow` (runs until interrupted), `no-wait` (the wait route answers 503), `crash`
  * (the server exits mid-turn) and `deaf` (the server closes its port mid-turn and exits only seconds later). Like the real one it keeps its sessions on disk, under `HOME`, so a server started
  * after a crash still lists the unfinished turn. Every turn announces its step twice, as a retried provider call
- * does. `/test/calls` lists every request.
+ * does. Like the real one, a fresh server lists no plugins until its location has loaded, and its model list until
+ * then is a stale snapshot: here the first `/api/plugin` answers `[]`, and until a second one the model list holds a
+ * retired model instead of the config's vLLM provider. `/test/calls` lists every request.
  */
 const SCRIPT = `#!/usr/bin/env bun
 const [cmd] = process.argv.slice(2);
@@ -25,6 +27,7 @@ const attempts = { att_1: 0 };
 const mcp = {};
 let count = saved.count;
 let made = saved.made;
+let pluginPolls = 0;
 
 const save = () => writeFileSync(STORE, JSON.stringify({ sessions: Object.fromEntries(Object.entries(sessions).map(([id, session]) => [id, session.messages])), count, made }));
 
@@ -107,11 +110,14 @@ const server = Bun.serve({ port: 0, hostname: '127.0.0.1', idleTimeout: 0, async
 			cancel() { streams.delete(self); }
 		}), { headers: { 'content-type': 'text/event-stream' } });
 	}
+	if (path === '/api/plugin') return data(++pluginPolls > 1 ? [{ id: 'opencode.tool.input.repair', source: { type: 'builtin' }, features: { server: true }, state: { status: 'active' } }] : []);
 	// A provider (vllm) whose config key (big) differs from the provider-facing modelID it routes to, as the real OpenCode reports it.
 	if (path === '/api/model')
 		return data([
 			{ providerID: 'openai', modelID: 'm', name: 'M', status: 'active', capabilities: { tools: true }, variants: [{ id: 'high' }], limit: { context: 1000 } },
-			{ providerID: 'vllm', id: 'big', modelID: 'ornith-ai/Ornith-1.5-397B-FP8', name: 'Ornith 1.5', status: 'active', capabilities: { tools: true }, variants: [{ id: 'high' }], limit: { context: 262144 } }
+			pluginPolls > 1
+				? { providerID: 'vllm', id: 'big', modelID: 'ornith-ai/Ornith-1.5-397B-FP8', name: 'Ornith 1.5', status: 'active', capabilities: { tools: true }, variants: [{ id: 'high' }], limit: { context: 262144 } }
+				: { providerID: 'openai', modelID: 'retired', name: 'Retired', status: 'active', capabilities: { tools: true } }
 		]);
 	if (path === '/api/integration') return data([
 		{ id: 'openai', name: 'OpenAI', methods: [{ type: 'key', label: 'API key', form: [{ key: 'resourceName', type: 'string', title: 'Resource Name', placeholder: 'my-models' }] }, { type: 'env', names: ['OPENAI_API_KEY'] }, { id: 'device', type: 'oauth', label: 'ChatGPT' }], connections: [{ type: 'credential', id: 'cred_1', label: 'OAuth' }] }

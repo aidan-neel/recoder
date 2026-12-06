@@ -40,6 +40,7 @@ All in `apps/server/src/models/models.ts`. Saved settings come from `getStoredSe
 - A sync merges with `mergeServed`: new models are added; a model no longer served is dropped unless the Review, Subagent or Verifier pick names it, in which case it stays with `served: false`. A model that is not served makes `vllmTarget` fail, so `configForOrchestrator` throws a `ModelConfigError` and the review stops with that message instead of falling back to another model.
 - A failed sync (unreachable, 401, an empty list) keeps the last good list and records `error`. A server disconnected, or given a new key, while its sync was in flight is left as it is.
 - Settings lists the models from `vllmEntries()` ahead of the agents' models. A model that is not served carries `unavailable: true`.
+- Native review (whole-PR, `scoped` and `scoped-specialist`) and the benchmark judge run a vLLM model through OpenCode, which gets the server as an OpenAI-compatible provider (`withVllmProvider` in `apps/server/src/agents/opencode/opencode.ts`). A failed call names the server's host and keeps the server's own reason, with the key redacted.
 
 Effort requested:
 
@@ -98,7 +99,7 @@ The adapters are listed in `AGENTS` in `apps/server/src/agents/registry.ts`. `ag
 OpenCode (`apps/server/src/agents/opencode/`):
 
 - `OpenCodeServer` in `apps/server/src/agents/opencode/opencode-server.ts` starts one `opencode serve` on `127.0.0.1`, with an OS-assigned port and a random password. Later calls share it.
-- Models are listed live from the CLI.
+- Models are listed live from the CLI, providers from the user's `opencode.json` (a vLLM or other OpenAI-compatible endpoint) included. OpenCode 2 loads its config and plugins after it starts listening, and until then answers a partial provider list and an older model list, so each catalog read first waits until `/api/plugin` lists plugins (`settledLocation` in `api/v2-settle.ts`, at most 10 s; one request once settled, since OpenCode can unload an idle location). A timed-out or failed probe is asked again; a server that refuses the route is read at once.
 - `opencode.complete()` runs a plain call through that server. Sign-in and provider keys go through its HTTP API; Recoder never reads OpenCode's credential file.
 - `RECODER_OPENCODE_BIN` pins the binary. With no process per call it shares the endpoint ceiling.
 

@@ -53,8 +53,8 @@ async function walk(replies: [message: string, reply: unknown][], given: Partial
 		datasetChosen: (name) => void checked.push(`${name} before ${asked.at(-1)?.message}`),
 		cases: async () => [`${answers.dataset}-001`, `${answers.dataset}-002`],
 		harnesses: async (native) => ['codex', 'claude-code', ...(native ? [] : ['opencode'])].map(option),
-		models: async (harness, withLocal) =>
-			[`${harness}:m1`, `${harness}:m2`, ...(withLocal ? ['vllm:x'] : [])].map(option)
+		models: async (harness) =>
+			[`${harness}:m1`, `${harness}:m2`, ...(harness === 'opencode' ? ['vllm:x'] : [])].map(option)
 	};
 
 	const start: Step = {

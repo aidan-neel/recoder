@@ -1,7 +1,4 @@
 import { findingKind } from '@recoder/shared';
-import { opencode } from '../../../agents/opencode/opencode.js';
-import type { NativeReviewCall } from '../../../agents/contract.js';
-import { agentById } from '../../../agents/registry.js';
 import { env } from '../../../env.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import { configForOrchestrator } from '../../../models/models.js';
@@ -16,6 +13,7 @@ import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
+import { nativeReviewer } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { nativeRepros, verifyNativeRepro } from './native-verification.js';
@@ -46,11 +44,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const config = configForOrchestrator();
 	const revision = input.revision;
 	const signal = run.controller.signal;
-	const agent = config.vllm ? opencode : agentById(config.provider);
-
-	const review = config.vllm
-		? <T>(call: NativeReviewCall, parse: (text: string) => T) => opencode.nativeVllmReview(config, call, parse)
-		: agent?.nativeReview?.bind(agent);
+	const { agent, review } = nativeReviewer(config);
 
 	if (!review) {
 		const reason = agent

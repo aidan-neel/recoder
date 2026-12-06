@@ -28,6 +28,13 @@ test('lists the connected models with the efforts their variants offer', async (
 	);
 });
 
+test("a fresh server's models are read only once its location has settled, so config providers are listed", async () => {
+	const models = (await (await start()).models()).map((entry) => entry.id);
+
+	expect(models).toContain('opencode:vllm/big');
+	expect(models).not.toContain('opencode:openai/retired');
+});
+
 test('shows a sign-in as connected, and a key method with its form fields', async () => {
 	const target = await start();
 	const providers = await target.providers();

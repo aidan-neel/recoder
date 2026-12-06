@@ -168,7 +168,7 @@ bun run recoder bench run --dataset real-pr-curated --only case-001 \
 ```
 
 In interactive benchmark setup, select **OpenCode** and then choose the model. Existing
-`vllm:<server>/<model>` IDs from Settings → Agent also route through OpenCode.
+`vllm:<server>/<model>` IDs from Settings → Agent also route through OpenCode, as the reviewer, Specialist or judge in every mode.
 To use an independent judge, pass its model ID instead. The reviewer can inspect the
 full diff and run functional checks through the isolated shell tool. Add `--network`
 for date-filtered dependency mirrors or `--no-exec` for read-only review. Endpoint keys

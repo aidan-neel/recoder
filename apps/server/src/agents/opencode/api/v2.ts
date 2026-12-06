@@ -27,6 +27,7 @@ import {
 	signInMethods,
 	type Integration
 } from './v2-catalog';
+import { settledLocation } from './v2-settle';
 
 const CLEANUP_TIMEOUT_MS = 5_000;
 
@@ -154,6 +155,8 @@ export class V2Api implements OpenCodeApi {
 	 * the first ask, so an empty list is asked again. A server always knows some, so empty means not loaded yet.
 	 */
 	private async integrations(): Promise<Integration[]> {
+		await settledLocation(this.server);
+
 		for (let attempt = 1; ; attempt++) {
 			const list = await this.data(z.array(integrationSchema), '/api/integration');
 
@@ -164,7 +167,9 @@ export class V2Api implements OpenCodeApi {
 	}
 
 	/** Asked after the integrations, which are what a fresh server loads first. */
-	private models(): Promise<z.infer<typeof modelSchema>[]> {
+	private async models(): Promise<z.infer<typeof modelSchema>[]> {
+		await settledLocation(this.server);
+
 		return this.data(z.array(modelSchema), '/api/model');
 	}
 

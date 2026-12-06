@@ -1,5 +1,4 @@
 import type { NativeReviewCall } from '../../../agents/contract.js';
-import { agentById } from '../../../agents/registry.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import { configForOrchestrator, configForSubagent, type ModelConfig } from '../../../models/models.js';
 import { reviewPausePoint } from '../../session/review-control.js';
@@ -11,6 +10,7 @@ import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { withNativeOutputRetry } from './native-output.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
+import { nativeReviewer } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
 import { scopedUnits } from './native-scopes.js';
 import { completeReview } from './summary.js';
@@ -29,10 +29,9 @@ function stringAt(value: unknown, key: string): string | undefined {
 }
 
 function nativeCaller(run: ReviewRun, config: ModelConfig, revision: NonNullable<ReviewRun['input']['revision']>) {
-	const agent = agentById(config.provider);
+	const { review } = nativeReviewer(config);
 
-	if (!agent?.nativeReview)
-		throw new Error(`${config.model} does not support native review. ${NATIVE_REVIEW_FALLBACK}`);
+	if (!review) throw new Error(`${config.model} does not support native review. ${NATIVE_REVIEW_FALLBACK}`);
 
 	const invoke = async <T>(prompt: string, diff: string, parse: (text: string) => T): Promise<T> => {
 		const call: NativeReviewCall = {
@@ -51,7 +50,7 @@ function nativeCaller(run: ReviewRun, config: ModelConfig, revision: NonNullable
 		run.budget.spend();
 		publishBudget(run);
 
-		return agent.nativeReview!(call, parse);
+		return review(call, parse);
 	};
 
 	return <T>(prompt: string, diff: string, parse: (text: string) => T): Promise<T> =>
@@ -114,7 +113,7 @@ export async function runScopedNativeReview(run: ReviewRun, specialist: boolean)
 			nativePrompt(run, slice, lenses, {
 				compact: true,
 				focus,
-				readTools: workerConfig.provider === 'opencode',
+				readTools: nativeReviewer(workerConfig).agent?.id === 'opencode',
 				contextWindow: workerConfig.contextWindow
 			}),
 			slice.diff,

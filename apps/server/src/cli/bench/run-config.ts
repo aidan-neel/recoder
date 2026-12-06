@@ -47,7 +47,7 @@ export function checkRunModels(config: BenchConfig, statuses: readonly AgentStat
 		if (!model) continue;
 
 		if (model.startsWith('vllm:')) {
-			checkVllmModel(role, model, config.mode, statuses);
+			checkVllmModel(model, statuses);
 
 			continue;
 		}
@@ -62,11 +62,10 @@ export function checkRunModels(config: BenchConfig, statuses: readonly AgentStat
 	}
 }
 
-function checkVllmModel(role: string, model: string, mode: BenchConfig['mode'], statuses: readonly AgentStatus[]) {
+/** A vLLM model runs through OpenCode in every role and mode, so it needs OpenCode ready and its server serving it. */
+function checkVllmModel(model: string, statuses: readonly AgentStatus[]) {
 	if (!statuses.some((status) => status.id === 'opencode' && agentReady(status)))
 		throw notReadyError('Install OpenCode before using a vLLM endpoint in the benchmark.');
-	if (role !== 'Judge' && (role !== 'Reviewer' || mode !== 'native'))
-		throw usageError('A vLLM reviewer requires whole-PR native mode.');
 
 	const served = providerSwitches()
 		.onlySwitchedOn(vllmEntries())

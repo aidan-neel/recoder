@@ -20,6 +20,7 @@ import { outOfUsage } from '../../models/out-of-usage';
 import { withUsageResources } from '../../models/usage-resources';
 import type { ChatOptions } from '../../models/llm/types';
 import { vllmOutputTokens } from '../../models/vllm/vllm-models';
+import { vllmHost } from '../../models/vllm/vllm-store';
 import type {
 	AgentAdapter,
 	AgentModelSettings,
@@ -264,7 +265,7 @@ export class OpenCodeAgent implements AgentAdapter {
 			return await withUsageResources(randomUUID(), () => run(agent, `${provider}/${model}`));
 		} catch (error) {
 			// eslint-disable-next-line preserve-caught-error -- the original error can contain endpoint credentials
-			throw new Error(providerErrorText(error, [apiKey]));
+			throw new Error(`vLLM server ${vllmHost(baseUrl)}: ${providerErrorText(error, [apiKey])}`);
 		} finally {
 			agent.stop();
 		}
@@ -281,12 +282,18 @@ export class OpenCodeAgent implements AgentAdapter {
 		return nativeOpenCodeReview(this.env, 'opencode', call, (options) => this.openRun(options), parse, [], selfHosted);
 	}
 
-	nativeVllmReview<T>(target: ModelConfig, call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
-		return this.withVllmProvider(target, (agent, model) =>
-			nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), parse, [
+	/**
+	 * The reply is parsed outside {@link withVllmProvider}, which rewrites every error it sees to hide the key, so a
+	 * parse failure reaches the caller as the parser threw it and a malformed-output retry still recognizes it.
+	 */
+	async nativeVllmReview<T>(target: ModelConfig, call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		const reply = await this.withVllmProvider(target, (agent, model) =>
+			nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), String, [
 				target.apiKey
 			])
 		);
+
+		return parse(reply);
 	}
 
 	async completeVllm(
