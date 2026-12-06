@@ -97,6 +97,8 @@ export interface NativeReviewCall {
 	deadlineAt?: number;
 	/** Hears each wait before an adapter retries a provider's transient failure, so a review that waits says why. */
 	onRetry?: (wait: RetryWait) => void;
+	/** Hears the adapter's trace of the review, one line at a time: OpenCode's tool calls and why exploring stopped. */
+	onLog?: (line: string) => void;
 }
 
 /** A concurrency cap of its own: the env var that sets it, and the cap when that is unset. */

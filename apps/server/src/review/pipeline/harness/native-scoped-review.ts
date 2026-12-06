@@ -45,6 +45,7 @@ function nativeCaller(run: ReviewRun, config: ModelConfig, revision: NonNullable
 			diff,
 			signal: run.controller.signal,
 			outputLimit: 4096,
+			onLog: (line) => run.events?.onLog?.(line),
 			...nativeRetries(run)
 		};
 

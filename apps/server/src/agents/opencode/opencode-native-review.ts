@@ -5,22 +5,9 @@ import { BenchmarkSpend } from '../benchmark-spend';
 import type { AgentRun, AgentRunOptions, NativeReviewCall } from '../contract';
 import { retainReviewerPrompt } from '../reviewer-artifacts';
 import { withMcpToolCatalog } from '../tools/mcp-host';
-import { nativeReviewCommand, nativeReviewTools } from './opencode-review-tools';
-
-function addUsage(prior: TokenUsage | null, next: TokenUsage): TokenUsage {
-	if (!prior) return next;
-
-	const sum = (left: number | null, right: number | null) => (left === null || right === null ? null : left + right);
-
-	return {
-		inputTokens: sum(prior.inputTokens, next.inputTokens),
-		outputTokens: sum(prior.outputTokens, next.outputTokens),
-		totalTokens: sum(prior.totalTokens, next.totalTokens),
-		cachedInputTokens: sum(prior.cachedInputTokens, next.cachedInputTokens),
-		cacheWriteInputTokens: sum(prior.cacheWriteInputTokens, next.cacheWriteInputTokens),
-		reasoningOutputTokens: sum(prior.reasoningOutputTokens, next.reasoningOutputTokens)
-	};
-}
+import { nativeReviewLimits, NativeToolLoop } from './opencode-native-tools';
+import { addUsage, reviewTurns } from './opencode-native-turns';
+import { nativeReviewTools } from './opencode-review-tools';
 
 export async function nativeOpenCodeReview<T>(
 	env: Record<string, string | undefined>,
@@ -31,11 +18,12 @@ export async function nativeOpenCodeReview<T>(
 	redact: string[] = [],
 	selfHosted = false
 ): Promise<T> {
+	const limits = nativeReviewLimits(env);
 	const allowExec = call.execution === true && env.RECODER_EXEC !== 'off';
 	const sandbox = await openNativeCommandSession({ ...call, execution: allowExec });
 	const catalog = nativeReviewTools(allowExec);
 	const done = new AbortController();
-	let running: ReturnType<typeof sandbox.run> | undefined;
+	let loop: NativeToolLoop | undefined;
 	let usage: TokenUsage | null = null;
 
 	const meter = new BenchmarkSpend(
@@ -59,31 +47,27 @@ export async function nativeOpenCodeReview<T>(
 			async (budgetSignal) => {
 				const signal = AbortSignal.any([budgetSignal, done.signal]);
 
+				const tools = new NativeToolLoop({
+					budget: limits.toolBudget,
+					allowExec,
+					run: (command) => sandbox.run(command, signal),
+					log: (line) => call.onLog?.(line),
+					secrets: redact,
+					now: Date.now
+				});
+
+				loop = tools;
+
 				const agent = await withMcpToolCatalog(catalog, () =>
 					open({
 						model: call.model,
 						stage: 'reviewer',
 						reasoningEffort: call.reasoningEffort,
 						system: allowExec
-							? 'You are a code reviewer. Execute checks only through the provided exec tool.'
+							? 'You are a code reviewer. Use the provided read, grep and list tools to inspect the repository and /diff, and run checks only through the provided exec tool.'
 							: 'You are a code reviewer. Use the provided read, grep and list tools to inspect the repository and /diff. No shell is available.',
 						tools: catalog.map(({ name }) => name),
-						async runTool(name, args) {
-							const command = nativeReviewCommand(name, args, allowExec);
-
-							if (command === undefined) return { text: 'Invalid tool arguments.', isError: true };
-							if (running) return { text: 'Wait for the current command before starting another.', isError: true };
-
-							try {
-								running = sandbox.run(command, signal);
-
-								const { stdout, stderr, code } = await running;
-
-								return { text: `Exit ${code}\n${stdout}${stderr}`, isError: code !== 0 };
-							} finally {
-								running = undefined;
-							}
-						},
+						runTool: (name, args) => tools.run(name, args),
 						onEvent(event) {
 							if (event.type === 'usage') usage = addUsage(usage, event.usage);
 						},
@@ -92,7 +76,9 @@ export async function nativeOpenCodeReview<T>(
 				);
 
 				try {
-					const reply = await agent.prompt(call.prompt, { tools: true, timeoutMs: 300_000 });
+					const reply = await reviewTurns(agent, call.prompt, tools, limits, Date.now);
+
+					call.onLog?.(`OpenCode native review: ${tools.summary()}.`);
 
 					if ((reply.tokens?.totalTokens ?? -1) > (usage?.totalTokens ?? -1) || !usage) usage = reply.tokens ?? usage;
 					if (reply.error) throw reply.error;
@@ -114,7 +100,7 @@ export async function nativeOpenCodeReview<T>(
 		throw error;
 	} finally {
 		done.abort();
-		await running?.catch(() => {});
+		await loop?.settled();
 		await sandbox.close();
 		if (usage) metric.usage(usage);
 		await metric.flush();
