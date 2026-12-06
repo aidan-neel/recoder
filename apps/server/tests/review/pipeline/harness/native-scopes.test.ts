@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { nativeReviewTools } from '../../../../src/agents/opencode/opencode-review-tools';
 import { nativePatch, nativePrompt } from '../../../../src/review/pipeline/harness/native-prompt';
 import { nativeScopes } from '../../../../src/review/pipeline/harness/native-scopes';
 import { buildInventory } from '../../../../src/review/pipeline/inventory';
@@ -82,16 +83,25 @@ test('context-window trimming keeps trimmed preview hunks indexed while space al
 	).toBe(true);
 });
 
-test('read-tool prompts never mention shell', () => {
-	const inventory = buildInventory(file('src/a.ts', [20]) + '\n');
-	const patch = nativePatch(inventory);
+test.each([false, true])(
+	'read-tool prompts name every tool OpenCode exposes and never shell commands (execution: %s)',
+	(execution) => {
+		const inventory = buildInventory(file('src/a.ts', [20]) + '\n');
+		const patch = nativePatch(inventory);
 
-	for (const compact of [false, true]) {
-		const prompt = nativePrompt({ inventory, input: {}, dismissals: [] }, patch, [], { compact, readTools: true });
+		for (const compact of [false, true]) {
+			const prompt = nativePrompt({ inventory, input: {}, dismissals: [] }, patch, [], {
+				compact,
+				execution,
+				readTools: true
+			});
 
-		expect(prompt).not.toMatch(/\bshell\b/i);
+			expect(prompt).not.toMatch(/\bshell\b|nl -ba|\bsed\b/i);
+
+			for (const { name } of nativeReviewTools(execution)) expect(prompt).toMatch(new RegExp(`\\b${name}\\b`));
+		}
 	}
-});
+);
 
 test.each([false, true])(
 	'bounded native prompts trim repository context before direction (oversized: %s)',

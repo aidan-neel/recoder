@@ -106,13 +106,14 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			prompt: nativePrompt(run, patch, lenses, {
 				compact,
 				execution,
-				readTools: agent?.id === 'opencode' && !execution,
+				readTools: agent?.id === 'opencode',
 				contextWindow: config.contextWindow
 			}),
 			diff: patch.diff,
 			signal,
 			outputLimit: compact ? 16_384 : undefined,
 			execution,
+			onLog: (line) => events?.onLog?.(line),
 			...nativeRetries(run)
 		},
 		(text) => {

@@ -38,6 +38,18 @@ or a container without Bubblewrap.
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
 
+**RECODER_OPENCODE_NATIVE_TIMEOUT_MS**: Hard deadline in milliseconds for one OpenCode
+native review call, every turn included. Default 300000. A whole number from 10000 to
+3600000; any other value fails the review with the reason. It never runs past the
+review's own deadline. After 70% of it, the model
+stops exploring and gets one turn without tools to send its findings from what it read.
+Read by `nativeReviewLimits` in `apps/server/src/agents/opencode/opencode-native-tools.ts`.
+
+**RECODER_OPENCODE_NATIVE_TOOL_BUDGET**: Tool calls an OpenCode native review may make
+before that turn without tools. Default 24. A whole number from 1 to 500. Calls a model
+sends in one batch run one at a time, in order. Each call is logged to the review's
+events with its tool, a redacted argument summary, exit code, output size and duration.
+
 Whole-PR native reviews can run bounded functional tests in a writable snapshot by default; the head stays read-only.
 Recoder reruns a supplied functional repro against separate clean head and base snapshots before marking it reproduced.
 Commands run offline and use installed or vendored dependencies. Set `RECODER_EXEC=off` or pass `--no-exec` to skip execution.

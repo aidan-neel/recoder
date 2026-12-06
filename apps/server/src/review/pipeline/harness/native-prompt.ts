@@ -18,9 +18,13 @@ const SHELL_TOOLS =
 	'Use the native shell for targeted context: grep for callers, definitions and guards, then use nl -ba with sed for narrow numbered ranges. Do not reread a range you already have. The head is /head; the full scoped numbered patch is /diff. Use grep -nF on a hunk ID in /diff and read that range if it was not included below. %EXECUTION% Keep /notes/review.md with hypotheses checked or ruled out, locations already read, and open leads.';
 
 const READ_TOOLS =
-	'Use read, grep and list for narrow context in /head and /diff. Search for a hunk ID in /diff and read its numbered range if it was not included below. Review only: do not execute repository code.';
+	'Use the read, grep and list tools for context in /head and /diff. A read returns 120 numbered lines by default and up to 400, so read a whole function at once and each range only once. Search for a hunk ID in /diff and read its numbered range if it was not included below. Tool calls are limited: stop exploring and answer once you have enough evidence. %EXECUTION%';
 
 const OFFLINE_EXECUTION = `For a concrete suspected non-security regression, spend at most two additional shell calls on a targeted repository test or minimal failing script in /notes/work (a writable copy of /head). Execute only functional tests; do not reproduce exploits or attacks. Shell commands time out after 20 seconds; networking, downloads and installs are unavailable. Missing runtimes, dependencies and timeouts are not evidence for or against a bug. If a test demonstrates the bug, include the expected behavior and observed result in the finding body. Optionally add "repro":{"command":"self-contained functional check","expected":"intended behavior","failureOutput":"exact diagnostic printed only when the assertion fails"} to the strongest affected findings. Recoder reruns it from the root of separate clean writable base and head copies. Include any script creation in the command, call the repository code, assert the expected behavior, and never hard-code the diagnostic as the result. Drop a lead only if a test actually refutes its trigger.`;
+
+/** The execution guidance for a reviewer whose only way to run a command is the `exec` tool. */
+const execToolTerms = (text: string) =>
+	text.replace('shell calls', 'exec tool calls').replace('Shell commands', 'Exec tool commands');
 
 /** Higher-impact runtime changes before tests, documentation, and lockfiles. */
 function risk(file: InventoryFile): number {
@@ -111,16 +115,16 @@ export function nativePrompt(
 		remaining -= size;
 	}
 
+	const offline = OFFLINE_EXECUTION.replace(
+		'networking, downloads and installs are unavailable',
+		registrySocket()
+			? 'only the configured date-filtered package mirrors (npm, PyPI, crates.io, pinned Go modules) are available; install only what a targeted check needs, use npm ci --ignore-scripts for npm, and do not override the registry'
+			: 'networking, downloads and installs are unavailable'
+	);
+
 	const prefix = PREFIX.replace('%TOOLS%', readTools ? READ_TOOLS : SHELL_TOOLS).replace(
 		'%EXECUTION%',
-		execution
-			? OFFLINE_EXECUTION.replace(
-					'networking, downloads and installs are unavailable',
-					registrySocket()
-						? 'only the configured date-filtered package mirrors (npm, PyPI, crates.io, pinned Go modules) are available; install only what a targeted check needs, use npm ci --ignore-scripts for npm, and do not override the registry'
-						: 'networking, downloads and installs are unavailable'
-				)
-			: 'Do not execute repository code.'
+		execution ? (readTools ? execToolTerms(offline) : offline) : 'Do not execute repository code.'
 	);
 
 	const notes = [

@@ -7,6 +7,12 @@ const path = z
 	.refine((value) => !value.includes('\0'));
 
 const line = z.number().int().min(1).max(10_000_000);
+
+/** Lines a `read` returns without an `end`: enough for a whole function, so a small model does not page in slivers. */
+const READ_LINES = 120;
+
+/** The most lines one `read` returns; the sandbox's output cap still bounds the bytes. */
+const READ_MAX_LINES = 400;
 const read = z.object({ path, start: line.optional(), end: line.optional() });
 
 const grep = z.object({
@@ -24,7 +30,7 @@ const exec = z.object({ command: z.string().min(1).max(16_384) });
 const tools = [
 	{
 		name: 'read',
-		description: 'Read a numbered line range in a file under /head or in /diff.',
+		description: `Read a numbered line range in a file under /head or in /diff: ${READ_LINES} lines from start by default, at most ${READ_MAX_LINES}.`,
 		inputSchema: z.toJSONSchema(read)
 	},
 	{ name: 'grep', description: 'Find a literal string in /head or /diff.', inputSchema: z.toJSONSchema(grep) },
@@ -58,7 +64,7 @@ export function nativeReviewCommand(name: string, args: unknown, allowExec: bool
 		if (!input) return undefined;
 
 		const start = input.start ?? 1;
-		const end = Math.min(input.end ?? start + 29, start + 199);
+		const end = Math.min(input.end ?? start + READ_LINES - 1, start + READ_MAX_LINES - 1);
 
 		if (end < start) return undefined;
 
