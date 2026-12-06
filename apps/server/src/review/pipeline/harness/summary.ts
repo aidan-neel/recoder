@@ -45,7 +45,7 @@ function refutedCandidates(run: ReviewRun): CandidateFinding[] {
 /**
  * Counts where the run's candidates went. A candidate held back for being
  * below the reporting bar counts as dropped at `severity` however far it got,
- * so raised = dropped + unproven + verified + not run. A candidate from a
+ * so raised = dropped + unproven + verified + not run + inconclusive. A candidate from a
  * checkpoint older than drop stages counts only as raised.
  */
 export function reviewFunnel(
@@ -71,6 +71,14 @@ export function reviewFunnel(
 
 	const notRun = notRunCandidates(candidates).length;
 
+	const inconclusive = candidates.filter(
+		(candidate) =>
+			candidate.valid &&
+			!isHeldBack(candidate) &&
+			candidate.publishUnverified === true &&
+			candidate.verification?.outcome === 'inconclusive'
+	).length;
+
 	return {
 		raised: candidates.length,
 		dropped,
@@ -79,6 +87,7 @@ export function reviewFunnel(
 			(candidate) => candidate.valid && !isHeldBack(candidate) && candidate.verification?.status === 'verified'
 		).length,
 		...(notRun && { notRun }),
+		...(inconclusive && { inconclusive }),
 		shown,
 		...briefRecord(run.intent)
 	};

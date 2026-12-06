@@ -41,6 +41,8 @@ export interface ReviewFunnel {
 	verified: number;
 	/** Bugs shown unverified because no code could run in the review, before merging; absent when none were. */
 	notRun?: number;
+	/** Bugs shown unverified because the native reviewer's own repro settled nothing, before merging; absent when none were. */
+	inconclusive?: number;
 	/** Findings shown after merging. */
 	shown: number;
 	/** Every changed unit the brief read or left out; absent without a brief and on reviews older than recording it. */
