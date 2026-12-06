@@ -43,3 +43,13 @@ test('a worker that crashed without a recoder: line reports its last raw lines',
 		'review failed: two · three · four · five · six (exit 1; log: /log)'
 	);
 });
+
+test('a worker that crashed after a recoder: warning reports the warning and how the crash ended', () => {
+	const stack = Array.from({ length: 50 }, (_, frame) => `    at frame${frame} (src/worker.ts:${frame})`);
+	const lines = ["recoder: cannot read the run's progress: socket closed", ...stack, 'FATAL: segfault here'];
+	const message = workerFailure('review', 1, lines.reduce<string[]>(workerSaid, []), '/log');
+
+	expect(message).toStartWith("review failed: cannot read the run's progress: socket closed");
+	expect(message).toEndWith('at frame49 (src/worker.ts:49) · FATAL: segfault here (exit 1; log: /log)');
+	expect(message).not.toContain('frame45 ');
+});
