@@ -45,7 +45,7 @@ or a container without Bubblewrap.
 - Candidates that two passes raise in one file within 10 lines, with claims that share at least half their terms, merge into one candidate. Its votes count the passes that raised it. Two reports from one pass never merge.
 - At most one functional repro runs per merged candidate, up to 3 per pass.
 - One more call on the same model checks the merged bugs no repro proved. This skeptic can only refute or merge. It may drop a single-vote bug that is not real on the head. It can drop a bug that 2 or more passes raised only by quoting head lines that the server then finds in the file. It may fold a restatement of one root cause into another.
-- A review with no unproven bug makes no skeptic call. A skeptic that fails keeps every candidate.
+- A review with no unproven bug makes no skeptic call. A malformed skeptic answer is asked for once more. A skeptic that still fails keeps every candidate.
 - A pass that fails is logged, and the review goes on with the others.
 
 Benchmark ledgers record the passes under stage `reviewer` and the skeptic under `verifier`.

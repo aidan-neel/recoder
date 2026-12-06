@@ -13,6 +13,7 @@ import { canLaunchInvestigation } from '../agent-loop/budget.js';
 import { assignCoverage, recordFor, updateAssignment } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
+import { withNativeOutputRetry } from './native-output.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { nativeRetries, nativeReviewer } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
@@ -221,11 +222,16 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		async skeptic(skepticPrompt) {
 			if (!canLaunchInvestigation(run.deadlineAt, run.budget))
 				throw new Error('Native review has no time or model calls left for the skeptic.');
-			await spendCall();
 			enterVerify();
 
-			return review({ ...call, prompt: skepticPrompt, outputLimit: 8_192, stage: 'verifier' }, (text) =>
-				parseSkeptic(extractJsonValue(text))
+			return withNativeOutputRetry(
+				skepticPrompt,
+				async (attempt, decode) => {
+					await spendCall();
+
+					return review({ ...call, prompt: attempt, outputLimit: 8_192, stage: 'verifier' }, decode);
+				},
+				(text) => parseSkeptic(extractJsonValue(text))
 			);
 		},
 		async readHead(file) {
