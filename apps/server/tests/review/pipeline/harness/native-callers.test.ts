@@ -168,7 +168,7 @@ describe('callerAppendix', () => {
 		);
 
 		const head = { 'src/étapes.ts': after };
-		const files: Files = { 'src/étapes.ts': before, ...callerFiles, ...head };
+		const files: Files = { ...callerFiles, ...head };
 		const { model } = await buildFrom({ 'src/étapes.ts': before, ...callerFiles }, head);
 		const read = (file: string) => Promise.resolve(files[file] ?? null);
 
