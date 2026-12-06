@@ -97,16 +97,12 @@ test.skipIf(!supportsNestedBubblewrap())(
 );
 
 test.skipIf(!supportsNestedBubblewrap())(
-	'a native Claude Code review keeps the vendor system prompt, sends the review as the user turn and loads no project CLAUDE.md',
+	'a native Claude Code review appends the review to the vendor system prompt and keeps diff text out of the user turn',
 	async () => {
 		const { args, stdin } = await launch(new ClaudeCodeAgent({ ...env(), RECODER_REVIEWER_MODE: 'native' }));
 
-		expect(args.some((arg) => arg.startsWith('--system-prompt') || arg.startsWith('--append-system-prompt'))).toBe(
-			false
-		);
-
-		expect(args).toContain('--safe-mode');
-		expect(args[args.indexOf('--setting-sources') + 1]).toBe('');
-		expect(stdin).toBe(PROMPT);
+		expect(args.includes('--system-prompt-file')).toBe(false);
+		expect(args[args.indexOf('--append-system-prompt-file') + 1]).toBe('/prompt');
+		expect(stdin).not.toContain(PROMPT);
 	}
 );

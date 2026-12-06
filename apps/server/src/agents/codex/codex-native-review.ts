@@ -8,6 +8,10 @@ import { nativeToolCatalog } from './codex-models';
 import { CodexReader } from './codex-output';
 import { callArgs, codexHome } from './codex-process';
 
+/**
+ * Runs a native Codex review with Codex's own system prompt and the review prompt as the user turn. `codex exec`
+ * does not expand `@path` mentions there, and `project_doc_max_bytes=0` keeps the checkout's `AGENTS.md` out.
+ */
 export async function nativeCodexReview<T>(
 	env: NodeJS.ProcessEnv,
 	binary: string,

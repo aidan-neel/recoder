@@ -10,6 +10,40 @@ import { effortArgs } from './claude-code-models';
 import { claudeConfigDir, claudeSubscriptionAuth } from './claude-code-process';
 import { ReplyReader } from './claude-code-reply';
 
+/**
+ * Flags for a native Claude Code review. The review prompt is appended to Claude Code's own system prompt from a
+ * file: `claude -p` expands `@path` mentions in the user turn, so diff text sent there could attach any file the CLI
+ * can read, its sign-in included. `--safe-mode` and `--setting-sources ""` keep the checkout's `CLAUDE.md` and
+ * `.claude/` out.
+ */
+export function nativeClaudeArgs(call: NativeReviewCall, promptFile: string): string[] {
+	return [
+		'-p',
+		'--safe-mode',
+		'--setting-sources',
+		'',
+		'--settings',
+		'{"disableAllHooks":true}',
+		'--strict-mcp-config',
+		'--disable-slash-commands',
+		'--tools',
+		'Bash',
+		'--allowedTools',
+		'Bash',
+		'--permission-mode',
+		'dontAsk',
+		'--output-format',
+		'stream-json',
+		'--verbose',
+		'--no-session-persistence',
+		'--model',
+		call.model,
+		...effortArgs(call),
+		'--append-system-prompt-file',
+		promptFile
+	];
+}
+
 export async function nativeClaudeCodeReview<T>(
 	env: NodeJS.ProcessEnv,
 	binary: string,
@@ -52,29 +86,8 @@ export async function nativeClaudeCodeReview<T>(
 			{
 				harness: 'claude-code',
 				name: 'Claude Code',
-				args: [
-					'-p',
-					'--safe-mode',
-					'--setting-sources',
-					'',
-					'--settings',
-					'{"disableAllHooks":true}',
-					'--strict-mcp-config',
-					'--disable-slash-commands',
-					'--tools',
-					'Bash',
-					'--allowedTools',
-					'Bash',
-					'--permission-mode',
-					'dontAsk',
-					'--output-format',
-					'stream-json',
-					'--verbose',
-					'--no-session-persistence',
-					'--model',
-					call.model,
-					...effortArgs(call)
-				],
+				args: nativeClaudeArgs(call, sandbox.paths.prompt),
+				stdin: 'Review the proposed change using the supplied instructions.',
 				line(line) {
 					reader.line(line);
 					limits.line(line);

@@ -34,11 +34,13 @@ it fails with the reason instead. Set `current` for the
 previous pipeline, including with an OpenAI-compatible endpoint, another CLI,
 or a container without Bubblewrap.
 
-Claude Code and Codex keep their own system prompt in a native review: the review
-instructions go in as the user message. Neither CLI loads an instruction file
-(`CLAUDE.md`, `.claude/`, `AGENTS.md`) from the checkout under review, which
-`--safe-mode` and `--setting-sources ""` ensure for Claude Code and
-`project_doc_max_bytes=0` for Codex.
+Claude Code and Codex keep their own system prompt in a native review. Codex
+gets the review instructions as the user message. Claude Code gets them appended
+to its system prompt (`--append-system-prompt-file`), because `claude -p`
+expands `@path` mentions in the user message and diff text could attach a file.
+Neither CLI loads an instruction file (`CLAUDE.md`, `.claude/`, `AGENTS.md`)
+from the checkout under review, which `--safe-mode` and `--setting-sources ""`
+ensure for Claude Code and `project_doc_max_bytes=0` for Codex.
 
 **RECODER_NATIVE_REVIEW_VARIANT**: `compact` by default. `full`, `scoped` and
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).

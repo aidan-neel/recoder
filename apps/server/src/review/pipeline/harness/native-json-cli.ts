@@ -11,15 +11,13 @@ interface NativeJsonSession {
 	harness: string;
 	name: string;
 	args: string[];
+	/** Standard input when the prompt goes in a system prompt file; without it the prompt is the user turn. */
+	stdin?: string;
 	line(line: string): void;
 	finish(exit: CliExit): { text: string; error?: Error };
 	usage(): TokenUsage | null;
 }
 
-/**
- * Runs one native review CLI in its sandbox. The review prompt is the user turn on standard input, so the CLI keeps
- * its vendor system prompt.
- */
 export async function runNativeJsonCli<T>(
 	env: NodeJS.ProcessEnv,
 	call: NativeReviewCall,
@@ -31,7 +29,7 @@ export async function runNativeJsonCli<T>(
 	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, session.harness));
 
 	try {
-		await retainReviewerPrompt(call.prompt, env, session.harness);
+		await retainReviewerPrompt(call.prompt + (session.stdin ? `\n\n${session.stdin}` : ''), env, session.harness);
 
 		const result = await meter.attempt(
 			call.signal,
@@ -45,7 +43,7 @@ export async function runNativeJsonCli<T>(
 					argv: [...sandbox.args, ...session.args],
 					cwd: sandbox.cwd,
 					env: sandbox.env,
-					stdin: call.prompt,
+					stdin: session.stdin ?? call.prompt,
 					signal,
 					maxOutputBytes: CLI_OUTPUT_CAP_BYTES,
 					onOutput: (chunk) => output.push(chunk),
