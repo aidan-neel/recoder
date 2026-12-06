@@ -227,7 +227,7 @@ describe('ClaudeCodeAgent.complete', () => {
 		expect(written).toMatch(/cwd: .*claude-code-empty\n/);
 	});
 
-	test('a diff that mentions @/etc/passwd goes to the CLI as written, with Read denied so no file is attached', async () => {
+	test('a diff that mentions @/etc/passwd goes to the CLI as written, with a deny rule on Read in its settings', async () => {
 		const log = await fakeClaudeLog();
 		const agent = new ClaudeCodeAgent(await fakeClaude({ FAKE_CLAUDE_LOG: log }));
 

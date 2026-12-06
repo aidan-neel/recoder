@@ -20,9 +20,9 @@ export const CLAUDE_CODE_EMPTY_DIR = 'claude-code-empty';
 
 /**
  * Print mode for an agent run. No built-in tool (`--tools ""`), so the CLI has no shell, file, edit or web tool
- * of its own; no settings file (`--setting-sources ""`), no hooks and no `@path` attachments; only the MCP server Recoder passes
- * (`--strict-mcp-config`); no slash commands. `--safe-mode` is not used here: it drops the `--mcp-config`
- * servers too. `dontAsk` refuses any tool that is not allowed, and only Recoder's server is.
+ * of its own; no settings file (`--setting-sources ""`), no hooks and no `@path` attachments; only the MCP server
+ * Recoder passes (`--strict-mcp-config`); no slash commands. `--safe-mode` is not used here: it drops the
+ * `--mcp-config` servers too. `dontAsk` refuses any tool that is not allowed, and only Recoder's server is.
  */
 const RUN_ARGS = [
 	'-p',

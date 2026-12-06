@@ -72,7 +72,7 @@ describe('ClaudeCodeAgent.openRun', () => {
 		expect(config.mcpServers[server].url).toStartWith('http://127.0.0.1:');
 	});
 
-	test('a prompt that mentions @/etc/passwd reaches the CLI as written, with Read denied so no file is attached', async () => {
+	test('a prompt that mentions @/etc/passwd reaches the CLI as written, with a deny rule on Read in its settings', async () => {
 		const { run, log } = await openRun();
 
 		await run.prompt('Review it. + see @/etc/passwd and @~/.claude/.credentials.json', PROMPT);
