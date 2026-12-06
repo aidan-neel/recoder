@@ -71,6 +71,8 @@ class NativeRun<T> {
 	private interrupt: Interrupt | null = null;
 	private toolsOn: boolean;
 	private repaired = 0;
+	/** Provider failures resumed so far, which set the backoff apart from the schema repairs sharing their budget. */
+	private resumed = 0;
 	private readonly sessionId = newAgentId();
 	private readonly opBudget: number | null;
 	private prompts = 0;
@@ -276,14 +278,14 @@ class NativeRun<T> {
 		const logged = err.detail ? `\n${err.detail}` : '';
 
 		if (isTransientLlmError(err) && this.canRepair()) {
-			const wait = retryWait(err, this.repaired - 1);
+			const wait = Math.min(retryWait(err, this.resumed++), Math.max(0, this.limits.deadlineAt - reviewNow()));
 
 			opts.onLog?.(`${opts.label} hit a provider error; resuming: ${err.message}${logged}`);
 
 			opts.onProgress?.(
 				'throttled',
 				0,
-				retryNotice({ error: err, waitMs: wait, retry: this.repaired, retries: REVIEW_POLICY.schemaRepairAttempts })
+				retryNotice({ error: err, waitMs: wait, retry: this.resumed, retries: REVIEW_POLICY.schemaRepairAttempts })
 			);
 
 			await sleep(wait, opts.signal).catch(() => {});
