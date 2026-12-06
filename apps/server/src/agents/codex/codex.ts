@@ -15,6 +15,7 @@ import type {
 	AgentRun,
 	AgentRunOptions,
 	AgentSetup,
+	NativeFollowUp,
 	NativeReviewCall
 } from '../contract';
 import { catalogWithoutSubagents, codexEffort, parseCodexModels } from './codex-models';
@@ -88,10 +89,10 @@ export class CodexAgent extends SessionCliAgent {
 		return { reasoningEffort: codexEffort(this.listed.get(model), requested) };
 	}
 
-	async nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+	async nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T, followUp?: NativeFollowUp<T>): Promise<T> {
 		const path = this.requirePath();
 
-		return nativeCodexReview(this.env, path, await this.subagentFreeCatalog(path), call, parse);
+		return nativeCodexReview(this.env, path, await this.subagentFreeCatalog(path), call, parse, followUp);
 	}
 
 	/** A run in which Codex is the agent, with Recoder's tools over MCP. See {@link CodexRun}. */

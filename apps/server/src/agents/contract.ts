@@ -37,8 +37,11 @@ export interface AgentAdapter {
 	 * agent that cannot read them is refused before it starts, never sent without them.
 	 */
 	readonly readsImages: boolean;
-	/** Runs an isolated review with the CLI's own tools, without Recoder MCP or delegation. */
-	nativeReview?<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T>;
+	/**
+	 * Runs an isolated review with the CLI's own tools, without Recoder MCP or delegation. An agent that can resume
+	 * its session asks `followUp` for a second turn in the same sandbox; one that cannot ignores it.
+	 */
+	nativeReview?<T>(call: NativeReviewCall, parse: (text: string) => T, followUp?: NativeFollowUp<T>): Promise<T>;
 	/** Installed, version, sign-in state. Cached until `refresh`. */
 	detect(refresh?: boolean): Promise<AgentStatus>;
 	/** The status `recoder doctor` reports, found without starting anything that outlives the check. */
@@ -99,6 +102,19 @@ export interface NativeReviewCall {
 	onRetry?: (wait: RetryWait) => void;
 	/** Hears the adapter's trace of the review, one line at a time: OpenCode's tool calls and why exploring stopped. */
 	onLog?: (line: string) => void;
+}
+
+/**
+ * A second turn of a native review, sent to the same CLI session in the same sandbox, so the model keeps every file
+ * it already read. The first turn's answer stands whatever happens to the second.
+ */
+export interface NativeFollowUp<T> {
+	/** The second turn's message for the first turn's answer, or null to end the session after one turn. */
+	message(first: T): string | null;
+	/** Takes the second turn's parsed answer. */
+	answer(second: T): void;
+	/** Hears why the second turn failed; the review was not stopped, so the first answer stands. */
+	failed(error: unknown): void;
 }
 
 /** A concurrency cap of its own: the env var that sets it, and the cap when that is unset. */

@@ -15,7 +15,14 @@ import {
 } from '../cli-process';
 import { systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, LineSplitter, streamCli } from '../cli-stream';
-import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup, NativeReviewCall } from '../contract';
+import type {
+	AgentModelSettings,
+	AgentRun,
+	AgentRunOptions,
+	AgentSetup,
+	NativeFollowUp,
+	NativeReviewCall
+} from '../contract';
 import { claudeCodeEfforts, claudeCodeModels, effortArgs } from './claude-code-models';
 import { FailedCallDump } from './claude-code-debug';
 import { claudeCodeInput } from './claude-code-input';
@@ -84,12 +91,12 @@ export class ClaudeCodeAgent extends CliAgent {
 	readonly install = INSTALL;
 	readonly login = LOGIN;
 
-	async nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+	async nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T, followUp?: NativeFollowUp<T>): Promise<T> {
 		const path = this.find();
 
 		if (!path) throw new LlmError(0, `Claude Code is not installed. Install it with: ${INSTALL}`);
 
-		return nativeClaudeCodeReview(this.env, path, call, parse);
+		return nativeClaudeCodeReview(this.env, path, call, parse, followUp);
 	}
 
 	/** Each call runs one CLI process, so eight run at once unless `RECODER_CLAUDE_CODE_CONCURRENCY` says otherwise. */

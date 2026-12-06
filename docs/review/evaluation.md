@@ -215,6 +215,13 @@ each hunk the preview leaves out, and the full hunk stays in `/diff`. Set
 `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the earlier noncompact
 whole-PR arm.
 
+On Claude Code and Codex, a compact review then resumes the same CLI session for
+one follow-up turn (see `RECODER_NATIVE_CONTINUATION` in
+[configuration.md](configuration.md)). The spend ledger records that turn as its
+own call with stage `reviewer-continuation`, and the review log names each new
+finding it adds (`Follow-up finding: <file>:<line> <title>`). Set
+`RECODER_NATIVE_CONTINUATION=off` to measure one turn alone.
+
 For scoped experiments, use `RECODER_NATIVE_REVIEW_VARIANT=scoped` or
 `scoped-specialist`. Both group small changes and split larger files at hunk
 boundaries into at most four risk-ordered assignments. The Review model gives

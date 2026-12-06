@@ -97,6 +97,8 @@ const envSchema = z.object({
 	RECODER_REVIEWER_TOOLS: reviewerToolsSchema,
 	RECODER_REVIEWER_MODE: reviewerModeSchema,
 	RECODER_NATIVE_REVIEW_VARIANT: z.enum(['compact', 'full', 'scoped', 'scoped-specialist']).default('compact'),
+	/** A second turn of whole-change compact native review, resuming the first turn's session; `off` stops after one. */
+	RECODER_NATIVE_CONTINUATION: z.enum(['on', 'off']).default('on'),
 	RECODER_EVAL_BLIND: z.enum(['0', '1']).optional(),
 	RECODER_GITHUB_CLIENT_ID: oauthClientIdSchema,
 	RECODER_GITLAB_CLIENT_ID: oauthClientIdSchema,

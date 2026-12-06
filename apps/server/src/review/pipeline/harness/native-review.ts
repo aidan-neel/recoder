@@ -1,4 +1,5 @@
 import { findingKind } from '@recoder/shared';
+import type { NativeFollowUp } from '../../../agents/contract.js';
 import { env } from '../../../env.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import { configForOrchestrator } from '../../../models/models.js';
@@ -12,6 +13,7 @@ import type { ReviewUnit } from '../units.js';
 import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
+import { combineAnswers, followUpMessage, followUpSkipReason, type NativeAnswer } from './native-continuation.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { nativeRetries, nativeReviewer } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
@@ -20,6 +22,9 @@ import { nativeRepros, verifyNativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
 import { understandChanges } from './understand.js';
+
+/** A repro a native reviewer offered for one finding, by the finding's index. */
+type NativeRepro = ReturnType<typeof nativeRepros>[number];
 
 export async function runNativeReview(run: ReviewRun) {
 	const variant = env.RECODER_NATIVE_REVIEW_VARIANT;
@@ -97,7 +102,38 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	run.budget.spend();
 	publishBudget(run);
 
-	const { output, repros } = await review(
+	const retries = nativeRetries(run);
+	let second: NativeAnswer<NativeRepro> | null = null;
+
+	const followUp: NativeFollowUp<NativeAnswer<NativeRepro>> = {
+		message(first) {
+			const enabled = env.RECODER_NATIVE_CONTINUATION === 'on' && compact && input.speed !== 'spark';
+			const skip = followUpSkipReason(patch, retries.deadlineAt - Date.now(), enabled);
+			const spent = !skip && !run.budget.canSpend(1, { consumeReserve: true });
+
+			if (skip || spent) {
+				events?.onLog?.(`Follow-up turn skipped: ${skip ?? 'the review ran out of model calls'}.`);
+
+				return null;
+			}
+
+			run.budget.spend();
+			publishBudget(run);
+			events?.onLog?.('Follow-up turn: looking deeper in the same session.');
+
+			return followUpMessage(first.output, patch);
+		},
+		answer(result) {
+			second = result;
+		},
+		failed(error) {
+			events?.onLog?.(
+				`Follow-up turn failed, so the first answer stands: ${error instanceof Error ? error.message : String(error)}`
+			);
+		}
+	};
+
+	const first = await review(
 		{
 			model: config.model,
 			reasoningEffort: config.reasoningEffort,
@@ -114,9 +150,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			outputLimit: compact ? 16_384 : undefined,
 			execution,
 			onLog: (line) => events?.onLog?.(line),
-			...nativeRetries(run)
+			...retries
 		},
-		(text) => {
+		(text): NativeAnswer<NativeRepro> => {
 			const raw = extractJsonValue(text);
 			const parsed = parseReviewerOutput(raw);
 			const output = parsed ?? salvageReviewerOutput(raw);
@@ -124,8 +160,11 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			if (!output) throw new Error(`${agent?.name ?? config.model} did not return a valid native review result.`);
 
 			return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
-		}
+		},
+		followUp
 	);
+
+	const { output, repros } = second ? withFollowUp(run, first, second) : first;
 
 	applyUnitResult(
 		unit,
@@ -190,4 +229,19 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	publishCoverage(run);
 
 	return completeReview(run, consolidate(run));
+}
+
+/** Both turns as one answer, logging each follow-up finding that is new, so a run shows what the second turn added. */
+function withFollowUp<R>(run: ReviewRun, first: NativeAnswer<R>, second: NativeAnswer<R>) {
+	const combined = combineAnswers(first, second, run.inventory);
+	const dropped = second.output.findings.length - combined.added.length;
+
+	run.events?.onLog?.(
+		`Follow-up turn returned ${second.output.findings.length} finding(s): ${combined.added.length} new, ${dropped} restated.`
+	);
+
+	for (const finding of combined.added)
+		run.events?.onLog?.(`Follow-up finding: ${finding.file}:${finding.line ?? '?'} ${finding.title ?? ''}`.trimEnd());
+
+	return combined;
 }

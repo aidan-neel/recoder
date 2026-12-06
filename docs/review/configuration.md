@@ -38,6 +38,16 @@ or a container without Bubblewrap.
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
 
+**RECODER_NATIVE_CONTINUATION**: `on` by default; `off` stops a compact whole-change
+native review after one turn. When on, Claude Code and Codex resume the first turn's
+session in the same sandbox for one follow-up turn. That turn looks for other failure
+modes near each reported finding and checks each changed source file that has no finding.
+The session is saved only in the sandbox's private home, which is deleted when the review
+ends. The follow-up turn is skipped for Spark reviews, changes without source files,
+changes of fewer than 6 source lines, and reviews with less than 45 seconds or no model
+calls left. Follow-up findings that restate an earlier finding (same file, within 10
+lines, same claim) are dropped. If the follow-up turn fails, the first turn's findings stand.
+
 **RECODER_OPENCODE_NATIVE_TIMEOUT_MS**: Hard deadline in milliseconds for one OpenCode
 native review call, every turn included. Default 300000. A whole number from 10000 to
 3600000; any other value fails the review with the reason. It never runs past the
