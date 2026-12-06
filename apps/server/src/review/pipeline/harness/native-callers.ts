@@ -118,6 +118,9 @@ function testLeads(symbol: ChangedSymbol): Lead[] {
 
 const wordIn = (word: string, text: string) => new RegExp(`(?<![\\w$])${escapeRegExp(word)}(?![\\w$])`).test(text);
 
+/** An import line, which names a symbol without showing how a test uses it. */
+const IMPORT = /^\s*(?:import\b|from\s+\S+\s+import\b|use\s|#include\b|(?:const|let|var)\s.*\brequire\()/;
+
 /** Numbered head lines around `line`, the use itself marked with `>`. */
 function windowText(lines: string[], line: number, radius: number): string {
 	const first = Math.max(1, line - radius);
@@ -166,7 +169,9 @@ async function snippet(lead: Lead, lines: (file: string) => Promise<string[] | n
 	if (!text) return null;
 	if (lead.needsStem && !wordIn(lead.needsStem, text.join('\n'))) return null;
 
-	const line = lead.findName ? text.findIndex((row) => wordIn(lead.findName!, row)) + 1 : lead.line;
+	const line = lead.findName
+		? text.findIndex((row) => !IMPORT.test(row) && wordIn(lead.findName!, row)) + 1
+		: lead.line;
 
 	const radius = lead.role === 'Caller' ? CALLER_RADIUS : TEST_RADIUS;
 
@@ -224,7 +229,8 @@ export async function callerAppendix(
 
 		if (!found) continue;
 
-		const size = Buffer.byteLength(found.text) + 2 + (picked[index].length ? 0 : heading(symbol).length + 2);
+		const size =
+			Buffer.byteLength(found.text) + 2 + (picked[index].length ? 0 : Buffer.byteLength(heading(symbol)) + 2);
 
 		if (bytes + size > maxBytes) continue;
 

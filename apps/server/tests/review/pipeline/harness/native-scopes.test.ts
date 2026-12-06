@@ -83,6 +83,19 @@ test('context-window trimming keeps trimmed preview hunks indexed while space al
 	).toBe(true);
 });
 
+test('context-window trimming drops the callers appendix before any diff hunk', () => {
+	const inventory = buildInventory(file('src/a.ts', [3000]) + '\n');
+	const patch = nativePatch(inventory);
+	const run = { inventory, input: {}, dismissals: [] };
+	const callers = `Callers & tests for changed symbols\n${'c'.repeat(6000)}`;
+	const contextWindow = 16_384;
+	const prompt = nativePrompt(run, patch, [], { compact: true, contextWindow, callers });
+
+	expect(nativePrompt(run, patch, [], { compact: true, callers })).toContain(callers);
+	expect(prompt).not.toContain(callers);
+	expect(prompt).toContain(patch.hunks[0].text);
+});
+
 test.each([false, true])(
 	'read-tool prompts name every tool OpenCode exposes and never shell commands (execution: %s)',
 	(execution) => {

@@ -86,7 +86,7 @@ interface NativePromptOptions {
 	execution?: boolean;
 	readTools?: boolean;
 	contextWindow?: number;
-	/** Call sites and tests of the changed symbols; the first guidance dropped when the context window is short. */
+	/** Call sites and tests of the changed symbols; dropped first, before any hunk, when the context window is short. */
 	callers?: string | null;
 }
 
@@ -136,12 +136,12 @@ export function nativePrompt(
 		dismissalsBlock(
 			run.dismissals,
 			patch.files.map((file) => file.path)
-		),
-		callers
+		)
 	].filter(Boolean);
 
 	const guidanceCount = notes.length;
 	let direction = input.instructions;
+	let appendix = callers;
 
 	const render = () =>
 		[
@@ -150,6 +150,7 @@ export function nativePrompt(
 			focus &&
 				`Review only the assigned hunks below; other files are context only. Lead focus (advisory, not evidence): ${focus}`,
 			...notes,
+			appendix,
 			notes.length < guidanceCount &&
 				`Guidance sections omitted to fit the context window: ${guidanceCount - notes.length}.`,
 			input.instructions &&
@@ -169,9 +170,11 @@ export function nativePrompt(
 	const budget = contextWindow - vllmOutputTokens(contextWindow) - 1024;
 
 	while (Buffer.byteLength(prompt) > budget) {
-		const hunk = preview.pop();
+		const hunk = appendix ? undefined : preview.pop();
 
-		if (hunk) {
+		if (appendix) {
+			appendix = null;
+		} else if (hunk) {
 			omitted.push(hunk.header);
 		} else if ((omitted.pop() ?? notes.pop() ?? manifest.pop()) === undefined) {
 			if (!direction) throw new Error('The model context window cannot fit the native review instructions.');

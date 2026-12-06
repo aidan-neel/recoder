@@ -12,6 +12,14 @@ async function appendixFor(base: Files, head: Files, maxBytes?: number) {
 	return callerAppendix(model, (file) => Promise.resolve(files[file] ?? null), maxBytes);
 }
 
+/** One file of exported functions named `names`, before and after each starts returning one more. */
+function bumped(names: string[]) {
+	const source = (body: string) =>
+		names.map((name) => `export function ${name}(n: number) {\n\treturn ${body};\n}\n`).join('\n');
+
+	return { before: source('n'), after: source('n + 1') };
+}
+
 const LANGUAGES: Array<{ name: string; base: Files; head: Files; caller: string; guard: string; test: string }> = [
 	{
 		name: 'typescript',
@@ -130,8 +138,7 @@ describe('callerAppendix', () => {
 
 	test('stays within its byte cap when many changed symbols have callers', async () => {
 		const names = Array.from({ length: 12 }, (_, index) => `step${index}`);
-		const before = names.map((name) => `export function ${name}(n: number) {\n\treturn n;\n}\n`).join('\n');
-		const after = names.map((name) => `export function ${name}(n: number) {\n\treturn n + 1;\n}\n`).join('\n');
+		const { before, after } = bumped(names);
 
 		const callerFiles = Object.fromEntries(
 			names.map((name) => [
@@ -147,6 +154,46 @@ describe('callerAppendix', () => {
 		expect(capped.callers).toBeGreaterThan(0);
 		expect(capped.callers).toBeLessThan(12);
 		expect(Buffer.byteLength(capped.text ?? '')).toBeLessThanOrEqual(1500);
+	});
+
+	test('counts the cap in bytes when names and paths are not ASCII', async () => {
+		const names = Array.from({ length: 6 }, (_, index) => `étape${index}`);
+		const { before, after } = bumped(names);
+
+		const callerFiles = Object.fromEntries(
+			names.map((name) => [
+				`src/ünits/${name}.ts`,
+				`import { ${name} } from '../étapes';\n\nexport const value = ${name}(1);\n`
+			])
+		);
+
+		const head = { 'src/étapes.ts': after };
+		const files: Files = { 'src/étapes.ts': before, ...callerFiles, ...head };
+		const { model } = await buildFrom({ 'src/étapes.ts': before, ...callerFiles }, head);
+		const read = (file: string) => Promise.resolve(files[file] ?? null);
+
+		for (let cap = 300; cap <= 1500; cap++) {
+			const { text } = await callerAppendix(model, read, cap);
+
+			expect(Buffer.byteLength(text ?? '')).toBeLessThanOrEqual(cap);
+		}
+	});
+
+	test('anchors a convention test on its use of the symbol, not its import', async () => {
+		const tail = Array.from({ length: 30 }, (_, index) => `// filler ${index}`).join('\n');
+
+		const { text } = await appendixFor(
+			{
+				'src/limit.ts': 'export function parseLimit(raw: string) {\n\treturn raw ? Number(raw) : null;\n}\n',
+				'tests/limit.test.ts': `import { parseLimit } from '../src/limit';\n${tail}\nexpect(parseLimit('')).toBeNull();\n`
+			},
+			{
+				'src/limit.ts': 'export function parseLimit(raw: string) {\n\treturn Number(raw);\n}\n',
+				'tests/limit.test.ts': `import { parseLimit } from '../src/limit';\n${tail}\nexpect(parseLimit('x')).toBeNull();\n`
+			}
+		);
+
+		expect(text).toContain('Test tests/limit.test.ts:32');
 	});
 
 	test('returns no appendix for a documentation-only change', async () => {
