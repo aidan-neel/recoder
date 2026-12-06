@@ -24,6 +24,9 @@ import { chatCompletion, resetLlmLimiter } from '../../../src/models/llm';
 import { EVENT_HEARTBEAT_MS } from '../../../src/routes/reviews/event-payload';
 import { testReview } from '../../helpers/review';
 
+/** Overflowing the history takes 410 durable writes in order: under 2s alone, past five while the full suite runs. */
+const OVERFLOW_TIMEOUT_MS = 15_000;
+
 /** Bun's fetch keeps the socket open after `reader.cancel()`, so aborting is what actually disconnects. */
 async function disconnect(controller: AbortController): Promise<void> {
 	controller.abort();
@@ -166,15 +169,19 @@ test('terminal SSE delivers final findings and stays connected for subsequent co
 	expect(listenerCount(id)).toBe(0);
 });
 
-test('task snapshots retain early completions after event history overflows', async () => {
-	const id = crypto.randomUUID();
+test(
+	'task snapshots retain early completions after event history overflows',
+	async () => {
+		const id = crypto.randomUUID();
 
-	reportReviewTask(id, { id: 'early', agent: 'security', label: 'Scout 1', status: 'done', message: 'Completed' });
-	for (let i = 0; i < 410; i++) emitReviewEvent(id, { type: 'log', message: 'Activity ' + i });
-	expect(await reviewEventBuffer(id)).toHaveLength(400);
-	expect((await reviewProgress.get(id))?.tasks.early.status).toBe('done');
-	expect((await reviewProgress.get(id))?.activity.length).toBeLessThanOrEqual(100);
-});
+		reportReviewTask(id, { id: 'early', agent: 'security', label: 'Scout 1', status: 'done', message: 'Completed' });
+		for (let i = 0; i < 410; i++) emitReviewEvent(id, { type: 'log', message: 'Activity ' + i });
+		expect(await reviewEventBuffer(id)).toHaveLength(400);
+		expect((await reviewProgress.get(id))?.tasks.early.status).toBe('done');
+		expect((await reviewProgress.get(id))?.activity.length).toBeLessThanOrEqual(100);
+	},
+	OVERFLOW_TIMEOUT_MS
+);
 
 test('reconnecting starts with a complete snapshot and cancelling unsubscribes', async () => {
 	const { id } = await storeRunningReview('Test');
