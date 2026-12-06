@@ -202,16 +202,30 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 	if (code !== 0) throw new Error(workerFailure(phase, code, said, logFile));
 }
 
+/** How much of a worker's error its case shows; `events.log` keeps all of it. */
+const SAID_CHARS = 600;
+
+const HEADLINE = 'recoder: ';
+
+/**
+ * The lines a failed worker's reason is told from, with `text` added. With `-p` its error starts at a `recoder: …`
+ * line and can run over several (a schema error lists its issues), so that line and the ones after it are kept
+ * together, up to {@link SAID_CHARS}. Before one, a crash leaves its last five raw lines.
+ */
 export function workerSaid(said: readonly string[], text: string): string[] {
-	return text.startsWith('recoder: ') ? [text] : [...said.slice(-4), text];
+	if (text.startsWith(HEADLINE)) return [text];
+	if (!said[0]?.startsWith(HEADLINE)) return [...said.slice(-4), text];
+
+	return said.join(' ').length < SAID_CHARS ? [...said, text] : [...said];
 }
 
 /**
- * Why a case's worker failed, from the lines it printed that were not progress events: with `-p` its error starts at a
- * `recoder: …` line, and a crash leaves its last raw lines. The log path follows for the full history.
+ * Why a case's worker failed, from the lines {@link workerSaid} kept: its error, its lines joined as one, or a crash's
+ * last raw lines. The log path follows for the full history.
  */
 export function workerFailure(phase: string, code: number | null, said: readonly string[], logFile: string): string {
-	const reason = said.map((line) => line.replace(/^recoder: /, '')).join(' · ');
+	const error = said[0]?.startsWith(HEADLINE);
+	const reason = error ? said.join(' ').slice(HEADLINE.length, HEADLINE.length + SAID_CHARS) : said.join(' · ');
 
 	return reason
 		? `${phase} failed: ${reason} (exit ${code}; log: ${logFile})`
