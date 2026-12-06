@@ -174,7 +174,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 		const text = cleanBenchText(event?.step ?? line);
 
 		if (!text) return;
-		if (!event) said = text.startsWith('recoder: ') ? [text] : [...said.slice(-4), text];
+		if (!event) said = workerSaid(said, text);
 		if (event?.step === 'Adjudicating') entry.status = 'adjudicating';
 		if (event?.step === 'verify') entry.verifying = true;
 		if (event?.step === 'consolidation') entry.verifying = false;
@@ -200,6 +200,10 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 	const code = await child.exited;
 
 	if (code !== 0) throw new Error(workerFailure(phase, code, said, logFile));
+}
+
+export function workerSaid(said: readonly string[], text: string): string[] {
+	return text.startsWith('recoder: ') ? [text] : [...said.slice(-4), text];
 }
 
 /**
