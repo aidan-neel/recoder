@@ -22,6 +22,19 @@ test('a candidate below the bar that is published anyway is verified in the funn
 	expect(funnel.dropped.severity).toBe(1);
 });
 
+test('a native bug published after an inconclusive repro has its own funnel count', () => {
+	const inconclusive = candidate({
+		belowBar: undefined,
+		publishUnverified: true,
+		verification: { status: 'unverified', outcome: 'inconclusive', reason: 'The base run did not isolate it.' }
+	});
+
+	const funnel = reviewFunnel({ candidates: [inconclusive], hidden: [] }, 1);
+
+	expect(funnel).toMatchObject({ raised: 1, verified: 0, unproven: 0, inconclusive: 1, shown: 1 });
+	expect(funnel).not.toHaveProperty('notRun');
+});
+
 test('the funnel records which units the brief read, and nothing for a review without a brief', () => {
 	const intent = {
 		complete: false,

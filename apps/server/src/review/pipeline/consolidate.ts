@@ -55,6 +55,8 @@ export interface CandidateFinding extends Finding {
 	publishedBy?: PublishedBy;
 	/** A verifier disproved it, so a replay that verifies again can restore it. */
 	refuted?: boolean;
+	/** The native reviewer's own repro ran but neither proved nor refuted it, so it is shown unverified. */
+	publishUnverified?: true;
 	/** The reviewer's suggested edits; a verified quality finding's patch is built and checked from them. */
 	fix?: FixEdit[];
 	/** Comparable existing code a convention finding rests on; the verifier checks each is on disk. */
@@ -457,12 +459,16 @@ export function isNotRun(candidate: CandidateFinding): boolean {
 
 /**
  * Whether the candidate can become review data: an observation, a proven
- * problem, or a bug where no code could run, shown marked unverified.
+ * problem, or a bug where no code could run or the native reviewer's own
+ * repro was inconclusive, shown marked unverified.
  */
 export function isPublishable(candidate: CandidateFinding): boolean {
 	return (
 		candidate.valid &&
-		(findingTier(candidate) === 'fyi' || candidate.verification?.status === 'verified' || isNotRun(candidate))
+		(findingTier(candidate) === 'fyi' ||
+			candidate.verification?.status === 'verified' ||
+			isNotRun(candidate) ||
+			candidate.publishUnverified === true)
 	);
 }
 
@@ -476,6 +482,7 @@ export function toFinding(candidate: CandidateFinding): Finding {
 		belowBar: _belowBar,
 		publishedBy: _publishedBy,
 		refuted: _refuted,
+		publishUnverified: _publishUnverified,
 		fix: _fix,
 		examples: _examples,
 		repair: _repair,

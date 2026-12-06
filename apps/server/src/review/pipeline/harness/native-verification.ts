@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { FindingVerification } from '@recoder/shared';
 import { redacted } from '../../../util/redact.js';
 import type { ProcessOutput } from '../../../util/process.js';
+import type { CandidateFinding } from '../consolidate.js';
 import { SETUP_FAILURE } from './run-outcome.js';
 
 const repro = z.object({
@@ -22,35 +23,49 @@ export function nativeRepros(raw: unknown) {
 		: [];
 }
 
+/**
+ * Reruns a native reviewer's own repro on clean head and base copies. A head
+ * that passes, or a base that fails with the same stated diagnostic, refutes
+ * the bug. A head that fails some other way, or a base that fails for another
+ * reason such as a symbol only the head defines, settles nothing, so the bug
+ * stays inconclusive rather than being dropped.
+ */
 export async function verifyNativeRepro(
 	check: z.infer<typeof repro>,
 	run: (revision: 'head' | 'base', command: string) => Promise<ProcessOutput>,
 	record: (command: string, content: string, exitCode: number) => string
 ): Promise<FindingVerification> {
-	const unverified = (reason: string): FindingVerification => ({ status: 'unverified', outcome: 'not-run', reason });
+	const settled = (outcome: 'not-run' | 'inconclusive' | 'refuted', reason: string): FindingVerification => ({
+		status: 'unverified',
+		outcome,
+		reason
+	});
+
 	const head = await run('head', check.command);
 	const output = head.stdout + head.stderr;
 
 	if (head.code < 0 || head.code >= 124 || SETUP_FAILURE.test(output))
-		return unverified('The clean head run was unavailable or stopped before reaching the assertion.');
+		return settled('not-run', 'The clean head run was unavailable or stopped before reaching the assertion.');
+
+	if (head.code === 0)
+		return settled('refuted', 'The repro passed on the clean head, so the stated bug did not occur.');
 
 	const diagnosticAt = output.indexOf(check.failureOutput);
 
-	if (head.code === 0 || diagnosticAt === -1)
-		return {
-			status: 'unverified',
-			outcome: 'inconclusive',
-			reason: 'The clean head did not show the stated assertion failure.'
-		};
+	if (diagnosticAt === -1)
+		return settled('inconclusive', 'The clean head failed without the stated assertion failure.');
 
 	const base = await run('base', check.command);
+	const sameOnBase = (base.stdout + base.stderr).includes(check.failureOutput);
 
-	if (base.code !== 0 || (base.stdout + base.stderr).includes(check.failureOutput))
-		return {
-			status: 'unverified',
-			outcome: 'inconclusive',
-			reason: 'The repro did not pass on the clean base; it did not isolate a regression.'
-		};
+	if (base.code !== 0 && sameOnBase)
+		return settled('refuted', 'The clean base failed with the same stated assertion, so the bug predates the change.');
+
+	if (base.code !== 0 || sameOnBase)
+		return settled(
+			'inconclusive',
+			'The clean head showed the stated failure, but the base run did not isolate the change.'
+		);
 
 	const command = redacted(check.command, []);
 	const observed = redacted(output.slice(diagnosticAt, diagnosticAt + check.failureOutput.length), []);
@@ -73,4 +88,20 @@ export async function verifyNativeRepro(
 			baseline: { exitCode: base.code, differs: true }
 		}
 	};
+}
+
+/**
+ * Records a repro verdict on its candidate. A refuted repro drops the bug; an
+ * inconclusive one keeps it, published as unverified like a bug no code could run.
+ */
+export function applyNativeRepro(candidate: CandidateFinding, verification: FindingVerification): void {
+	candidate.verification = verification;
+
+	if (verification.outcome === 'inconclusive') candidate.publishUnverified = true;
+	if (verification.outcome !== 'refuted') return;
+
+	candidate.valid = false;
+	candidate.refuted = true;
+	candidate.dropStage = 'refuted';
+	candidate.dropReason = `refuted by its own repro: ${verification.reason}`;
 }
