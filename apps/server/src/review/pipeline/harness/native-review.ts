@@ -13,6 +13,7 @@ import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
+import { nativeCallerContext } from './native-callers.js';
 import { nativeRetries, nativeReviewer } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
@@ -73,6 +74,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	if (!patch.files.length) return completeReview(run, consolidate(run));
 
 	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
+	const callers = await nativeCallerContext(run);
 
 	const unit: ReviewUnit = {
 		id: 'native',
@@ -107,11 +109,12 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				compact,
 				execution,
 				readTools: agent?.id === 'opencode',
-				contextWindow: config.contextWindow
+				contextWindow: config.contextWindow,
+				callers
 			}),
 			diff: patch.diff,
 			signal,
-			outputLimit: compact ? 16_384 : undefined,
+			outputLimit: compact ? 32_768 : undefined,
 			execution,
 			onLog: (line) => events?.onLog?.(line),
 			...nativeRetries(run)

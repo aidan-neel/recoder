@@ -86,13 +86,15 @@ interface NativePromptOptions {
 	execution?: boolean;
 	readTools?: boolean;
 	contextWindow?: number;
+	/** Call sites and tests of the changed symbols; the first guidance dropped when the context window is short. */
+	callers?: string | null;
 }
 
 export function nativePrompt(
 	run: Pick<ReviewRun, 'inventory' | 'dismissals'> & { input: Pick<ReviewRun['input'], 'instructions'> },
 	patch: ReturnType<typeof nativePatch>,
 	lenses: LensId[],
-	{ compact, focus, execution, readTools, contextWindow }: NativePromptOptions
+	{ compact, focus, execution, readTools, contextWindow, callers }: NativePromptOptions
 ): string {
 	const { inventory, input } = run;
 	const guidance = inventory.instructionFiles.map((file) => `${file.path}\n${file.excerpt}`).join('\n\n');
@@ -134,7 +136,8 @@ export function nativePrompt(
 		dismissalsBlock(
 			run.dismissals,
 			patch.files.map((file) => file.path)
-		)
+		),
+		callers
 	].filter(Boolean);
 
 	const guidanceCount = notes.length;

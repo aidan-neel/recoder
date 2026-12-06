@@ -209,9 +209,14 @@ If the harness or runtime is unsupported, the review fails explicitly. Set
 saved Current benchmark arm).
 
 The default native variant, `compact`, uses a 24,000-character hunk preview, a
-16 KiB output cap per shell command, and reads of the enclosing function and
+32 KiB output cap per shell command, and reads of the enclosing function and
 its callers when a hunk depends on them. The prompt lists the ID and header of
-each hunk the preview leaves out, and the full hunk stays in `/diff`. Set
+each hunk the preview leaves out, and the full hunk stays in `/diff`.
+Whole-PR native reviews also get a callers and tests appendix, built from the
+change model with no model call: for each changed symbol, up to two call sites
+outside the diff (8 numbered lines each side) and two existing tests that use
+it (12 lines each side), at most 10 KiB in all and left out when nothing
+outside the diff uses a changed symbol. Set
 `RECODER_NATIVE_REVIEW_VARIANT=full` to reproduce the earlier noncompact
 whole-PR arm.
 
