@@ -39,7 +39,6 @@ export async function nativeCodexReview<T>(
 	const flags = callArgs({
 		model: call.model,
 		reasoningEffort: call.reasoningEffort,
-		systemFile: sandbox.paths.prompt,
 		catalogFile: join(sandbox.paths.home, 'catalog.json'),
 		lease: null,
 		native: true
@@ -53,8 +52,6 @@ export async function nativeCodexReview<T>(
 			harness: 'codex',
 			name: 'Codex',
 			args: ['exec', ...flags, '--ephemeral', '--add-dir', sandbox.paths.notes, '-'],
-			stdin:
-				'Follow the supplied system instructions. Use the native shell to read /diff for the proposed patch and /head for the resulting files as needed.',
 			line: reader.line,
 			finish: (exit) => reader.finish(exit),
 			usage: () => usage

@@ -73,11 +73,8 @@ export async function nativeClaudeCodeReview<T>(
 					'--no-session-persistence',
 					'--model',
 					call.model,
-					...effortArgs(call),
-					'--system-prompt-file',
-					sandbox.paths.prompt
+					...effortArgs(call)
 				],
-				stdin: 'Review the proposed change using the supplied instructions.',
 				line(line) {
 					reader.line(line);
 					limits.line(line);
