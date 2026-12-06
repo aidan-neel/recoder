@@ -64,9 +64,7 @@ test('the follow-up targets each reported place and each changed source file wit
 	expect(message).not.toContain('README.md');
 });
 
-test('a follow-up restatement near an earlier finding collapses while a distinct failure mode stays', () => {
-	const inventory = buildInventory(SOURCE);
-
+test('a follow-up restatement near an earlier finding collapses while sibling failure modes in its words stay', () => {
 	const first = {
 		output: output(
 			[finding(12, 'Total skips discounts', 'a discount code is applied', 'the cart total ignores the discount')],
@@ -79,28 +77,49 @@ test('a follow-up restatement near an earlier finding collapses while a distinct
 		15,
 		'Cart total ignores discount',
 		'a discount code is applied to the cart',
-		'the total ignores the discount'
+		'the total silently ignores the discount'
 	);
 
-	const distinct = finding(14, 'Empty cart divides by zero', 'the cart has no items', 'the average price is NaN');
-	const second = { output: output([restated, distinct], ['h2']), repros: [undefined, 'distinct repro'] };
-	const combined = combineAnswers(first, second, inventory);
+	const distinct = finding(
+		14,
+		'Discount applied twice',
+		'the same discount code is applied to the cart twice',
+		'the cart total is discounted twice'
+	);
+
+	const negative = finding(
+		16,
+		'Negative total on full discount',
+		'a 100% discount code is applied',
+		'the cart total goes negative'
+	);
+
+	const second = {
+		output: output([restated, distinct, negative], ['h2']),
+		repros: [undefined, 'distinct repro', undefined]
+	};
+
+	const combined = combineAnswers(first, second);
 
 	expect(combined.output.findings.map(({ title }) => title)).toEqual([
 		'Total skips discounts',
-		'Empty cart divides by zero'
+		'Discount applied twice',
+		'Negative total on full discount'
 	]);
 
-	expect(combined.added.map(({ title }) => title)).toEqual(['Empty cart divides by zero']);
-	expect(combined.repros).toEqual(['first repro', 'distinct repro']);
+	expect(combined.added.map(({ title }) => title)).toEqual([
+		'Discount applied twice',
+		'Negative total on full discount'
+	]);
+
+	expect(combined.repros).toEqual(['first repro', 'distinct repro', undefined]);
 	expect(combined.output.examinedHunks).toEqual(['h1', 'h2']);
 });
 
 test('the same defect far from an earlier finding is kept as its own report', () => {
-	const inventory = buildInventory(SOURCE);
 	const claim = ['Total skips discounts', 'a discount code is applied', 'the cart total ignores the discount'] as const;
 	const first = { output: output([finding(2, ...claim)]), repros: [] };
 	const second = { output: output([finding(28, ...claim)]), repros: [] };
 
-	expect(combineAnswers(first, second, inventory).added).toHaveLength(1);
+	expect(combineAnswers(first, second).added).toHaveLength(1);
 });

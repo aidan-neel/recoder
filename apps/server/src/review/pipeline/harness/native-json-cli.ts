@@ -23,8 +23,8 @@ interface NativeJsonSession {
 	harness: string;
 	name: string;
 	first: NativeTurn;
-	/** The turn that resumes the first turn's saved session with `message`; null when the first turn saved none. */
-	resume(message: string): NativeTurn | null;
+	/** Builds the turn that resumes the first turn's saved session with a message; null when it saved none. */
+	resume(): ((message: string) => NativeTurn) | null;
 }
 
 /**
@@ -48,10 +48,10 @@ export async function runNativeJsonCli<T>(
 			prompt: call.prompt
 		});
 
-		const message = followUp?.message(first);
-		const turn = message ? session.resume(message) : null;
+		const resume = followUp ? session.resume() : null;
+		const message = resume ? await followUp?.message(first) : null;
 
-		if (followUp && turn) await runFollowUp(env, call, sandbox, session, turn, parse, followUp);
+		if (followUp && resume && message) await runFollowUp(env, call, sandbox, session, resume(message), parse, followUp);
 
 		return first;
 	} finally {

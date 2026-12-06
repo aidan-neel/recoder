@@ -102,13 +102,14 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	run.budget.spend();
 	publishBudget(run);
 
-	const retries = nativeRetries(run);
-	let second: NativeAnswer<NativeRepro> | null = null;
+	const turns: { second?: NativeAnswer<NativeRepro> } = {};
 
 	const followUp: NativeFollowUp<NativeAnswer<NativeRepro>> = {
-		message(first) {
+		async message(first) {
+			await reviewPausePoint(signal);
+
 			const enabled = env.RECODER_NATIVE_CONTINUATION === 'on' && compact && input.speed !== 'spark';
-			const skip = followUpSkipReason(patch, retries.deadlineAt - Date.now(), enabled);
+			const skip = followUpSkipReason(patch, nativeRetries(run).deadlineAt - Date.now(), enabled);
 			const spent = !skip && !run.budget.canSpend(1, { consumeReserve: true });
 
 			if (skip || spent) {
@@ -124,7 +125,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			return followUpMessage(first.output, patch);
 		},
 		answer(result) {
-			second = result;
+			turns.second = result;
 		},
 		failed(error) {
 			events?.onLog?.(
@@ -150,7 +151,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			outputLimit: compact ? 16_384 : undefined,
 			execution,
 			onLog: (line) => events?.onLog?.(line),
-			...retries
+			...nativeRetries(run)
 		},
 		(text): NativeAnswer<NativeRepro> => {
 			const raw = extractJsonValue(text);
@@ -164,7 +165,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		followUp
 	);
 
-	const { output, repros } = second ? withFollowUp(run, first, second) : first;
+	const { output, repros } = turns.second ? withFollowUp(run, first, turns.second) : first;
 
 	applyUnitResult(
 		unit,
@@ -233,15 +234,16 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 /** Both turns as one answer, logging each follow-up finding that is new, so a run shows what the second turn added. */
 function withFollowUp<R>(run: ReviewRun, first: NativeAnswer<R>, second: NativeAnswer<R>) {
-	const combined = combineAnswers(first, second, run.inventory);
-	const dropped = second.output.findings.length - combined.added.length;
+	const combined = combineAnswers(first, second);
+	const dropped = second.output.findings.filter((finding) => !combined.added.includes(finding));
+	const place = (finding: (typeof dropped)[number]) => `${finding.file}:${finding.line ?? '?'} ${finding.title ?? ''}`;
 
 	run.events?.onLog?.(
-		`Follow-up turn returned ${second.output.findings.length} finding(s): ${combined.added.length} new, ${dropped} restated.`
+		`Follow-up turn returned ${second.output.findings.length} finding(s): ${combined.added.length} new, ${dropped.length} restated.`
 	);
 
-	for (const finding of combined.added)
-		run.events?.onLog?.(`Follow-up finding: ${finding.file}:${finding.line ?? '?'} ${finding.title ?? ''}`.trimEnd());
+	for (const finding of combined.added) run.events?.onLog?.(`Follow-up finding: ${place(finding)}`.trimEnd());
+	for (const finding of dropped) run.events?.onLog?.(`Follow-up restatement dropped: ${place(finding)}`.trimEnd());
 
 	return combined;
 }

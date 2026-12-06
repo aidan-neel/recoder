@@ -109,8 +109,11 @@ export interface NativeReviewCall {
  * it already read. The first turn's answer stands whatever happens to the second.
  */
 export interface NativeFollowUp<T> {
-	/** The second turn's message for the first turn's answer, or null to end the session after one turn. */
-	message(first: T): string | null;
+	/**
+	 * The second turn's message for the first turn's answer, or null to end the session after one turn. Asked only
+	 * when the session can be resumed, so a message is a turn that runs.
+	 */
+	message(first: T): Promise<string | null>;
 	/** Takes the second turn's parsed answer. */
 	answer(second: T): void;
 	/** Hears why the second turn failed; the review was not stopped, so the first answer stands. */

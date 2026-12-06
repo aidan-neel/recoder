@@ -71,7 +71,7 @@ export async function nativeClaudeCodeReview<T>(
 				harness: 'claude-code',
 				name: 'Claude Code',
 				first: turn(false, 'Review the proposed change using the supplied instructions.'),
-				resume: (message) => turn(true, message)
+				resume: () => (message) => turn(true, message)
 			},
 			parse,
 			followUp

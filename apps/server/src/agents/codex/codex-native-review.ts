@@ -79,7 +79,13 @@ export async function nativeCodexReview<T>(
 			harness: 'codex',
 			name: 'Codex',
 			first: turn(codexNativeArgs(flags, sandbox.paths.notes, null), FIRST_TURN),
-			resume: (message) => (session ? turn(codexNativeArgs(flags, sandbox.paths.notes, session), message) : null)
+			resume() {
+				const saved = session;
+
+				return saved && sessionTotal
+					? (message) => turn(codexNativeArgs(flags, sandbox.paths.notes, saved), message)
+					: null;
+			}
 		},
 		parse,
 		followUp

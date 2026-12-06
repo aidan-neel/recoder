@@ -2,8 +2,9 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { NativeFollowUp, NativeReviewCall } from '../../../../src/agents/contract';
+import { withBenchmarkPrices } from '../../../../src/models/model-prices';
 import { runNativeJsonCli, type NativeTurn } from '../../../../src/review/pipeline/harness/native-json-cli';
 import { linuxNativePaths, type NativeSandbox } from '../../../../src/review/pipeline/harness/native-paths';
 
@@ -79,16 +80,18 @@ function session() {
 		harness: 'fake',
 		name: 'Fake',
 		first: turn(['first'], 'Go.'),
-		resume: (message: string) => turn(['resume', 's1'], message)
+		resume: () => (message: string) => turn(['resume', 's1'], message)
 	};
 }
 
-function recorder(message: string | null) {
+/** A follow-up that answers each first turn with `message` and records what it hears; `asked` runs as it is asked. */
+function recorder(message: string | null, asked?: () => void) {
 	const heard: { answers: string[]; failures: unknown[]; firsts: string[] } = { answers: [], failures: [], firsts: [] };
 
 	const followUp: NativeFollowUp<string> = {
-		message(first) {
+		async message(first) {
 			heard.firsts.push(first);
+			asked?.();
 
 			return message;
 		},
@@ -114,7 +117,7 @@ test('a follow-up turn resumes the saved session in the same sandbox, and closin
 	let saved = '';
 	const { heard, followUp } = recorder('Look deeper.');
 
-	const resume = (message: string) => {
+	const resume = () => (message: string) => {
 		const next = turn(['resume', 's1'], message);
 		const finish = next.finish;
 
@@ -184,6 +187,52 @@ test('a follow-up turn too close to the deadline is stopped and the first answer
 	const first = await runNativeJsonCli({}, late, sandbox, session(), (text) => text, followUp);
 
 	expect(first).toBe('first answer');
-	expect(heard.failures).toHaveLength(1);
+	expect(heard.failures).toEqual([expect.objectContaining({ message: 'Model request cancelled' })]);
 	expect(sandbox.closed()).toBe(true);
+});
+
+test('a review stopped during the follow-up turn rethrows instead of keeping the first answer', async () => {
+	const sandbox = await fakeSandbox();
+	const controller = new AbortController();
+	const { heard, followUp } = recorder('Look deeper.', () => controller.abort());
+	const stopped = { ...call, signal: controller.signal };
+
+	await expect(runNativeJsonCli({}, stopped, sandbox, session(), (text) => text, followUp)).rejects.toThrow();
+	expect(heard.failures).toEqual([]);
+	expect(sandbox.closed()).toBe(true);
+});
+
+test('a session the first turn did not save is never asked for a follow-up message', async () => {
+	const sandbox = await fakeSandbox();
+	const lines: string[] = [];
+	const { heard, followUp } = recorder('Look deeper.');
+
+	recordCalls(sandbox, lines);
+
+	await runNativeJsonCli({}, call, sandbox, { ...session(), resume: () => null }, (text) => text, followUp);
+
+	expect(heard.firsts).toEqual([]);
+	expect(lines).toEqual(['first|Go.']);
+});
+
+test('each turn is its own call in the benchmark ledger, the second staged as a continuation', async () => {
+	const sandbox = await fakeSandbox();
+	const ledger = join(await mkdtemp(join(tmpdir(), 'native-ledger-')), 'usage.ndjson');
+	const env = { RECODER_BENCHMARK_LEDGER_PATH: ledger, RECODER_BENCHMARK_LEDGER_RUN: 'bench/case-1' };
+	const { followUp } = recorder('Look deeper.');
+
+	await withBenchmarkPrices('[]', () => runNativeJsonCli(env, call, sandbox, session(), (text) => text, followUp));
+
+	const rows = (await readFile(ledger, 'utf8'))
+		.trim()
+		.split('\n')
+		.map((line) => JSON.parse(line) as { type: string; stage?: string; outcome?: string });
+
+	expect(rows.filter(({ type }) => type === 'start').map(({ stage }) => stage)).toEqual([
+		'reviewer',
+		'reviewer-continuation'
+	]);
+
+	expect(rows.filter(({ type }) => type === 'finish').map(({ outcome }) => outcome)).toEqual(['ok', 'ok']);
+	await rm(dirname(ledger), { recursive: true, force: true });
 });

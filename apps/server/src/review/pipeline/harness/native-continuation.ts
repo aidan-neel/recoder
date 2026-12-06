@@ -1,6 +1,5 @@
-import type { ReviewInventory } from '../inventory.js';
 import type { ReviewerOutput } from '../reviewer.js';
-import { claimTerms, lineAnchor, sameClaim } from './findings.js';
+import { termsOf } from './findings.js';
 import type { nativePatch } from './native-prompt.js';
 
 type ReviewerFinding = ReviewerOutput['findings'][number];
@@ -16,8 +15,14 @@ const TINY_CHANGE_LINES = 6;
 /** How far from a reported line the follow-up looks for sibling defects. */
 const SIBLING_LINES = 40;
 
-/** A follow-up report this close to a first-turn report, claiming the same defect, restates it. */
+/** A follow-up report this close to an earlier report can restate it. */
 const RESTATED_LINES = 10;
+
+/** Shared trigger and consequence terms, as a Dice coefficient, at which a nearby report restates another. */
+const RESTATED_OVERLAP = 0.6;
+
+/** Most trigger and consequence terms a restatement adds to the report it repeats. */
+const RESTATED_NEW_TERMS = 1;
 
 const MAX_FINDING_TARGETS = 8;
 const MAX_FILE_TARGETS = 8;
@@ -76,43 +81,47 @@ export function followUpMessage(first: ReviewerOutput, patch: NativePatch): stri
 }
 
 /**
- * Indexes of the follow-up findings to keep. A follow-up finding restates an earlier one, from either turn, when it
- * sits in the same file within `RESTATED_LINES` lines of it and claims the same defect, with the text of its own line
- * left out of the comparison. A different failure mode at the same place keeps its own finding.
+ * Whether follow-up finding `b` restates `a`: same file and side, both anchored within `RESTATED_LINES` lines of
+ * each other (or both unanchored), and either the same title or the same trigger and consequence. Sibling failure
+ * modes the follow-up is asked for share the function's vocabulary, so overlap alone would drop them: a sibling adds
+ * what makes it different ("twice", "negative"), while a restatement adds at most one term of its own.
  */
-function newFollowUpFindings(
-	first: ReviewerFinding[],
-	second: ReviewerFinding[],
-	inventory: ReviewInventory
-): number[] {
-	const claim = (finding: ReviewerFinding) =>
-		claimTerms(
-			{
-				title: finding.title,
-				message: finding.body,
-				claim: finding.claim,
-				ruleId: finding.ruleId ?? undefined,
-				smell: finding.smell ?? undefined,
-				file: finding.file,
-				symbol: finding.symbol ?? undefined
-			},
-			lineAnchor(inventory, finding.file, finding.line ?? undefined, finding.side ?? 'new')
-		);
+function restates(a: ReviewerFinding, b: ReviewerFinding): boolean {
+	if (a.file !== b.file || (a.side ?? 'new') !== (b.side ?? 'new')) return false;
+	if (a.line && b.line ? Math.abs(a.line - b.line) > RESTATED_LINES : Boolean(a.line) !== Boolean(b.line)) return false;
 
+	const title = (finding: ReviewerFinding) => termsOf(finding.title ?? '').join(' ');
+
+	if (title(a) && title(a) === title(b)) return true;
+
+	const earlier = effectTerms(a);
+	const later = effectTerms(b);
+	const added = [...later].filter((term) => !earlier.has(term)).length;
+
+	return added <= RESTATED_NEW_TERMS && overlap(earlier, later) >= RESTATED_OVERLAP;
+}
+
+/** What sets a defect off and what it breaks; the body stands in when the reviewer stated neither. */
+function effectTerms(finding: ReviewerFinding): Set<string> {
+	const stated = `${finding.claim.trigger} ${finding.claim.consequence}`.trim();
+
+	return new Set(termsOf(stated || finding.body));
+}
+
+/** The Dice coefficient of two term sets. */
+function overlap(a: Set<string>, b: Set<string>): number {
+	const shared = [...a].filter((term) => b.has(term)).length;
+
+	return a.size + b.size ? (2 * shared) / (a.size + b.size) : 0;
+}
+
+/** Indexes of the follow-up findings that restate no earlier finding of either turn. */
+function newFollowUpFindings(first: ReviewerFinding[], second: ReviewerFinding[]): number[] {
 	const kept: ReviewerFinding[] = [...first];
 	const indexes: number[] = [];
 
 	for (const [index, finding] of second.entries()) {
-		const terms = claim(finding);
-
-		const restates = kept.some(
-			(earlier) =>
-				earlier.file === finding.file &&
-				Math.abs((earlier.line ?? 0) - (finding.line ?? 0)) <= RESTATED_LINES &&
-				sameClaim(claim(earlier), terms)
-		);
-
-		if (restates) continue;
+		if (kept.some((earlier) => restates(earlier, finding))) continue;
 		kept.push(finding);
 		indexes.push(index);
 	}
@@ -132,10 +141,9 @@ export interface NativeAnswer<R> {
  */
 export function combineAnswers<R>(
 	first: NativeAnswer<R>,
-	second: NativeAnswer<R>,
-	inventory: ReviewInventory
+	second: NativeAnswer<R>
 ): NativeAnswer<R | undefined> & { added: ReviewerFinding[] } {
-	const kept = newFollowUpFindings(first.output.findings, second.output.findings, inventory);
+	const kept = newFollowUpFindings(first.output.findings, second.output.findings);
 	const added = kept.map((index) => second.output.findings[index]);
 	const examined = new Set([...first.output.examinedHunks, ...second.output.examinedHunks]);
 
