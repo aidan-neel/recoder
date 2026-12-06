@@ -36,7 +36,7 @@ import { OAUTH_TIMEOUT_MS } from './api/types';
 import { OpenCodeAgentRun, refusesStructuredOutput } from './opencode-agent-session';
 import { openCodeChat } from './opencode-chat';
 import { normalizeCatalog, normalizeModels, normalizeProviders, type CatalogProvider } from './opencode-catalog';
-import { OpenCodeError } from './opencode-error';
+import { keyless, OpenCodeError } from './opencode-error';
 import { nativeOpenCodeReview } from './opencode-native-review';
 import { localOpenCodeEndpoint } from './opencode-endpoint';
 import { OpenCodeServer, findOpenCode, probeVersion, type ServerRequest } from './opencode-server';
@@ -301,9 +301,11 @@ export class OpenCodeAgent implements AgentAdapter {
 	async nativeVllmReview<T>(target: ModelConfig, call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
 		const reply = await this.withVllmProvider(target, (agent, model) =>
 			this.retriedReview(call, () =>
-				nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), String, [
-					target.apiKey
-				])
+				keyless([target.apiKey], () =>
+					nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), String, [
+						target.apiKey
+					])
+				)
 			)
 		);
 
@@ -329,23 +331,25 @@ export class OpenCodeAgent implements AgentAdapter {
 				withRetries({ signal: opts.signal }, deadline, (timeoutMs) => {
 					usage = null;
 
-					return meter.attempt(
-						opts.signal ?? new AbortController().signal,
-						(signal) =>
-							openCodeChat(
-								{ server: agent.server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
-								{
-									...opts,
-									model: routed,
-									reasoningEffort,
-									signal,
-									timeoutMs,
-									onUsage(value) {
-										usage = value;
+					return keyless([apiKey], () =>
+						meter.attempt(
+							opts.signal ?? new AbortController().signal,
+							(signal) =>
+								openCodeChat(
+									{ server: agent.server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
+									{
+										...opts,
+										model: routed,
+										reasoningEffort,
+										signal,
+										timeoutMs,
+										onUsage(value) {
+											usage = value;
+										}
 									}
-								}
-							),
-						() => false
+								),
+							() => false
+						)
 					);
 				})
 			);

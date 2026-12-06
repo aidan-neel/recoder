@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { OpenCodeError, openCodeLlmError, typedFailure } from '../../../src/agents/opencode/opencode-error';
-import { isProviderThrottle, isTransientLlmError, UsageLimitError } from '../../../src/models/llm/errors';
+import { keyless, OpenCodeError, openCodeLlmError, typedFailure } from '../../../src/agents/opencode/opencode-error';
+import { isProviderThrottle, isTransientLlmError, LlmError, UsageLimitError } from '../../../src/models/llm/errors';
 
 describe('OpenCode 2 failure types', () => {
 	test('a dropped connection, a timeout and a provider fault retry like any endpoint’s, even without a status', () => {
@@ -55,4 +55,17 @@ describe('OpenCode call failures', () => {
 		expect(unreadable.message).toContain('data.id');
 		expect(isTransientLlmError(unreadable)).toBe(false);
 	});
+});
+
+test('an attempt run keyless throws its model error without the key, still typed so a retry sees it', async () => {
+	const failure = new LlmError(500, 'upstream failed for local-vllm-key-1234');
+
+	failure.detail = 'Authorization: local-vllm-key-1234';
+
+	const error = await keyless(['local-vllm-key-1234'], () => Promise.reject(failure)).catch((e: unknown) => e);
+
+	expect(error).toBe(failure);
+	expect(failure.message).toBe('upstream failed for [redacted]');
+	expect(failure.detail).not.toContain('local-vllm-key-1234');
+	expect(isTransientLlmError(error)).toBe(true);
 });

@@ -126,3 +126,18 @@ export function withServerLog(
 
 	return error;
 }
+
+/**
+ * `attempt`, with `secrets` removed from the words of a model error it throws. The error keeps its type and status, so
+ * a retry still sees what failed, and the retry's notice of it cannot print a key the provider echoed back.
+ */
+export function keyless<T>(secrets: readonly string[], attempt: () => Promise<T>): Promise<T> {
+	return attempt().catch((error: unknown) => {
+		if (error instanceof LlmError) {
+			error.message = providerErrorText(error, secrets);
+			if (error.detail) error.detail = providerErrorText(error.detail, secrets);
+		}
+
+		throw error;
+	});
+}
