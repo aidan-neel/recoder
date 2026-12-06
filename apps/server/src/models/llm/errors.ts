@@ -70,7 +70,7 @@ export function isProviderThrottle(err: LlmError): boolean {
  * Dropped sockets and overloaded servers (vLLM restarts, proxies) are worth another try; bad requests are not.
  * A spent plan never retries: an agent CLI raises {@link UsageLimitError} for it.
  */
-export function isTransientLlmError(err: unknown): boolean {
+export function isTransientLlmError(err: unknown): err is LlmError {
 	if (!(err instanceof LlmError) || err instanceof UsageLimitError) return false;
 	if (TRANSIENT_STATUS.has(err.status)) return true;
 	if (err.status !== 0 || /cancelled|timed out|truncated/i.test(err.message)) return false;

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codex } from '../../src/agents/codex/codex';
 import { LlmError } from '../../src/models/llm';
+import * as retry from '../../src/models/llm/retry';
 import { matchKey, type Adjudications } from '../../src/eval/benchmark-labels';
 import { matchLines } from '../../src/eval/benchmark-matches-report';
 import { judgeModel, rescoredRecords, scoreRun, type Judge } from '../../src/eval/benchmark-scoring';
@@ -19,7 +20,7 @@ afterEach(() => {
 	globalThis.fetch = originalFetch;
 });
 
-test('a metered judge failure settles before a second call is attempted', async () => {
+test('a metered judge failure settles in the ledger before Recoder retries it', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'judge-spend-'));
 	const ledger = join(root, 'usage.ndjson');
 
@@ -40,13 +41,15 @@ test('a metered judge failure settles before a second call is attempted', async 
 		.mockRejectedValueOnce(new LlmError(502, 'Fixture upstream failed'))
 		.mockResolvedValueOnce('{}');
 
+	const wait = spyOn(retry, 'sleep').mockResolvedValue();
+
 	try {
 		Object.assign(process.env, env);
 
 		const judge = judgeModel('codex:gpt-6.1-terra', undefined);
 
-		await expect(judge.chat('system', 'user')).rejects.toThrow('Fixture upstream failed');
 		await expect(judge.chat('system', 'user')).resolves.toBe('{}');
+		expect(wait.mock.calls.map(([ms]) => ms)).toEqual([1_000]);
 
 		const rows = (await Bun.file(ledger).text())
 			.trim()
@@ -58,6 +61,7 @@ test('a metered judge failure settles before a second call is attempted', async 
 	} finally {
 		fetch.mockRestore();
 		complete.mockRestore();
+		wait.mockRestore();
 
 		for (const [key, value] of Object.entries(previous)) {
 			if (value === undefined) delete process.env[key];
@@ -161,6 +165,27 @@ test('a rescore starts no review and asks the judge nothing again about findings
 	expect(judged).toBe(calls);
 	expect(second[0]![0]!.score).toEqual(first[0]![0]!.score);
 	expect(requests.every((request) => request.startsWith('GET '))).toBe(true);
+});
+
+test.each([
+	['a transient failure the judge already retried', new LlmError(503, 'Fixture overloaded'), 1],
+	['a judge timeout', new LlmError(0, 'Model request timed out after 300s'), 2]
+])('%s is asked of the judge %i time(s) before the run is left unscored', async (_name, failure, asked) => {
+	let judged = 0;
+
+	const judge: Judge = {
+		chat: async () => {
+			judged++;
+
+			throw failure;
+		},
+		model: { model: `judge-${crypto.randomUUID()}`, provider: 'test', effort: null }
+	};
+
+	const scored = await scoreRun(judge, { id: 'pr-1', defects: [defect] }, { ...run }, 'http://server', {}, []);
+
+	expect(scored.score).toBeNull();
+	expect(judged).toBe(asked);
 });
 
 /**

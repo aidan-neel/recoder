@@ -1,7 +1,10 @@
 import type { AgentAdapter, NativeReviewCall } from '../../../agents/contract.js';
 import { opencode } from '../../../agents/opencode/opencode.js';
 import { agentById } from '../../../agents/registry.js';
+import { retryNotice } from '../../../models/llm/retry.js';
 import type { ModelConfig } from '../../../models/models.js';
+import { reviewNow } from '../../session/review-control.js';
+import type { ReviewRun } from './context.js';
 
 /** One native review call on a model, parsed by `parse`. */
 type NativeReview = <T>(call: NativeReviewCall, parse: (text: string) => T) => Promise<T>;
@@ -16,4 +19,15 @@ export function nativeReviewer(config: ModelConfig): { agent: AgentAdapter | nul
 	const agent = agentById(config.provider);
 
 	return { agent, review: agent?.nativeReview?.bind(agent) };
+}
+
+/**
+ * What a native review call needs to retry a provider's transient failure: the review's deadline on the `Date.now`
+ * clock, and a log line for each wait, so a review that is only waiting says why.
+ */
+export function nativeRetries(run: ReviewRun): Pick<NativeReviewCall, 'deadlineAt' | 'onRetry'> {
+	return {
+		deadlineAt: Date.now() + run.deadlineAt - reviewNow(),
+		onRetry: (wait) => run.events?.onLog?.(`Native review: ${retryNotice(wait)}`)
+	};
 }

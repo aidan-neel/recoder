@@ -5,8 +5,10 @@ import { useFakeOpenCode } from './fake-opencode';
  * app's HTML page on GET and 405 on POST), wraps replies in `{ data }`, queues a prompt and ends the turn with an
  * `idle` message that `wait` and the message list report. The reply depends on the prompt: `denied`
  * (a provider's 403), `auth`, `no-route` (fails before the model answers, so only `idle` carries the error),
- * `logged` (fails without details and logs the cause to stderr, with a key in it), `retry-<type>` (OpenCode retries a
- * provider failure of that type until interrupted), `slow` (runs until interrupted), `no-wait` (the wait route answers 503), `crash`
+ * `logged` (fails without details and logs the cause to stderr, with a key in it), `quota` (a spent plan whose message
+ * echoes a key), `retry-<type>` (OpenCode retries a provider failure of that type until interrupted), `twice-retry-<type>`
+ * (the same on the first two prompts with that text, then a reply; both read only the prompt's first line, so an
+ * instruction a caller adds after it does not hide them), `slow` (runs until interrupted), `no-wait` (the wait route answers 503), `crash`
  * (the server exits mid-turn) and `deaf` (the server closes its port mid-turn and exits only seconds later). Like the real one it keeps its sessions on disk, under `HOME`, so a server started
  * after a crash still lists the unfinished turn. Every turn announces its step twice, as a retried provider call
  * does. Like the real one, a fresh server lists no plugins until its location has loaded, and its model list until
@@ -24,6 +26,7 @@ const streams = new Set();
 const encoder = new TextEncoder();
 const sessions = Object.fromEntries(Object.entries(saved.sessions).map(([id, messages]) => [id, { messages, waiters: [], running: false }]));
 const attempts = { att_1: 0 };
+const prompted = {};
 const mcp = {};
 let count = saved.count;
 let made = saved.made;
@@ -39,12 +42,14 @@ const tokens = { input: 10, output: 4, reasoning: 2, cache: { read: 1, write: 0 
 const failures = {
 	denied: { type: 'provider.http', message: 'Free tier is not available here.', status: 403 },
 	auth: { type: 'provider.auth', message: 'Key revoked' },
-	logged: { type: 'provider.unknown' }
+	logged: { type: 'provider.unknown' },
+	quota: { type: 'provider.quota', message: 'Insufficient balance for key sk-live-abcdefgh12345' }
 };
 
 const retries = {
 	'retry-rate-limit': { type: 'provider.rate-limit', message: 'fake says 429', status: 429 },
 	'retry-transport': { type: 'provider.transport', message: 'ECONNREFUSED: Unable to connect.' },
+	'retry-internal': { type: 'provider.internal', message: 'fake says 500', status: 500 },
 	'retry-invalid': { type: 'provider.invalid-request', message: 'bad field', status: 400 }
 };
 
@@ -76,8 +81,11 @@ async function run(id, session, text) {
 		for (const release of session.waiters.splice(0)) release();
 		return;
 	}
-	if (retries[text]) {
-		session.messages.push({ id: assistant, type: 'assistant', content: [], retry: { attempt: 2, at: 0, error: retries[text] } });
+	const mode = text.split('\\n')[0];
+	prompted[mode] = (prompted[mode] ?? 0) + 1;
+	const retry = retries[mode] ?? (mode.startsWith('twice-') && prompted[mode] <= 2 ? retries[mode.slice(6)] : undefined);
+	if (retry) {
+		session.messages.push({ id: assistant, type: 'assistant', content: [], retry: { attempt: 2, at: 0, error: retry } });
 		save();
 		await new Promise((resolve) => (session.interrupt = resolve));
 		session.messages.pop();

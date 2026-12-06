@@ -31,11 +31,32 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  * 5s, 10s, 20s… capped at 60s when a router passed on a provider's throttle,
  * which only lifts once the provider's window moves on.
  */
-function retryWait(err: unknown, tries: number): number {
+export function retryWait(err: unknown, tries: number): number {
 	if (err instanceof LlmError && isProviderThrottle(err)) return Math.min(60_000, 5_000 * 2 ** tries);
 
 	return Math.min(15_000, 1_000 * 2 ** tries);
 }
+
+/** A transient failure being waited out: its error, how long until the next try, and which retry of how many. */
+export interface RetryWait {
+	error: LlmError;
+	waitMs: number;
+	retry: number;
+	retries: number;
+}
+
+/** What a person reads while a call waits out a transient failure. */
+export function retryNotice({ error, waitMs, retry, retries }: RetryWait): string {
+	const cause = isProviderThrottle(error) ? 'Rate-limited' : `Provider error (${redacted(error.message, [])})`;
+
+	return `${cause}, retrying in ${Math.ceil(waitMs / 1000)}s (retry ${retry} of ${retries})`;
+}
+
+/**
+ * The retry settings of one request: its signal, how many retries it may make (`RECODER_LLM_RETRIES` when unset),
+ * and `onRetry`, which hears each wait before it starts, so a call that is only waiting does not look stuck.
+ */
+type RetryOptions = Pick<ChatOptions, 'signal' | 'maxRetries'> & { onRetry?: (wait: RetryWait) => void };
 
 /**
  * Run one model request, retrying transient failures with backoff
@@ -43,7 +64,7 @@ function retryWait(err: unknown, tries: number): number {
  * callers stop once text has reached the user.
  */
 export async function withRetries<T>(
-	opts: Pick<ChatOptions, 'signal' | 'timeoutMs' | 'provider' | 'maxRetries'>,
+	opts: RetryOptions,
 	deadline: number,
 	attempt: (timeoutMs: number) => Promise<T>,
 	canRetry: () => boolean = () => true
@@ -64,7 +85,8 @@ export async function withRetries<T>(
 				Date.now() + wait >= deadline - 5_000
 			)
 				throw err;
-			console.warn(`[llm] ${redacted((err as Error).message, [])} — retrying in ${wait / 1000}s (${tries + 1}/${max})`);
+			console.warn(`[llm] ${redacted(err.message, [])} — retrying in ${wait / 1000}s (${tries + 1}/${max})`);
+			opts.onRetry?.({ error: err, waitMs: wait, retry: tries + 1, retries: max });
 			await sleep(wait, opts.signal);
 		}
 	}

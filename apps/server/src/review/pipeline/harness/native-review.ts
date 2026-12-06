@@ -13,7 +13,7 @@ import { assignCoverage } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
-import { nativeReviewer } from './native-reviewer.js';
+import { nativeRetries, nativeReviewer } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { nativeRepros, verifyNativeRepro } from './native-verification.js';
@@ -112,7 +112,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			diff: patch.diff,
 			signal,
 			outputLimit: compact ? 16_384 : undefined,
-			execution
+			execution,
+			...nativeRetries(run)
 		},
 		(text) => {
 			const raw = extractJsonValue(text);

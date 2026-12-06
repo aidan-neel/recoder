@@ -10,7 +10,7 @@ import {
 	recordLlmSuccess,
 	releaseLlmSlot
 } from '../../../models/llm/limiter.js';
-import { sleep } from '../../../models/llm/retry.js';
+import { retryNotice, retryWait, sleep } from '../../../models/llm/retry.js';
 import { isAuthFailure, isUsageLimit, modelFailure } from '../../../models/model-failure.js';
 import { currentReviewControl, reviewNow, reviewPausePoint } from '../../session/review-control.js';
 import { REVIEW_POLICY } from '../../session/review-policy.js';
@@ -52,9 +52,6 @@ const ANSWER_STEPS = 2;
  */
 const REFUSED_TOOL_STEPS = 2;
 
-/** How long to wait before resuming after a provider's transient failure, per attempt so far. */
-const RESUME_BACKOFF_MS = 5_000;
-
 /** Why a step still open when the run closes has failed: the session ended before the step did. */
 const SESSION_CLOSED = new Error('the OpenCode session closed before the model step finished');
 
@@ -74,6 +71,8 @@ class NativeRun<T> {
 	private interrupt: Interrupt | null = null;
 	private toolsOn: boolean;
 	private repaired = 0;
+	/** Provider failures resumed so far, which set the backoff apart from the schema repairs sharing their budget. */
+	private resumed = 0;
 	private readonly sessionId = newAgentId();
 	private readonly opBudget: number | null;
 	private prompts = 0;
@@ -279,8 +278,17 @@ class NativeRun<T> {
 		const logged = err.detail ? `\n${err.detail}` : '';
 
 		if (isTransientLlmError(err) && this.canRepair()) {
+			const wait = Math.min(retryWait(err, this.resumed++), Math.max(0, this.limits.deadlineAt - reviewNow()));
+
 			opts.onLog?.(`${opts.label} hit a provider error; resuming: ${err.message}${logged}`);
-			await sleep(RESUME_BACKOFF_MS * this.repaired, opts.signal).catch(() => {});
+
+			opts.onProgress?.(
+				'throttled',
+				0,
+				retryNotice({ error: err, waitMs: wait, retry: this.resumed, retries: REVIEW_POLICY.schemaRepairAttempts })
+			);
+
+			await sleep(wait, opts.signal).catch(() => {});
 			throwIfAborted(opts.signal);
 
 			return { next: RESUME };

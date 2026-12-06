@@ -174,7 +174,7 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 		const text = cleanBenchText(event?.step ?? line);
 
 		if (!text) return;
-		if (!event) said = text.startsWith('recoder: ') ? [text] : [...said.slice(-4), text];
+		if (!event) said = workerSaid(said, text);
 		if (event?.step === 'Adjudicating') entry.status = 'adjudicating';
 		if (event?.step === 'verify') entry.verifying = true;
 		if (event?.step === 'consolidation') entry.verifying = false;
@@ -202,12 +202,49 @@ async function worker(run: CaseRun, entry: BenchCase, phase: 'review' | 'score')
 	if (code !== 0) throw new Error(workerFailure(phase, code, said, logFile));
 }
 
+/** How much of a worker's error its case shows; `events.log` keeps all of it. */
+const SAID_CHARS = 600;
+
+/** How many of a worker's last lines its case shows when they are not part of an error it told. */
+const RAW_LINES = 5;
+
+const HEADLINE = 'recoder: ';
+
+/** Where a worker's kept error stops and its last lines start, once the error outgrew {@link SAID_CHARS}. */
+const GAP = '…';
+
 /**
- * Why a case's worker failed, from the lines it printed that were not progress events: with `-p` its error starts at a
- * `recoder: …` line, and a crash leaves its last raw lines. The log path follows for the full history.
+ * The lines a failed worker's reason is told from, with `text` added. With `-p` its error starts at a `recoder: …`
+ * line and can run over several (a schema error lists its issues), so that line and the ones after it are kept
+ * together, up to {@link SAID_CHARS}. Past that, and before any such line, its last {@link RAW_LINES} lines are
+ * kept too, so a crash after a `recoder:` warning still shows how it ended.
+ */
+export function workerSaid(said: readonly string[], text: string): string[] {
+	if (text.startsWith(HEADLINE)) return [text];
+	if (!said[0]?.startsWith(HEADLINE)) return [...said, text].slice(-RAW_LINES);
+
+	const { head, tail } = parts(said);
+
+	if (!tail && head.join(' ').length < SAID_CHARS) return [...said, text];
+
+	return [...head, GAP, ...[...(tail ?? []), text].slice(-RAW_LINES)];
+}
+
+/** The lines {@link workerSaid} kept, split into the error it told and the last lines after its gap, if it has one. */
+function parts(said: readonly string[]): { head: readonly string[]; tail?: readonly string[] } {
+	const gap = said.indexOf(GAP);
+
+	return gap < 0 ? { head: said } : { head: said.slice(0, gap), tail: said.slice(gap + 1) };
+}
+
+/**
+ * Why a case's worker failed, from the lines {@link workerSaid} kept: its error, its lines joined as one and then any
+ * last lines after it, or a crash's last raw lines. The log path follows for the full history.
  */
 export function workerFailure(phase: string, code: number | null, said: readonly string[], logFile: string): string {
-	const reason = said.map((line) => line.replace(/^recoder: /, '')).join(' · ');
+	const { head, tail } = parts(said);
+	const told = head[0]?.startsWith(HEADLINE) && head.join(' ').slice(HEADLINE.length, HEADLINE.length + SAID_CHARS);
+	const reason = told ? [told, ...(tail ? [tail.join(' · ')] : [])].join(` ${GAP} `) : said.join(' · ');
 
 	return reason
 		? `${phase} failed: ${reason} (exit ${code}; log: ${logFile})`

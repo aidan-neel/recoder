@@ -9,6 +9,7 @@ import type {
 } from '@recoder/shared';
 import type { LlmError } from '../models/llm/errors';
 import type { ChatOptions } from '../models/llm/types';
+import type { RetryWait } from '../models/llm/retry';
 
 /**
  * The contract every agent CLI adapter implements. `docs/agents/adapter-contract.md` explains it; the registry
@@ -92,6 +93,10 @@ export interface NativeReviewCall {
 	outputLimit?: number;
 	/** Give shell commands a writable scratch snapshot for time-bounded offline tests. */
 	execution?: boolean;
+	/** When the review must be over (`Date.now` time): an adapter that retries a provider's transient failure stops by then. */
+	deadlineAt?: number;
+	/** Hears each wait before an adapter retries a provider's transient failure, so a review that waits says why. */
+	onRetry?: (wait: RetryWait) => void;
 }
 
 /** A concurrency cap of its own: the env var that sets it, and the cap when that is unset. */
