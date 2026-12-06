@@ -18,7 +18,8 @@ import { LlmError, UsageLimitError } from '../../models/llm/errors';
 import { withFieldFallback } from '../../models/llm/request-fields';
 import { outOfUsage } from '../../models/out-of-usage';
 import { withUsageResources } from '../../models/usage-resources';
-import type { ChatOptions } from '../../models/llm/types';
+import { withRetries } from '../../models/llm/retry';
+import { DEFAULT_TIMEOUT_MS, type ChatOptions } from '../../models/llm/types';
 import { vllmOutputTokens } from '../../models/vllm/vllm-models';
 import { vllmHost } from '../../models/vllm/vllm-store';
 import type {
@@ -275,27 +276,44 @@ export class OpenCodeAgent implements AgentAdapter {
 		return localOpenCodeEndpoint(await (await this.server.api()).connected(), model);
 	}
 
+	/**
+	 * A native review, made again from a fresh session and sandbox after a provider's transient failure, with the
+	 * backoff, limit and deadline of every model call: OpenCode 2 no longer retries by itself (see `V2Api.prompt`).
+	 */
+	private retriedReview<T>(call: NativeReviewCall, review: () => Promise<T>): Promise<T> {
+		return withRetries({ signal: call.signal, onRetry: call.onRetry }, call.deadlineAt ?? Infinity, review);
+	}
+
 	async nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
 		const ledger = this.env.RECODER_BENCHMARK_LEDGER_PATH ?? this.env.RECODER_DEVIN_LEDGER_PATH;
 		const selfHosted = !!ledger && (await this.isSelfHosted(call.model).catch(() => false));
 
-		return nativeOpenCodeReview(this.env, 'opencode', call, (options) => this.openRun(options), parse, [], selfHosted);
+		return this.retriedReview(call, () =>
+			nativeOpenCodeReview(this.env, 'opencode', call, (options) => this.openRun(options), parse, [], selfHosted)
+		);
 	}
 
 	/**
 	 * The reply is parsed outside {@link withVllmProvider}, which rewrites every error it sees to hide the key, so a
-	 * parse failure reaches the caller as the parser threw it and a malformed-output retry still recognizes it.
+	 * parse failure reaches the caller as the parser threw it and a malformed-output retry still recognizes it. For
+	 * the same reason the retry runs inside it, where a failure is still typed.
 	 */
 	async nativeVllmReview<T>(target: ModelConfig, call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
 		const reply = await this.withVllmProvider(target, (agent, model) =>
-			nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), String, [
-				target.apiKey
-			])
+			this.retriedReview(call, () =>
+				nativeOpenCodeReview(this.env, 'vllm', call, (options) => agent.openRun({ ...options, model }), String, [
+					target.apiKey
+				])
+			)
 		);
 
 		return parse(reply);
 	}
 
+	/**
+	 * One judge call to a vLLM server. A transient failure is retried inside {@link withVllmProvider}, where it is
+	 * still typed, and each try is its own benchmark ledger attempt, settled before the next one starts.
+	 */
 	async completeVllm(
 		target: Pick<ModelConfig, 'baseUrl' | 'apiKey' | 'model' | 'reasoningEffort' | 'contextWindow'>,
 		opts: Pick<ChatOptions, 'messages' | 'jsonMode' | 'signal' | 'timeoutMs'>
@@ -304,26 +322,32 @@ export class OpenCodeAgent implements AgentAdapter {
 		let usage: TokenUsage | null = null;
 		const meter = new BenchmarkSpend(this.env, model, model, () => usage, 'vllm', 'judge');
 		const metric = withTokenStage('other', () => trackTokenCall(model, this.id));
+		const deadline = Date.now() + (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
 		try {
-			const reply = await meter.attempt(
-				opts.signal ?? new AbortController().signal,
-				(signal) =>
-					this.withVllmProvider(target, (agent, routed) =>
-						openCodeChat(
-							{ server: agent.server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
-							{
-								...opts,
-								model: routed,
-								reasoningEffort,
-								signal,
-								onUsage(value) {
-									usage = value;
+			const reply = await this.withVllmProvider(target, (agent, routed) =>
+				withRetries({ signal: opts.signal }, deadline, (timeoutMs) => {
+					usage = null;
+
+					return meter.attempt(
+						opts.signal ?? new AbortController().signal,
+						(signal) =>
+							openCodeChat(
+								{ server: agent.server, efforts: async () => (reasoningEffort ? [reasoningEffort] : null) },
+								{
+									...opts,
+									model: routed,
+									reasoningEffort,
+									signal,
+									timeoutMs,
+									onUsage(value) {
+										usage = value;
+									}
 								}
-							}
-						)
-					),
-				() => false
+							),
+						() => false
+					);
+				})
 			);
 
 			metric.complete();

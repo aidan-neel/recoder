@@ -10,7 +10,7 @@ import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { withNativeOutputRetry } from './native-output.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
-import { nativeReviewer } from './native-reviewer.js';
+import { nativeRetries, nativeReviewer } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
 import { scopedUnits } from './native-scopes.js';
 import { completeReview } from './summary.js';
@@ -42,7 +42,8 @@ function nativeCaller(run: ReviewRun, config: ModelConfig, revision: NonNullable
 			prompt,
 			diff,
 			signal: run.controller.signal,
-			outputLimit: 4096
+			outputLimit: 4096,
+			...nativeRetries(run)
 		};
 
 		await reviewPausePoint(call.signal);

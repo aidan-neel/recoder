@@ -1,4 +1,5 @@
 import { chatCompletion } from '../models/llm';
+import { withRetries } from '../models/llm/retry';
 import { opencode } from '../agents/opencode/opencode';
 import { BenchmarkSpend, withBenchmarkJudge } from '../agents/benchmark-spend';
 import { findingTier, type Finding, type ReasoningEffort, type TokenUsage } from '@recoder/shared';
@@ -42,7 +43,8 @@ const JUDGE_TIMEOUT_MS = 5 * 60_000;
 /**
  * The judge as a chat function, plus the model it names for the report. Only
  * the connection fields go to the call; the config itself, which holds the
- * API key, is never logged or written.
+ * API key, is never logged or written. A metered judge retries a transient
+ * failure around its ledger attempt, so each try is settled before the next.
  */
 export function judgeModel(choice: string, effort: ReasoningEffort | undefined, signal?: AbortSignal): Judge {
 	initReviewSettings();
@@ -69,7 +71,7 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 		let usage: TokenUsage | null = null;
 		const meteredApi = config.provider !== 'devin' && process.env.RECODER_BENCHMARK_ALL_HARNESSES === '1';
 
-		const call = (signal?: AbortSignal) =>
+		const call = (signal?: AbortSignal, timeoutMs = JUDGE_TIMEOUT_MS) =>
 			withBenchmarkJudge(() =>
 				chatCompletion({
 					provider: config.provider,
@@ -84,7 +86,7 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 					jsonMode: true,
 					temperature: 0,
 					seed: JUDGE_SEED,
-					timeoutMs: JUDGE_TIMEOUT_MS,
+					timeoutMs,
 					...(meteredApi && { maxRetries: 0 }),
 					signal,
 					onUsage: (value) => {
@@ -106,7 +108,15 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 			config.provider === 'opencode' && (await opencode.isSelfHosted(config.model).catch(() => false))
 		);
 
-		return meter.attempt(signal ?? new AbortController().signal, call, () => false);
+		return withRetries({ signal }, Date.now() + JUDGE_TIMEOUT_MS, (timeoutMs) => {
+			usage = null;
+
+			return meter.attempt(
+				signal ?? new AbortController().signal,
+				(attempt) => call(attempt, timeoutMs),
+				() => false
+			);
+		});
 	};
 
 	return {
