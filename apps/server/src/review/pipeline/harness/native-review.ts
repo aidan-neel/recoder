@@ -16,7 +16,7 @@ import { nativePatch, nativePrompt } from './native-prompt.js';
 import { nativeRetries, nativeReviewer } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
-import { nativeRepros, verifyNativeRepro } from './native-verification.js';
+import { applyNativeRepro, nativeRepros, verifyNativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
 import { understandChanges } from './understand.js';
@@ -161,7 +161,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			try {
 				events?.onLog?.(`Checking functional repro for ${candidate.candidateId}`);
 
-				candidate.verification = await verifyNativeRepro(
+				const verification = await verifyNativeRepro(
 					repro,
 					(tree, command) =>
 						runNativeCheck(
@@ -173,7 +173,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 					(command, content, code) => run.evidence.recordRun(command, content, code)
 				);
 
-				events?.onLog?.(`Functional repro: ${candidate.verification.reason}`);
+				applyNativeRepro(candidate, verification);
+
+				events?.onLog?.(`Functional repro: ${verification.reason}`);
 				publishHeldBack(candidate, run.ledger);
 			} catch {
 				signal.throwIfAborted();
