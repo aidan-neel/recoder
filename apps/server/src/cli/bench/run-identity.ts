@@ -55,14 +55,15 @@ const NATIVE_ARM_FLAGS = [
 
 /**
  * The flags every bench worker runs with: the fixed benchmark settings, and the native levers set for this arm, so a
- * run's identity tells its arms apart. A lever set to `0` is off, the same as unset, so it is left out.
+ * run's identity tells its arms apart. A blank lever is unset; `0` is kept, since it turns off a lever that is on by
+ * default.
  */
 export function benchWorkerFlags(config: BenchConfig, environment: NodeJS.ProcessEnv = process.env) {
 	const arm = Object.fromEntries(
 		NATIVE_ARM_FLAGS.flatMap((name) => {
 			const value = environment[name]?.trim();
 
-			return value && value !== '0' ? [[name, value]] : [];
+			return value ? [[name, value]] : [];
 		})
 	);
 

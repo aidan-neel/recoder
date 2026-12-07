@@ -1,7 +1,6 @@
 import { REASONING_EFFORTS } from '@recoder/shared';
 import { z } from 'zod';
 import { NATIVE_LENS_IDS } from './review/pipeline/harness/native-lenses';
-import { NATIVE_COMMAND_TIMEOUT_SEC } from './review/pipeline/harness/native-paths';
 import { decodeSecretKey } from './secrets/key-format';
 
 /**
@@ -74,24 +73,37 @@ const tlsModeSchema = z.preprocess((value) => (value === 'off' ? 'off' : undefin
 /** The address Caddy's admin API answers at, from the server's point of view on the Compose network. */
 const caddyAdminSchema = z.preprocess((value) => (value === '' ? undefined : value), z.url().optional());
 
-/** A benchmark switch for one native review lever: `1` turns it on, unset, blank or `0` leaves it off. */
+/** A switch for one native review lever: `1` turns it on, unset, blank or `0` leaves it off. */
 const switchSchema = z
 	.preprocess((value) => (value === '' ? undefined : value), z.enum(['0', '1']).optional())
 	.transform((value) => value === '1');
 
+/** A native review lever on by default: only `0` turns it off. */
+const defaultOnSwitchSchema = z
+	.preprocess((value) => (value === '' ? undefined : value), z.enum(['0', '1']).optional())
+	.transform((value) => value !== '0');
+
+function splitList(value: string) {
+	return value
+		.split(',')
+		.map((entry) => entry.trim())
+		.filter(Boolean);
+}
+
 /** A comma-separated list; unset or blank is empty. */
 function commaList<T extends z.ZodType>(item: T, max: number) {
-	return z.preprocess(
-		(value) =>
-			typeof value === 'string'
-				? value
-						.split(',')
-						.map((entry) => entry.trim())
-						.filter(Boolean)
-				: [],
-		z.array(item).max(max)
-	);
+	return z.preprocess((value) => (typeof value === 'string' ? splitList(value) : []), z.array(item).max(max));
 }
+
+/** The lenses a whole-PR native review runs, one pass each: unset or blank is every lens, `none` is no lens. */
+const nativeLensesSchema = z.preprocess(
+	(value) => {
+		if (typeof value !== 'string' || !value.trim()) return [...NATIVE_LENS_IDS];
+
+		return value.trim() === 'none' ? [] : splitList(value);
+	},
+	z.array(z.enum(NATIVE_LENS_IDS)).max(NATIVE_LENS_IDS.length)
+);
 
 /**
  * One native pass as `model@effort#lens+vendor`: the effort is optional, `#all` or no lens gives no lens brief, and
@@ -149,14 +161,17 @@ const envSchema = z.object({
 	RECODER_NATIVE_REVIEW_VARIANT: z.enum(['compact', 'full', 'scoped', 'scoped-specialist']).default('compact'),
 	RECODER_NATIVE_SAMPLES: z.coerce.number().int().min(1).max(6).default(1),
 	RECODER_NATIVE_VENDOR_PROMPT: switchSchema,
-	RECODER_NATIVE_DEEP: switchSchema,
-	RECODER_NATIVE_BASE: switchSchema,
-	RECODER_NATIVE_CMD_TIMEOUT_SEC: z.coerce.number().int().min(5).max(180).default(NATIVE_COMMAND_TIMEOUT_SEC),
+	RECODER_NATIVE_DEEP: defaultOnSwitchSchema,
+	RECODER_NATIVE_BASE: defaultOnSwitchSchema,
+	RECODER_NATIVE_CMD_TIMEOUT_SEC: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		z.coerce.number().int().min(5).max(180).optional()
+	),
 	RECODER_NATIVE_PASS_TIMEOUT_SEC: z.preprocess(
 		(value) => (value === '' ? undefined : value),
 		z.coerce.number().int().min(60).max(900).optional()
 	),
-	RECODER_NATIVE_LENSES: commaList(z.enum(NATIVE_LENS_IDS), NATIVE_LENS_IDS.length),
+	RECODER_NATIVE_LENSES: nativeLensesSchema,
 	RECODER_NATIVE_ENSEMBLE: commaList(nativePassSchema, 6),
 	RECODER_NATIVE_SKEPTIC_MODEL: z.preprocess(
 		(value) => (value === '' ? undefined : value),

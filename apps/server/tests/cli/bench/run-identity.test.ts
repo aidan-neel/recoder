@@ -4,11 +4,11 @@ import type { BenchConfig } from '../../../src/cli/bench/run-state';
 
 const CONFIG = { mode: 'native', execution: true } as BenchConfig;
 
-test('a native lever set to 0 or blank gives the same run identity as one left unset', () => {
+test('a blank native lever gives the run identity of an unset one, and 0 is kept as an opt-out', () => {
 	const unset = benchWorkerFlags(CONFIG, {});
 
-	expect(benchWorkerFlags(CONFIG, { RECODER_NATIVE_DEEP: '0', RECODER_NATIVE_BASE: ' ' })).toEqual(unset);
-	expect(benchWorkerFlags(CONFIG, { RECODER_NATIVE_DEEP: '1' })).toMatchObject({ RECODER_NATIVE_DEEP: '1' });
+	expect(benchWorkerFlags(CONFIG, { RECODER_NATIVE_BASE: ' ' })).toEqual(unset);
+	expect(benchWorkerFlags(CONFIG, { RECODER_NATIVE_DEEP: '0' })).toMatchObject({ RECODER_NATIVE_DEEP: '0' });
 
 	expect(benchWorkerFlags(CONFIG, { RECODER_NATIVE_PASS_TIMEOUT_SEC: '900' })).toMatchObject({
 		RECODER_NATIVE_PASS_TIMEOUT_SEC: '900'

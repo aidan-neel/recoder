@@ -38,8 +38,12 @@ or a container without Bubblewrap.
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
 
-**RECODER_NATIVE_SAMPLES**: How many independent passes a whole-PR native review
-(`compact` or `full`) runs. `1` by default; a whole number from 1 to 6. With 2 or more:
+A whole-PR native review (`compact` or `full`) runs one pass per lens by default: three passes, each on the review
+model with its own focus (see `RECODER_NATIVE_LENSES` below), then one skeptic call.
+
+**RECODER_NATIVE_SAMPLES**: How many identical passes a whole-PR native review runs when
+`RECODER_NATIVE_LENSES=none`. `1` by default; a whole number from 1 to 6. With 2 or more passes, from samples, lenses
+or an ensemble:
 
 - The passes run at once, each in its own sandbox, and each costs one model call.
 - Candidates that two passes raise in one file within 10 lines, with claims that share at least half their terms, merge into one candidate. Its votes count the passes that raised it. Two reports from one pass never merge.
@@ -54,31 +58,33 @@ or a container without Bubblewrap.
 
 Benchmark ledgers record the passes under stage `reviewer` and the skeptic under `verifier`.
 
-### Native benchmark levers
+### Native review levers
 
-These switches exist to compare benchmark arms. Each is off by default, so leaving one unset is its ablation. `recoder
-bench` copies the ones that are set into every worker and into the run identity.
+`DEEP`, `BASE` and every lens are on by default; set `RECODER_NATIVE_DEEP=0`, `RECODER_NATIVE_BASE=0` or
+`RECODER_NATIVE_LENSES=none` to turn one off. The other switches are off by default. `recoder bench` copies every lever
+that is set, `0` included, into every worker and into the run identity.
 
 - **RECODER_NATIVE_VENDOR_PROMPT=1**: Keeps the CLI's own system prompt. Claude Code gets the review through
   `--append-system-prompt-file` and starts in `/notes`, and its standard input stays a fixed line, so no `@path`
   mention in the diff can attach a file. Codex gets the review as its user turn and no `model_instructions_file`.
   `--safe-mode`, `--setting-sources ""`, the hooks switch and `project_doc_max_bytes=0` still keep the checkout's
   `CLAUDE.md` and `AGENTS.md` out.
-- **RECODER_NATIVE_DEEP=1**: Asks the reviewer to check every changed hunk instead of inviting an empty answer, drops
+- **RECODER_NATIVE_DEEP**: On by default; `0` turns it off. Asks the reviewer to check every changed hunk instead of inviting an empty answer, drops
   the twelve-call guidance, allows up to six repro calls, and names the `/tools/bin` type checkers when a toolchain is
   mounted. A shell command keeps 64 KiB of output (16 KiB without it), a repro rerun 16 KiB (4 KiB), and each pass
-  may have 6 repros rerun (3). Each native call may run 900 seconds unless `RECODER_NATIVE_PASS_TIMEOUT_SEC` says
-  otherwise.
+  may have 6 repros rerun (3), each reviewer command may run 90 seconds (20), and each native call may run 900 seconds
+  unless `RECODER_NATIVE_CMD_TIMEOUT_SEC` or `RECODER_NATIVE_PASS_TIMEOUT_SEC` says otherwise.
 - **RECODER_NATIVE_PASS_TIMEOUT_SEC**: How long one native pass or skeptic call may run under a benchmark ledger, in
   seconds, a whole number from 60 to 900. It replaces `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS` (five minutes by default)
-  for those calls. Unset keeps that timeout, or 900 with `DEEP`.
-- **RECODER_NATIVE_CMD_TIMEOUT_SEC**: How long one reviewer command or repro rerun may run, in seconds. `20` by
-  default; a whole number from 5 to 180. The prompt states the same limit.
-- **RECODER_NATIVE_BASE=1**: Mounts the base tree read-only at `/base`, and at `/git` a fresh repository with two
+  for those calls. Unset keeps that timeout without `DEEP`, and gives 900 with it.
+- **RECODER_NATIVE_CMD_TIMEOUT_SEC**: How long one reviewer command or repro rerun may run, in seconds. `90` by
+  default (`20` with `DEEP=0`); a whole number from 5 to 180. The prompt states the same limit.
+- **RECODER_NATIVE_BASE**: On by default; `0` turns it off. Mounts the base tree read-only at `/base`, and at `/git` a fresh repository with two
   commits, `base` and `HEAD`, built from the two trees alone. The real object store is never mounted, so no other ref
   or commit is reachable.
-- **RECODER_NATIVE_LENSES**: A comma-separated subset of `logic`, `contracts` and `state`. Runs one pass per lens on
-  the review model, each with a brief that names its primary focus, in place of `RECODER_NATIVE_SAMPLES`.
+- **RECODER_NATIVE_LENSES**: A comma-separated subset of `logic`, `contracts` and `state`; unset or blank is all
+  three, and `none` is no lens. Runs one pass per lens on the review model, each with a brief that names its primary
+  focus. With `none`, `RECODER_NATIVE_SAMPLES` sets the passes instead.
 - **RECODER_NATIVE_ENSEMBLE**: Comma-separated passes as `model@effort#lens+vendor`, for example
   `codex:gpt-6.2-sol@high#all+vendor,claude-code:claude-opus-5-5@high#logic`. The effort is optional and `#all` (or no
   lens) gives no lens brief. `+vendor` keeps the CLI's own system prompt for that pass, as

@@ -3,11 +3,12 @@ import { env, type NativePassSpec } from '../../../env.js';
 import { configForModel, configForOrchestrator, type ModelConfig } from '../../../models/models.js';
 import type { NativeLensId } from './native-lenses.js';
 import { nativeReviewer, type NativeReview } from './native-reviewer.js';
+import { NATIVE_COMMAND_TIMEOUT_SEC } from './native-paths.js';
 import { NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
 
 /**
- * The benchmark levers of a whole-PR native review, each off by default so that leaving one unset is its ablation:
- * the CLI's own system prompt, a deeper brief with larger budgets, a read-only base tree, and the command timeout.
+ * The levers of a whole-PR native review: the CLI's own system prompt (off by default), a deeper brief with larger
+ * budgets and a read-only base tree (both on by default; `0` is the ablation), and the command timeout.
  */
 export interface NativeArm {
 	vendorPrompt: boolean;
@@ -33,6 +34,9 @@ export interface NativeArm {
 /** How long a deep native call may run: a deep pass reads, runs type checkers and reruns repros past five minutes. */
 const DEEP_PASS_TIMEOUT_SEC = 900;
 
+/** How long one shell command of a deep pass may run: long enough for a type checker or a test suite to finish. */
+const DEEP_COMMAND_TIMEOUT_SEC = 90;
+
 export function nativeArm(): NativeArm {
 	const deep = env.RECODER_NATIVE_DEEP;
 	const base = env.RECODER_NATIVE_BASE;
@@ -41,7 +45,8 @@ export function nativeArm(): NativeArm {
 		vendorPrompt: env.RECODER_NATIVE_VENDOR_PROMPT,
 		deep,
 		base,
-		commandTimeoutSec: env.RECODER_NATIVE_CMD_TIMEOUT_SEC,
+		commandTimeoutSec:
+			env.RECODER_NATIVE_CMD_TIMEOUT_SEC ?? (deep ? DEEP_COMMAND_TIMEOUT_SEC : NATIVE_COMMAND_TIMEOUT_SEC),
 		passTimeoutSec: env.RECODER_NATIVE_PASS_TIMEOUT_SEC ?? (deep ? DEEP_PASS_TIMEOUT_SEC : undefined),
 		passOutputLimit: deep ? 65_536 : 16_384,
 		execOutputLimit: deep ? 16_384 : 4096,
@@ -84,7 +89,8 @@ function specModel({ model, effort, vendorPrompt }: NativePassSpec): NativeModel
 
 /**
  * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else one per
- * `RECODER_NATIVE_LENSES` lens on the review model, else `RECODER_NATIVE_SAMPLES` identical passes on it.
+ * `RECODER_NATIVE_LENSES` lens on the review model (every lens by default), else, with `RECODER_NATIVE_LENSES=none`,
+ * `RECODER_NATIVE_SAMPLES` identical passes on it.
  */
 export function nativePasses(): NativePass[] {
 	if (env.RECODER_NATIVE_ENSEMBLE.length)
