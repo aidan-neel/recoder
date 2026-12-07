@@ -8,6 +8,11 @@ import { nativeToolCatalog } from './codex-models';
 import { CodexReader } from './codex-output';
 import { callArgs, codexHome } from './codex-process';
 
+/**
+ * Runs a native Codex review. The review prompt replaces Codex's own system prompt, or with `vendorPrompt` is the user
+ * turn under it: `codex exec` expands no `@path` mentions there, and `project_doc_max_bytes=0` and a home holding only
+ * the sign-in and the catalog keep `AGENTS.md` files out.
+ */
 export async function nativeCodexReview<T>(
 	env: NodeJS.ProcessEnv,
 	binary: string,
@@ -39,7 +44,7 @@ export async function nativeCodexReview<T>(
 	const flags = callArgs({
 		model: call.model,
 		reasoningEffort: call.reasoningEffort,
-		systemFile: sandbox.paths.prompt,
+		systemFile: call.vendorPrompt ? undefined : sandbox.paths.prompt,
 		catalogFile: join(sandbox.paths.home, 'catalog.json'),
 		lease: null,
 		native: true
@@ -53,8 +58,9 @@ export async function nativeCodexReview<T>(
 			harness: 'codex',
 			name: 'Codex',
 			args: ['exec', ...flags, '--ephemeral', '--add-dir', sandbox.paths.notes, '-'],
-			stdin:
-				'Follow the supplied system instructions. Use the native shell to read /diff for the proposed patch and /head for the resulting files as needed.',
+			stdin: call.vendorPrompt
+				? call.prompt
+				: 'Follow the supplied system instructions. Use the native shell to read /diff for the proposed patch and /head for the resulting files as needed.',
 			line: reader.line,
 			finish: (exit) => reader.finish(exit),
 			usage: () => usage

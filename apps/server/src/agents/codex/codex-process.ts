@@ -108,7 +108,8 @@ const TOOL_TIMEOUT_SEC = 900;
 export interface CodexCall {
 	model: string;
 	reasoningEffort: ReasoningEffort | undefined;
-	systemFile: string;
+	/** The system prompt file that replaces the CLI's own; unset keeps the CLI's. */
+	systemFile?: string;
 	/** The CLI's own catalog with no model offered sub-agents (`catalogWithoutSubagents`), in place of the one it reads. */
 	catalogFile: string;
 	lease: ToolLease | null;
@@ -160,7 +161,7 @@ export function callArgs(call: CodexCall): string[] {
 		...PRINT_FLAGS,
 		...features,
 		...config,
-		...override('model_instructions_file', call.systemFile),
+		...(call.systemFile ? override('model_instructions_file', call.systemFile) : []),
 		...override('model_catalog_json', call.catalogFile),
 		...serverArgs(call.lease),
 		'-m',

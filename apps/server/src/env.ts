@@ -1,4 +1,7 @@
+import { REASONING_EFFORTS } from '@recoder/shared';
 import { z } from 'zod';
+import { NATIVE_LENS_IDS } from './review/pipeline/harness/native-lenses';
+import { NATIVE_COMMAND_TIMEOUT_SEC } from './review/pipeline/harness/native-paths';
 import { decodeSecretKey } from './secrets/key-format';
 
 /**
@@ -71,6 +74,44 @@ const tlsModeSchema = z.preprocess((value) => (value === 'off' ? 'off' : undefin
 /** The address Caddy's admin API answers at, from the server's point of view on the Compose network. */
 const caddyAdminSchema = z.preprocess((value) => (value === '' ? undefined : value), z.url().optional());
 
+/** A benchmark switch for one native review lever: `1` turns it on, unset, blank or `0` leaves it off. */
+const switchSchema = z
+	.preprocess((value) => (value === '' ? undefined : value), z.enum(['0', '1']).optional())
+	.transform((value) => value === '1');
+
+/** A comma-separated list; unset or blank is empty. */
+function commaList<T extends z.ZodType>(item: T, max: number) {
+	return z.preprocess(
+		(value) =>
+			typeof value === 'string'
+				? value
+						.split(',')
+						.map((entry) => entry.trim())
+						.filter(Boolean)
+				: [],
+		z.array(item).max(max)
+	);
+}
+
+/** One native pass as `model@effort#lens`: the effort is optional, and `#all` or no lens gives no lens brief. */
+const nativePassSchema = z.preprocess(
+	(spec) => {
+		if (typeof spec !== 'string') return spec;
+
+		const match = /^(.+?)(?:@([^@#]*))?(?:#([^#]*))?$/.exec(spec);
+		const lens = match?.[3];
+
+		return { model: match?.[1] ?? '', effort: match?.[2], lens: lens === 'all' ? undefined : lens };
+	},
+	z.object({
+		model: z.string().min(1, 'A native pass names a model, as model@effort#lens.'),
+		effort: z.enum(REASONING_EFFORTS).optional(),
+		lens: z.enum(NATIVE_LENS_IDS).optional()
+	})
+);
+
+export type NativePassSpec = z.infer<typeof nativePassSchema>;
+
 const envSchema = z.object({
 	PORT: z.coerce.number().int().positive().default(3001),
 	HOST: z.string().default('0.0.0.0'),
@@ -97,7 +138,18 @@ const envSchema = z.object({
 	RECODER_REVIEWER_TOOLS: reviewerToolsSchema,
 	RECODER_REVIEWER_MODE: reviewerModeSchema,
 	RECODER_NATIVE_REVIEW_VARIANT: z.enum(['compact', 'full', 'scoped', 'scoped-specialist']).default('compact'),
-	RECODER_NATIVE_SAMPLES: z.coerce.number().int().min(1).max(3).default(1),
+	RECODER_NATIVE_SAMPLES: z.coerce.number().int().min(1).max(6).default(1),
+	RECODER_NATIVE_VENDOR_PROMPT: switchSchema,
+	RECODER_NATIVE_DEEP: switchSchema,
+	RECODER_NATIVE_BASE: switchSchema,
+	RECODER_NATIVE_CMD_TIMEOUT_SEC: z.coerce.number().int().min(5).max(180).default(NATIVE_COMMAND_TIMEOUT_SEC),
+	RECODER_NATIVE_LENSES: commaList(z.enum(NATIVE_LENS_IDS), NATIVE_LENS_IDS.length),
+	RECODER_NATIVE_ENSEMBLE: commaList(nativePassSchema, 6),
+	RECODER_NATIVE_SKEPTIC_MODEL: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		nativePassSchema.refine((spec) => !spec.lens, 'The native skeptic takes model@effort, with no lens.').optional()
+	),
+	RECODER_NATIVE_SKEPTIC_STRICT_VOTES: switchSchema,
 	RECODER_EVAL_BLIND: z.enum(['0', '1']).optional(),
 	RECODER_GITHUB_CLIENT_ID: oauthClientIdSchema,
 	RECODER_GITLAB_CLIENT_ID: oauthClientIdSchema,

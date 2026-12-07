@@ -18,7 +18,13 @@ import {
 } from '../../../sandbox/registry-session.js';
 import { processOutput } from '../../../util/process.js';
 import { VERSION } from '../../../version.js';
-import { linuxNativePaths, OFFLINE_ENV, type NativeSandbox, type NativeSandboxOptions } from './native-paths.js';
+import {
+	linuxNativePaths,
+	NATIVE_COMMAND_TIMEOUT_SEC,
+	OFFLINE_ENV,
+	type NativeSandbox,
+	type NativeSandboxOptions
+} from './native-paths.js';
 import { openSeatbeltSandbox, seatbeltUnavailableReason } from './native-seatbelt.js';
 import { populateNativeRoot } from './native-snapshot.js';
 
@@ -118,14 +124,27 @@ const SYSTEM = [
 	'/tmp'
 ];
 
+/** What the wrapped shell mounts and how it bounds a command. */
+interface CommandShell {
+	outputLimit: number | undefined;
+	cliBlocksNetwork: boolean | undefined;
+	execution: boolean;
+	toolchain: boolean;
+	registry: boolean;
+	base: boolean;
+	timeoutSec: number;
+}
+
 /** The outer CLI can contact its API. Only the wrapped shell can run reviewer commands. */
-function commandShell(
-	outputLimit: number | undefined,
-	cliBlocksNetwork: boolean | undefined,
-	execution: boolean,
-	toolchain: boolean,
-	registry: boolean
-): string {
+function commandShell({
+	outputLimit,
+	cliBlocksNetwork,
+	execution,
+	toolchain,
+	registry,
+	base,
+	timeoutSec
+}: CommandShell): string {
 	const args = [
 		'--unshare-all',
 		...(cliBlocksNetwork && !registry ? ['--share-net'] : []),
@@ -139,6 +158,7 @@ function commandShell(
 		'--ro-bind',
 		'/diff',
 		'/diff',
+		...(base ? ['--ro-bind', '/base', '/base', '--ro-bind', '/git', '/git'] : []),
 		'--bind',
 		'/notes',
 		'/notes',
@@ -193,14 +213,26 @@ function commandShell(
 				' bash'
 			: '';
 
-	const timeout = execution ? '/usr/bin/timeout --kill-after=1s 20s ' : '';
+	const timeout = execution ? `/usr/bin/timeout --kill-after=1s ${timeoutSec}s ` : '';
 
 	return `#!/usr/bin/dash\nexec ${timeout}${BWRAP} ${args.join(' ')}${wrap} "$@"\n`;
 }
 
 const shellWord = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
-export async function runNativeCheck(checkout: string, sha: string, command: string, signal: AbortSignal) {
+/** How a repro rerun's command is bounded: its timeout in seconds and the output it keeps. */
+export interface NativeCheckLimits {
+	commandTimeoutSec?: number;
+	outputLimit?: number;
+}
+
+export async function runNativeCheck(
+	checkout: string,
+	sha: string,
+	command: string,
+	signal: AbortSignal,
+	limits: NativeCheckLimits = {}
+) {
 	const sandbox = await openNativeCommandSession({
 		checkout,
 		headSha: sha,
@@ -208,7 +240,8 @@ export async function runNativeCheck(checkout: string, sha: string, command: str
 		prompt: '',
 		diff: '',
 		signal,
-		execution: true
+		execution: true,
+		...limits
 	});
 
 	try {
@@ -232,7 +265,9 @@ export async function openNativeCommandSession(call: NativeReviewCall) {
 			signal.throwIfAborted();
 			observe(command, 'command');
 
-			return sandbox.exec(command, cwd, AbortSignal.any([signal, AbortSignal.timeout(22_000)]));
+			const deadline = AbortSignal.timeout(((call.commandTimeoutSec ?? NATIVE_COMMAND_TIMEOUT_SEC) + 2) * 1000);
+
+			return sandbox.exec(command, cwd, AbortSignal.any([signal, deadline]));
 		}
 	};
 }
@@ -263,13 +298,15 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 			call,
 			prepareHome: (home) => options.prepareHome(home, paths),
 			shell,
-			shellText: commandShell(
-				call.outputLimit ?? (execution ? 4096 : undefined),
-				options.cliBlocksNetwork,
+			shellText: commandShell({
+				outputLimit: call.outputLimit ?? (execution ? 4096 : undefined),
+				cliBlocksNetwork: options.cliBlocksNetwork,
 				execution,
-				!!toolchain,
-				!!registry
-			)
+				toolchain: !!toolchain,
+				registry: !!registry,
+				base: !!call.baseSha,
+				timeoutSec: call.commandTimeoutSec ?? NATIVE_COMMAND_TIMEOUT_SEC
+			})
 		});
 
 		const args = [
@@ -307,6 +344,7 @@ export async function openNativeSandbox(call: NativeReviewCall, options: NativeS
 			'--ro-bind',
 			patch,
 			'/diff',
+			...(call.baseSha ? ['--ro-bind', join(root, 'base'), '/base', '--ro-bind', join(root, 'git'), '/git'] : []),
 			'--ro-bind',
 			await realpath(options.binary),
 			executable,

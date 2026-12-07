@@ -10,6 +10,43 @@ import { effortArgs } from './claude-code-models';
 import { claudeConfigDir, claudeSubscriptionAuth } from './claude-code-process';
 import { ReplyReader } from './claude-code-reply';
 
+/**
+ * Flags for a native Claude Code review. The review prompt comes from a file, never standard input: `claude -p`
+ * expands `@path` mentions in the user turn, so diff text sent there could attach any file the CLI can read, its
+ * sign-in included. It replaces Claude Code's own system prompt, or with `vendorPrompt` is appended to it.
+ * `--safe-mode`, `--setting-sources ""` and the hooks switch keep the checkout's `CLAUDE.md` and `.claude/` out.
+ */
+function nativeClaudeArgs(call: NativeReviewCall, promptFile: string): string[] {
+	return [
+		'-p',
+		'--safe-mode',
+		'--setting-sources',
+		'',
+		'--settings',
+		'{"disableAllHooks":true}',
+		'--strict-mcp-config',
+		'--disable-slash-commands',
+		'--tools',
+		'Bash',
+		'--allowedTools',
+		'Bash',
+		'--permission-mode',
+		'dontAsk',
+		'--output-format',
+		'stream-json',
+		'--verbose',
+		'--no-session-persistence',
+		'--model',
+		call.model,
+		...effortArgs(call),
+		call.vendorPrompt ? '--append-system-prompt-file' : '--system-prompt-file',
+		promptFile
+	];
+}
+
+/** Standard input of a native Claude Code review: a fixed line with no mention to expand. */
+export const NATIVE_CLAUDE_STDIN = 'Review the proposed change using the supplied instructions.';
+
 export async function nativeClaudeCodeReview<T>(
 	env: NodeJS.ProcessEnv,
 	binary: string,
@@ -23,6 +60,7 @@ export async function nativeClaudeCodeReview<T>(
 	const sandbox = await openNativeSandbox(call, {
 		name: 'claude',
 		binary,
+		cwd: call.vendorPrompt ? 'notes' : undefined,
 		async prepareHome(home) {
 			if (oauth) return;
 
@@ -52,32 +90,8 @@ export async function nativeClaudeCodeReview<T>(
 			{
 				harness: 'claude-code',
 				name: 'Claude Code',
-				args: [
-					'-p',
-					'--safe-mode',
-					'--setting-sources',
-					'',
-					'--settings',
-					'{"disableAllHooks":true}',
-					'--strict-mcp-config',
-					'--disable-slash-commands',
-					'--tools',
-					'Bash',
-					'--allowedTools',
-					'Bash',
-					'--permission-mode',
-					'dontAsk',
-					'--output-format',
-					'stream-json',
-					'--verbose',
-					'--no-session-persistence',
-					'--model',
-					call.model,
-					...effortArgs(call),
-					'--system-prompt-file',
-					sandbox.paths.prompt
-				],
-				stdin: 'Review the proposed change using the supplied instructions.',
+				args: nativeClaudeArgs(call, sandbox.paths.prompt),
+				stdin: NATIVE_CLAUDE_STDIN,
 				line(line) {
 					reader.line(line);
 					limits.line(line);

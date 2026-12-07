@@ -188,3 +188,21 @@ test('a consensus claim does not fold into a claim in another file', async () =>
 test('an answer that is not a verdict list is rejected', () => {
 	expect(() => parseSkeptic({ findings: [] })).toThrow('valid verdict list');
 });
+
+test('with close duplicates, the skeptic folds only a like claim within three lines of one file', async () => {
+	const [kept, near, far] = [voted('c1', 1), voted('c2', 1), voted('c3', 1)];
+
+	near.candidate.line = 5;
+	far.candidate.line = 9;
+
+	await applySkeptic(
+		[kept, near, far],
+		[
+			{ id: 'c2', verdict: 'duplicate', duplicateOf: 'c1', reason: 'same root cause' },
+			{ id: 'c3', verdict: 'duplicate', duplicateOf: 'c1', reason: 'same root cause' }
+		],
+		{ ...head, closeDuplicates: true }
+	);
+
+	expect([kept.candidate.valid, near.candidate.coveredBy, far.candidate.valid]).toEqual([true, 'c1', true]);
+});

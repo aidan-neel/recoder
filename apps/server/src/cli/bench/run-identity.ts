@@ -38,8 +38,34 @@ export function benchReviewOptions(config: BenchConfig, root: string, id: string
 	return options;
 }
 
-export function benchWorkerFlags(config: BenchConfig) {
+/** The native review levers a bench arm sets in its own environment, which its workers inherit. */
+const NATIVE_ARM_FLAGS = [
+	'RECODER_NATIVE_SAMPLES',
+	'RECODER_NATIVE_VENDOR_PROMPT',
+	'RECODER_NATIVE_DEEP',
+	'RECODER_NATIVE_BASE',
+	'RECODER_NATIVE_CMD_TIMEOUT_SEC',
+	'RECODER_NATIVE_LENSES',
+	'RECODER_NATIVE_ENSEMBLE',
+	'RECODER_NATIVE_SKEPTIC_MODEL',
+	'RECODER_NATIVE_SKEPTIC_STRICT_VOTES'
+] as const;
+
+/**
+ * The flags every bench worker runs with: the fixed benchmark settings, and the native levers set for this arm, so a
+ * run's identity tells its arms apart.
+ */
+export function benchWorkerFlags(config: BenchConfig, environment: NodeJS.ProcessEnv = process.env) {
+	const arm = Object.fromEntries(
+		NATIVE_ARM_FLAGS.flatMap((name) => {
+			const value = environment[name];
+
+			return value ? [[name, value]] : [];
+		})
+	);
+
 	return {
+		...arm,
 		RECODER_EVAL_BLIND: '1',
 		RECODER_EXEC: benchExecution(config.execution) ? 'on' : 'off',
 		RECODER_REVIEWER_TOOLS: 'none',

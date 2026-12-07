@@ -101,6 +101,15 @@ export interface NativeReviewCall {
 	onRetry?: (wait: RetryWait) => void;
 	/** Hears the adapter's trace of the review, one line at a time: OpenCode's tool calls and why exploring stopped. */
 	onLog?: (line: string) => void;
+	/**
+	 * The change's base commit. When set, the sandbox also mounts its tree read-only at `/base`, and `/git` holds a
+	 * two-commit repository (`base`, then `HEAD`) built from the base and head trees alone, never the real object store.
+	 */
+	baseSha?: string;
+	/** How long one shell command may run, in seconds. Default 20. */
+	commandTimeoutSec?: number;
+	/** Keep the CLI's own system prompt and add the review to it, instead of replacing it with the review. */
+	vendorPrompt?: boolean;
 }
 
 /** A concurrency cap of its own: the env var that sets it, and the cap when that is unset. */

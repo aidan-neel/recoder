@@ -268,3 +268,46 @@ test('a review cancelled while the skeptic reads the head fails instead of finis
 
 	await expect(runEnsemble(2, inventory, fake.calls)).rejects.toThrow();
 });
+
+test('a diverse ensemble runs a failed pass once more and counts its claims', async () => {
+	const fake = harness([[candidate('a1', 10)], [candidate('b1', 40, MISSING_ESCAPE)]]);
+	const review = fake.calls.review;
+	const failed: number[] = [];
+	let first = true;
+
+	fake.calls.failed = (index) => failed.push(index);
+
+	fake.calls.review = async (index) => {
+		if (index === 0 && first) {
+			first = false;
+			throw new Error('cyber filter');
+		}
+
+		return review(index);
+	};
+
+	await runEnsemble(2, inventory, fake.calls, { reprosPerPass: 3, diverse: true });
+
+	expect(fake.reviews).toEqual([1, 0]);
+	expect(failed).toEqual([]);
+	expect(fake.logs[0]).toBe('Native pass 1 of 2 failed, so it runs once more: cyber filter');
+	expect(fake.skeptics[0]).toContain('"id":"a1"');
+});
+
+test('a single vote from the pass whose lens owns its category needs a refuting quote to fall', async () => {
+	const drop: SkepticVerdict[] = [{ id: 'a1', verdict: 'drop', ground: 'not-in-diff', reason: 'untouched code' }];
+	const owns = (index: number, category: string | undefined) => index === 0 && category === 'correctness';
+	const owned = candidate('a1', 10);
+	const lensed = harness([[owned], []], drop);
+
+	await runEnsemble(2, inventory, lensed.calls, { reprosPerPass: 3, owns, skeptic: { lenses: true } });
+
+	expect(owned.valid).toBe(true);
+	expect(lensed.skeptics[0]).toContain('"presumed":true');
+
+	const plain = candidate('a1', 10);
+
+	await runEnsemble(2, inventory, harness([[plain], []], drop).calls);
+
+	expect(plain.valid).toBe(false);
+});

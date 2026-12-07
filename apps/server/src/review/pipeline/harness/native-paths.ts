@@ -4,6 +4,9 @@
  */
 export interface NativePaths {
 	head: string;
+	/** The base tree and its two-commit repository, present only when the review call names a base. */
+	base: string;
+	git: string;
 	diff: string;
 	notes: string;
 	work: string;
@@ -16,6 +19,8 @@ export interface NativePaths {
 export function linuxNativePaths(name: string): NativePaths {
 	return {
 		head: '/head',
+		base: '/base',
+		git: '/git',
 		diff: '/diff',
 		notes: '/notes',
 		work: '/notes/work',
@@ -25,6 +30,9 @@ export function linuxNativePaths(name: string): NativePaths {
 		shell: '/bin/bash'
 	};
 }
+
+/** How long one reviewer shell command may run, in seconds, unless the review call sets its own timeout. */
+export const NATIVE_COMMAND_TIMEOUT_SEC = 20;
 
 /** Settings that keep package managers and toolchains from reaching the network when the reviewer runs code. */
 export const OFFLINE_ENV = {
@@ -38,7 +46,7 @@ export const OFFLINE_ENV = {
 };
 
 /** The paths the prompts name, which a reviewer's commands use as written. */
-const MOUNTED = ['head', 'diff', 'notes'] as const;
+const MOUNTED = ['head', 'base', 'git', 'diff', 'notes'] as const;
 
 const MOUNT_NAME = new RegExp(`(?<![\\w.~/})-])/(${MOUNTED.join('|')})(?![\\w.-])`, 'g');
 

@@ -8,6 +8,7 @@ import { registrySocket } from '../../../sandbox/registry-session.js';
 import { sandboxExecPath } from '../../../sandbox/seatbelt.js';
 import { serverDataDir } from '../../../util/data-dir.js';
 import {
+	NATIVE_COMMAND_TIMEOUT_SEC,
 	OFFLINE_ENV,
 	toHostPaths,
 	toSandboxPaths,
@@ -27,6 +28,7 @@ import { populateNativeRoot } from './native-snapshot.js';
 interface CommandLimits {
 	execution: boolean;
 	outputLimit?: number;
+	timeoutSec: number;
 }
 
 interface CommandResult {
@@ -34,7 +36,6 @@ interface CommandResult {
 	output: string;
 }
 
-const EXECUTION_TIMEOUT_MS = 20_000;
 /** Output kept when no limit is set, so a command that floods its output cannot exhaust memory. */
 const OUTPUT_CAP_BYTES = 1024 * 1024;
 const TRUNCATED = '\n[output truncated; narrow the query]\n';
@@ -177,7 +178,7 @@ async function runSeatbeltCommand(
 		? setTimeout(() => {
 				timedOut = true;
 				kill();
-			}, EXECUTION_TIMEOUT_MS)
+			}, limits.timeoutSec * 1000)
 		: undefined;
 
 	signal.addEventListener('abort', kill, { once: true });
@@ -379,7 +380,12 @@ export async function openSeatbeltSandbox(
 		);
 
 		const execution = call.execution === true;
-		const limits = { execution, outputLimit: call.outputLimit ?? (execution ? 4096 : undefined) };
+
+		const limits = {
+			execution,
+			outputLimit: call.outputLimit ?? (execution ? 4096 : undefined),
+			timeoutSec: call.commandTimeoutSec ?? NATIVE_COMMAND_TIMEOUT_SEC
+		};
 
 		await mkdir(join(root, 'bin'), { mode: 0o700 });
 		await mkdir(layout.tmp, { mode: 0o700 });

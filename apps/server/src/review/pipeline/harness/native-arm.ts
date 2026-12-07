@@ -1,0 +1,99 @@
+import type { AgentAdapter } from '../../../agents/contract.js';
+import { env, type NativePassSpec } from '../../../env.js';
+import { configForModel, configForOrchestrator, type ModelConfig } from '../../../models/models.js';
+import type { NativeLensId } from './native-lenses.js';
+import { nativeReviewer, type NativeReview } from './native-reviewer.js';
+import { NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
+
+/**
+ * The benchmark levers of a whole-PR native review, each off by default so that leaving one unset is its ablation:
+ * the CLI's own system prompt, a deeper brief with larger budgets, a read-only base tree, and the command timeout.
+ */
+export interface NativeArm {
+	vendorPrompt: boolean;
+	deep: boolean;
+	base: boolean;
+	commandTimeoutSec: number;
+	/** Output a pass's shell command keeps, in bytes, in the compact variant. */
+	passOutputLimit: number;
+	/** Output a repro rerun and an uncapped variant's command keep, in bytes. */
+	execOutputLimit: number;
+	reprosPerPass: number;
+	/** A skeptic with the base, the toolchain and execution, and a larger output cap. */
+	deepSkeptic: boolean;
+	/** Only votes of 2 or more presume a claim true, even when its pass's lens owns its category. */
+	strictVotes: boolean;
+}
+
+export function nativeArm(): NativeArm {
+	const deep = env.RECODER_NATIVE_DEEP;
+	const base = env.RECODER_NATIVE_BASE;
+
+	return {
+		vendorPrompt: env.RECODER_NATIVE_VENDOR_PROMPT,
+		deep,
+		base,
+		commandTimeoutSec: env.RECODER_NATIVE_CMD_TIMEOUT_SEC,
+		passOutputLimit: deep ? 65_536 : 16_384,
+		execOutputLimit: deep ? 16_384 : 4096,
+		reprosPerPass: deep ? 6 : 3,
+		deepSkeptic: deep || base,
+		strictVotes: env.RECODER_NATIVE_SKEPTIC_STRICT_VOTES
+	};
+}
+
+/** One model that reviews natively, and its review call. */
+export interface NativeModel {
+	config: ModelConfig;
+	agent: AgentAdapter | null;
+	review: NativeReview;
+}
+
+/** One independent pass of a whole-PR native review: its model, and the lens it focuses on, if any. */
+export interface NativePass extends NativeModel {
+	lens?: NativeLensId;
+}
+
+/** `config`'s native reviewer; throws, with the fallback hint, when the model cannot review natively. */
+function nativeModel(config: ModelConfig): NativeModel {
+	const { agent, review } = nativeReviewer(config);
+
+	if (review) return { config, agent, review };
+
+	const reason = agent
+		? `Native review is not supported by ${agent.name}.`
+		: 'Native review requires a supported reviewer CLI model.';
+
+	throw new Error(`${reason} ${NATIVE_REVIEW_FALLBACK}`);
+}
+
+function specModel({ model, effort }: NativePassSpec): NativeModel {
+	return nativeModel(configForModel(model, effort));
+}
+
+/**
+ * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else one per
+ * `RECODER_NATIVE_LENSES` lens on the review model, else `RECODER_NATIVE_SAMPLES` identical passes on it.
+ */
+export function nativePasses(): NativePass[] {
+	if (env.RECODER_NATIVE_ENSEMBLE.length)
+		return env.RECODER_NATIVE_ENSEMBLE.map((spec) => ({ ...specModel(spec), lens: spec.lens }));
+
+	const review = nativeModel(configForOrchestrator());
+
+	if (env.RECODER_NATIVE_LENSES.length) return env.RECODER_NATIVE_LENSES.map((lens) => ({ ...review, lens }));
+
+	return Array.from({ length: env.RECODER_NATIVE_SAMPLES }, () => review);
+}
+
+/** The model that refutes the merged passes' claims: `RECODER_NATIVE_SKEPTIC_MODEL`, else the first pass's. */
+export function nativeSkeptic(passes: NativePass[]): NativeModel {
+	const spec = env.RECODER_NATIVE_SKEPTIC_MODEL;
+
+	return spec ? specModel(spec) : passes[0];
+}
+
+/** Whether the passes differ by lens or model, so each one's coverage is its own and votes of 1 are normal. */
+export function diversePasses(passes: NativePass[]): boolean {
+	return passes.some((pass) => pass.lens || pass.config.model !== passes[0].config.model);
+}

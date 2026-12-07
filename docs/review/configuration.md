@@ -39,7 +39,7 @@ or a container without Bubblewrap.
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
 
 **RECODER_NATIVE_SAMPLES**: How many independent passes a whole-PR native review
-(`compact` or `full`) runs. `1` by default; a whole number from 1 to 3. With 2 or 3:
+(`compact` or `full`) runs. `1` by default; a whole number from 1 to 6. With 2 or more:
 
 - The passes run at once, each in its own sandbox, and each costs one model call.
 - Candidates that two passes raise in one file within 10 lines, with claims that share at least half their terms, merge into one candidate. Its votes count the passes that raised it. Two reports from one pass never merge.
@@ -53,6 +53,43 @@ or a container without Bubblewrap.
 - A pass that fails is logged, and the review goes on with the others.
 
 Benchmark ledgers record the passes under stage `reviewer` and the skeptic under `verifier`.
+
+### Native benchmark levers
+
+These switches exist to compare benchmark arms. Each is off by default, so leaving one unset is its ablation. `recoder
+bench` copies the ones that are set into every worker and into the run identity.
+
+- **RECODER_NATIVE_VENDOR_PROMPT=1**: Keeps the CLI's own system prompt. Claude Code gets the review through
+  `--append-system-prompt-file` and starts in `/notes`, and its standard input stays a fixed line, so no `@path`
+  mention in the diff can attach a file. Codex gets the review as its user turn and no `model_instructions_file`.
+  `--safe-mode`, `--setting-sources ""`, the hooks switch and `project_doc_max_bytes=0` still keep the checkout's
+  `CLAUDE.md` and `AGENTS.md` out.
+- **RECODER_NATIVE_DEEP=1**: Asks the reviewer to check every changed hunk instead of inviting an empty answer, drops
+  the twelve-call guidance, allows up to six repro calls, and names the `/tools/bin` type checkers when a toolchain is
+  mounted. A shell command keeps 64 KiB of output (16 KiB without it), a repro rerun 16 KiB (4 KiB), and each pass
+  may have 6 repros rerun (3).
+- **RECODER_NATIVE_CMD_TIMEOUT_SEC**: How long one reviewer command or repro rerun may run, in seconds. `20` by
+  default; a whole number from 5 to 180. The prompt states the same limit.
+- **RECODER_NATIVE_BASE=1**: Mounts the base tree read-only at `/base`, and at `/git` a fresh repository with two
+  commits, `base` and `HEAD`, built from the two trees alone. The real object store is never mounted, so no other ref
+  or commit is reachable.
+- **RECODER_NATIVE_LENSES**: A comma-separated subset of `logic`, `contracts` and `state`. Runs one pass per lens on
+  the review model, each with a brief that names its primary focus, in place of `RECODER_NATIVE_SAMPLES`.
+- **RECODER_NATIVE_ENSEMBLE**: Comma-separated passes as `model@effort#lens`, for example
+  `codex:gpt-6.2-sol@high#all,claude-code:claude-opus-5-5@high#logic`. The effort is optional and `#all` (or no lens)
+  gives no lens brief. Up to 6 passes, each on its own model and metered under it. It overrides
+  `RECODER_NATIVE_LENSES` and `RECODER_NATIVE_SAMPLES`. A model that cannot review natively fails the review.
+- **RECODER_NATIVE_SKEPTIC_MODEL**: The skeptic's model as `model@effort`. Default: the first pass's model.
+- **RECODER_NATIVE_SKEPTIC_STRICT_VOTES=1**: With lenses, the skeptic otherwise holds a single-vote claim to the
+  consensus bar when the pass whose lens owns its category raised it (`logic`: correctness and intent-mismatch;
+  `contracts`: api-contract and intent-mismatch; `state`: concurrency, data-persistence, error-handling and
+  security). This switch holds only claims with 2 or more votes to that bar.
+
+With `DEEP` or `BASE`, the skeptic gets the same sandbox as the passes, including `/base` and `/git`, execution and
+the toolchain, and keeps 32 KiB of command output. It still only refutes, and the base never grounds a drop. When the
+passes differ by lens or model, a failed pass runs once more before the review goes on without it. In that case the
+skeptic folds a duplicate only when both claims sit in one file within 3 lines and share at least 40% of their claim
+terms; otherwise it keeps both.
 
 **RECODER_OPENCODE_NATIVE_TIMEOUT_MS**: Hard deadline in milliseconds for one OpenCode
 native review call, every turn included. Default 300000. A whole number from 10000 to

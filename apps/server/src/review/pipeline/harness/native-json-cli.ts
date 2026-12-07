@@ -36,7 +36,9 @@ export async function runNativeJsonCli<T>(
 	const metric = withTokenStage(call.stage ?? 'reviewer', () => trackTokenCall(call.model, session.harness));
 
 	try {
-		await retainReviewerPrompt(call.prompt + (session.stdin ? `\n\n${session.stdin}` : ''), env, session.harness);
+		const stdin = session.stdin && session.stdin !== call.prompt ? `\n\n${session.stdin}` : '';
+
+		await retainReviewerPrompt(call.prompt + stdin, env, session.harness);
 
 		const result = await meter.attempt(
 			call.signal,
