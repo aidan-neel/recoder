@@ -130,7 +130,7 @@ test('the same claim more than ten lines away stays a separate report', () => {
 	expect(clusters).toHaveLength(2);
 });
 
-test('the skeptic runs once and drops a refuted singleton while a consensus claim it cannot quote stays', async () => {
+test('the skeptic runs once and drops a quoted singleton while a consensus claim it cannot quote stays', async () => {
 	const consensus = [candidate('a1', 10), candidate('b1', 10)];
 	const singleton = candidate('c1', 40, MISSING_ESCAPE);
 
@@ -138,7 +138,13 @@ test('the skeptic runs once and drops a refuted singleton while a consensus clai
 		[[consensus[0]], [consensus[1], singleton], []],
 		[
 			{ id: 'a1', verdict: 'drop', reason: 'guarded', quote: 'a line that is not on the head at all' },
-			{ id: 'c1', verdict: 'drop', ground: 'not-concrete', reason: 'an empty netloc never reaches replace' }
+			{
+				id: 'c1',
+				verdict: 'drop',
+				ground: 'not-concrete',
+				reason: 'an empty netloc never reaches replace',
+				quote: 'if (issue.values.length === 1)'
+			}
 		]
 	);
 
@@ -149,7 +155,7 @@ test('the skeptic runs once and drops a refuted singleton while a consensus clai
 	expect(fake.skeptics[0]).toContain('"votes":"2/3"');
 	expect(consensus[0].valid).toBe(true);
 	expect(consensus[0].verification?.reason).toContain('2 of 3');
-	expect([singleton.valid, singleton.dropStage, singleton.refuted]).toEqual([false, 'refuted', true]);
+	expect([singleton.valid, singleton.dropStage, singleton.refuted]).toEqual([false, 'skeptic', undefined]);
 });
 
 test('a consensus claim falls when the skeptic quotes head lines that guard it', async () => {

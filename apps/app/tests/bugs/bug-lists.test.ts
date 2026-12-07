@@ -6,7 +6,7 @@ import { SAMPLE_REVIEW } from '../../src/lib/sample/sample-review';
 
 const FUNNEL: ReviewFunnel = {
 	raised: 6,
-	dropped: { location: 0, evidence: 0, category: 0, severity: 0, dismissed: 0, refuted: 0, covered: 0 },
+	dropped: { location: 0, evidence: 0, category: 0, severity: 0, dismissed: 0, refuted: 0, covered: 0, skeptic: 0 },
 	unproven: 1,
 	verified: 3,
 	notRun: 2,

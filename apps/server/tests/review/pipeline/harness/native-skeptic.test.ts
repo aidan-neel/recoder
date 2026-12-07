@@ -97,14 +97,22 @@ test('a duplicate folds the claim with fewer votes into the other, whichever sid
 });
 
 test('a single-vote drop stands only on a named failed check the server can hold it to', async () => {
-	const [unnamed, inDiff, unquoted, untouched, quoted, vague] = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((id) =>
-		voted(id, 1)
-	);
+	const [unnamed, inDiff, unquoted, untouched, quoted, vague, shown, inTest] = [
+		'c1',
+		'c2',
+		'c3',
+		'c4',
+		'c5',
+		'c6',
+		'c7',
+		'c8'
+	].map((id) => voted(id, 1));
 
 	untouched.candidate.line = 4;
+	inTest.candidate.file = 'tests/a.test.ts';
 
 	await applySkeptic(
-		[unnamed, inDiff, unquoted, untouched, quoted, vague],
+		[unnamed, inDiff, unquoted, untouched, quoted, vague, shown, inTest],
 		parseSkeptic({
 			verdicts: [
 				{ id: 'c1', verdict: 'drop', reason: 'the base already did this' },
@@ -112,20 +120,26 @@ test('a single-vote drop stands only on a named failed check the server can hold
 				{ id: 'c3', verdict: 'drop', ground: 'guarded', reason: 'guarded' },
 				{ id: 'c4', verdict: 'drop', ground: 'not-in-diff', reason: 'untouched closing brace' },
 				{ id: 'c5', verdict: 'drop', ground: 'guarded', reason: 'guarded', quote: 'if (x < 0) return 0;' },
-				{ id: 'c6', verdict: 'drop', ground: 'not-concrete', reason: 'only a missing test' }
+				{ id: 'c6', verdict: 'drop', ground: 'not-concrete', reason: 'the premise is wrong' },
+				{ id: 'c7', verdict: 'drop', ground: 'not-concrete', reason: 'harmless', quote: 'if (x < 0) return 0;' },
+				{ id: 'c8', verdict: 'drop', ground: 'not-concrete', reason: 'a timing assertion in a test' }
 			]
 		}),
 		head
 	);
 
-	expect([unnamed, inDiff, unquoted, untouched, quoted, vague].map(({ candidate }) => candidate.valid)).toEqual([
-		true,
-		true,
-		true,
-		false,
-		false,
-		false
+	const all = [unnamed, inDiff, unquoted, untouched, quoted, vague, shown, inTest];
+
+	expect(all.map(({ candidate }) => candidate.valid)).toEqual([true, true, true, false, false, true, false, false]);
+
+	expect(all.filter(({ candidate }) => !candidate.valid).map(({ candidate }) => candidate.dropStage)).toEqual([
+		'skeptic',
+		'skeptic',
+		'skeptic',
+		'skeptic'
 	]);
+
+	expect(all.some(({ candidate }) => candidate.refuted)).toBe(false);
 });
 
 test('a quote inside the cited lines does not refute a consensus claim because one of its lines repeats elsewhere', async () => {

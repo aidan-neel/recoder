@@ -25,21 +25,27 @@ import type { AdaptiveReviewResult } from './types.js';
 import { hideUnproven } from './verification.js';
 
 /**
- * Candidates a verifier refuted, carrying its reason as their verification,
- * so an eval can tell a wrong refutation from a finding nobody raised.
+ * Candidates a verifier refuted or a same-model skeptic dropped, each carrying its drop reason as its verification, so
+ * an eval can tell a wrong drop from a finding nobody raised. Only a verifier's drop is `refuted`, which history reads
+ * as evidence an earlier finding is fixed; a skeptic ran nothing, so its drop keeps the outcome it had.
  */
-function refutedCandidates(run: ReviewRun): CandidateFinding[] {
+function droppedCandidates(run: Pick<ReviewRun, 'candidates'>): CandidateFinding[] {
 	return run.candidates
-		.filter((candidate) => candidate.refuted)
+		.filter((candidate) => candidate.refuted || candidate.dropStage === 'skeptic')
 		.map((candidate) => ({
 			...candidate,
 			verification: {
 				...candidate.verification,
 				status: 'unverified',
-				outcome: 'refuted',
+				outcome: candidate.refuted ? 'refuted' : (candidate.verification?.outcome ?? 'not-run'),
 				reason: candidate.dropReason ?? 'refuted by the verifier'
 			}
 		}));
+}
+
+/** What a finished review hides: its unproven candidates, then those a verifier refuted or a skeptic dropped. */
+export function unconfirmedFindings(run: Pick<ReviewRun, 'candidates' | 'hidden'>): Finding[] {
+	return [...run.hidden, ...droppedCandidates(run)].map(toFinding);
 }
 
 /**
@@ -61,7 +67,8 @@ export function reviewFunnel(
 		severity: 0,
 		dismissed: 0,
 		refuted: 0,
-		covered: 0
+		covered: 0,
+		skeptic: 0
 	};
 
 	for (const candidate of candidates) {
@@ -155,9 +162,9 @@ function questionReport(run: ReviewRun, assignments: ReviewAssignment[]): BriefQ
 
 /**
  * The result of a review that reached the end. Coverage gaps and failed
- * units are reported in the summary and the coverage rail. Unproven
- * and refuted candidates come back as `unconfirmed`, never shown; the summary
- * counts only the unproven ones.
+ * units are reported in the summary and the coverage rail. Unproven,
+ * refuted and skeptic-dropped candidates come back as `unconfirmed`, never
+ * shown; the summary counts only the unproven ones.
  */
 export function completeReview(run: ReviewRun, consolidated: Consolidated): AdaptiveReviewResult {
 	const { confirmed, checks } = consolidated;
@@ -170,7 +177,7 @@ export function completeReview(run: ReviewRun, consolidated: Consolidated): Adap
 	return {
 		findings: confirmed,
 		...(run.diffGuide && { diffGuide: run.diffGuide }),
-		unconfirmed: [...run.hidden, ...refutedCandidates(run)].map(toFinding),
+		unconfirmed: unconfirmedFindings(run),
 		funnel: reviewFunnel(run, confirmed.filter((finding) => findingTier(finding) !== 'fyi').length),
 		...measuredContext(run, confirmed),
 		summary,

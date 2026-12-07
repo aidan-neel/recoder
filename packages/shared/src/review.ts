@@ -15,8 +15,22 @@ export const REVIEW_STATUSES: ReviewStatus[] = ['draft', 'queued', 'running', 'p
 /** The failure message of a review the developer stopped, so the UI can say it stopped rather than failed. */
 export const REVIEW_CANCELLED = 'Review cancelled.';
 
-/** Where a candidate left the review: a validation check, a person's earlier dismissal, or a verifier's refutation or intent cover. */
-export type DropStage = 'location' | 'evidence' | 'category' | 'severity' | 'dismissed' | 'refuted' | 'covered';
+/**
+ * Where a candidate left the review: a validation check, a person's earlier dismissal, a verifier's refutation or
+ * intent cover, or a same-model skeptic that read the head but ran nothing, so its drop never shows a finding fixed.
+ */
+export const DROP_STAGES = [
+	'location',
+	'evidence',
+	'category',
+	'severity',
+	'dismissed',
+	'refuted',
+	'covered',
+	'skeptic'
+] as const;
+
+export type DropStage = (typeof DROP_STAGES)[number];
 
 /** One changed unit as the review brief read it: in full, from a clipped diff, or not at all, with the reason. */
 export interface ReviewBriefUnit {

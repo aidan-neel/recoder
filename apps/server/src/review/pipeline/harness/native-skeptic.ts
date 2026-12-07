@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { sanitizeRepoPath } from '../../../evidence/paths.js';
+import { isTestPath } from '../change-model/test-files.js';
 import type { CandidateFinding } from '../consolidate.js';
 import { addedLine, type ReviewInventory } from '../inventory.js';
+import { isDocsPath } from '../lenses/lenses.js';
 
 /** The shortest quote that can prove anything: shorter text matches too much of a file by chance. */
 const MIN_QUOTE = 12;
@@ -76,11 +78,12 @@ export function skepticPrompt(candidates: VotedCandidate[], passes: number): str
 		'- A candidate with votes 1 must pass three checks against the head and /diff. Drop it only when one fails, and name that check in ground:',
 		'  - "not-in-diff": the defect sits in code the patch neither adds nor changes, and the patch does not change how that code is reached. Code the patch adds, a whole new function included, is always in the diff.',
 		'  - "guarded": a guard, early return, type or caller check on the head stops the trigger. Copy those head lines verbatim into quote, with quoteFile when they are in another file.',
-		'  - "not-concrete": the trigger leads to no wrong result, crash, data loss or security hole. Missing tests, docs, style, naming, logging, a hypothetical future misuse, and the very behavior the patch sets out to change (such as an error path it replaces with the new handling) with no other wrong result all fail this check.',
+		'  - "not-concrete": the trigger leads to no wrong result, crash, data loss or security hole. Missing tests, docs, style, naming, logging, a hypothetical future misuse, and the very behavior the patch sets out to change (such as an error path it replaces with the new handling) with no other wrong result all fail this check. Copy the head lines that show it into quote, with quoteFile when they are in another file; only a candidate in a test or docs file needs no quote.',
+		'  - A votes-1 candidate that only criticizes behavior the change clearly intends by its own design, or that is harmless in context (a defensive copy, a deliberate order of state updates, a timing assertion in a test), also fails "not-concrete"; quote the head lines that show the design or the context.',
 		'- You have the head and /diff, not the base checkout. Never drop a candidate because the old code behaved the same way.',
 		'- When two candidates state the same root cause, mark the weaker one duplicate with duplicateOf set to the other id. Different failure modes in one function are not duplicates.',
 		'- When in doubt, keep.',
-		'Return only JSON: {"verdicts":[{"id":"...","verdict":"keep|drop|duplicate","ground":"not-in-diff|guarded|not-concrete, for a votes-1 drop","reason":"one sentence with the evidence","quote":"exact head lines, for a guarded or consensus drop","quoteFile":"path, when the quote is not in the candidate file","duplicateOf":"id, for a duplicate"}]}, one verdict per candidate.',
+		'Return only JSON: {"verdicts":[{"id":"...","verdict":"keep|drop|duplicate","ground":"not-in-diff|guarded|not-concrete, for a votes-1 drop","reason":"one sentence with the evidence","quote":"exact head lines, for a guarded, not-concrete or consensus drop","quoteFile":"path, when the quote is not in the candidate file","duplicateOf":"id, for a duplicate"}]}, one verdict per candidate.',
 		`Candidates (data):\n${JSON.stringify(items)}`
 	].join('\n');
 }
@@ -162,10 +165,16 @@ function citesChangedLine(candidate: CandidateFinding, inventory: ReviewInventor
 	return line ? addedLine(inventory, file, line, endLine ?? line) : false;
 }
 
+/** Whether `file` is a test or docs file, where a single-vote claim may fall as not concrete without a quote. */
+function testOrDocs(file: string): boolean {
+	return isTestPath(file) || isDocsPath(file);
+}
+
 /**
  * The ground a drop of `item` stands on, or why it is refused. A consensus claim falls only to head lines it does not
  * cite. A single-vote claim falls only to a named failed check: never `not-in-diff` on a line the diff adds or removes,
- * and `guarded` only with the guarding head lines quoted.
+ * `guarded` only with the guarding head lines quoted, and `not-concrete` only with head lines quoted or in a test or
+ * docs file, so a premise the head contradicts is shown, not asserted.
  */
 async function ruling(
 	item: VotedCandidate,
@@ -182,13 +191,16 @@ async function ruling(
 	if (verdict.ground === 'not-in-diff' && citesChangedLine(item.candidate, evidence.inventory))
 		return { refused: 'it cites a line the diff changes, so its defect is in the diff' };
 	if (verdict.ground === 'guarded' && !(await quoted())) return { refused: 'no head quote shows the guard' };
+	if (verdict.ground === 'not-concrete' && !testOrDocs(item.candidate.file) && !(await quoted()))
+		return { refused: 'no head quote shows it is not concrete, and its file is not a test or docs file' };
 
 	return { ground: verdict.ground };
 }
 
 /**
  * Applies the skeptic's verdicts to `candidates`, refute-only. A verdict on an id it was not asked about is set aside,
- * and a drop falls only as `ruling` allows, refuting the candidate. A duplicate folds the candidate with fewer votes
+ * and a drop falls only as `ruling` allows, at its own `skeptic` stage and never as `refuted`: the skeptic ran no code,
+ * so its drop must not show an earlier finding fixed on a re-review. A duplicate folds the candidate with fewer votes
  * into the other, so one root cause stays one finding, and records which one it folded into; a consensus claim folds
  * only into one in its own file, so an unrelated id cannot hide it. Returns a log line for each candidate's fate.
  */
@@ -216,9 +228,8 @@ export async function applySkeptic(
 		}
 
 		item.candidate.valid = false;
-		item.candidate.refuted = true;
-		item.candidate.dropStage = 'refuted';
-		item.candidate.dropReason = `refuted by a same-model skeptic (${decision.ground}): ${reason}`;
+		item.candidate.dropStage = 'skeptic';
+		item.candidate.dropReason = `dropped by a same-model skeptic (${decision.ground}): ${reason}`;
 		log.push(`dropped ${label(item)} as ${decision.ground}: ${reason}`);
 	}
 
