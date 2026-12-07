@@ -1,9 +1,17 @@
 import { findingKind } from '@recoder/shared';
+import { extractJsonValue } from '../../../models/json-extract.js';
 import type { CandidateFinding } from '../consolidate.js';
 import type { ReviewInventory } from '../inventory.js';
 import { claimDice, claimTerms, lineAnchor, type ClaimTerms } from './findings.js';
 import type { NativeRepro } from './native-verification.js';
-import { applySkeptic, skepticPrompt, type SkepticVerdict, type VotedCandidate } from './native-skeptic.js';
+import { withNativeOutputRetry } from './native-output.js';
+import {
+	applySkeptic,
+	parseSkeptic,
+	skepticPrompt,
+	type SkepticVerdict,
+	type VotedCandidate
+} from './native-skeptic.js';
 
 /**
  * How alike two passes' claims must be to count as one report: the Dice coefficient of their claim terms. It is
@@ -37,7 +45,7 @@ export interface EnsembleCalls {
 	/** Reruns `repro` and records its verdict on `candidate`. */
 	repro(candidate: CandidateFinding, repro: NativeRepro): Promise<void>;
 	/** Asks the same model to refute the candidates in `prompt`. */
-	skeptic(prompt: string): Promise<SkepticVerdict[]>;
+	skeptic<T>(prompt: string, parse: (text: string) => T): Promise<T>;
 	/** A file's text on the head, or null when it cannot be read. */
 	readHead(file: string): Promise<string | null>;
 	log(line: string): void;
@@ -152,8 +160,9 @@ async function rerunRepros(clusters: SampleCluster[], passes: SamplePass[], call
 }
 
 /**
- * Asks the skeptic once about the merged bugs no repro proved, and applies what it may refute. A skeptic that fails
- * leaves every candidate as it was, since its verdict can only take findings away.
+ * Asks the skeptic once about the merged bugs no repro proved, once more when its answer is malformed, and applies
+ * what it may refute. A skeptic that fails leaves every candidate as it was, since its verdict can only take findings
+ * away.
  */
 async function askSkeptic(clusters: SampleCluster[], passes: number, calls: EnsembleCalls): Promise<void> {
 	const pending: VotedCandidate[] = clusters
@@ -167,7 +176,11 @@ async function askSkeptic(clusters: SampleCluster[], passes: number, calls: Ense
 	let verdicts: SkepticVerdict[];
 
 	try {
-		verdicts = await calls.skeptic(skepticPrompt(pending, passes));
+		verdicts = await withNativeOutputRetry(
+			skepticPrompt(pending, passes),
+			(attempt, decode) => calls.skeptic(attempt, decode),
+			(text) => parseSkeptic(extractJsonValue(text))
+		);
 	} catch (error) {
 		calls.signal.throwIfAborted();
 		calls.log(`Native skeptic failed, so every candidate stays: ${errorText(error)}`);

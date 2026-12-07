@@ -73,11 +73,11 @@ function harness(
 			if (reproduced.includes(lead.id))
 				lead.verification = { status: 'verified', outcome: 'reproduced', method: 'run', reason: 'reproduced' };
 		},
-		async skeptic(prompt) {
+		async skeptic(prompt, parse) {
 			seen.skeptics.push(prompt);
 			if (verdicts instanceof Error) throw verdicts;
 
-			return verdicts;
+			return parse(JSON.stringify({ verdicts }));
 		},
 		readHead: async () => 'if (issue.values.length === 1)\n\treturn issue.values[0];'
 	};
@@ -206,4 +206,25 @@ test('a failed pass is logged and the others carry the review; only all failing 
 	const broken = harness([new Error('first'), new Error('second')]);
 
 	await expect(runEnsemble(2, inventory, broken.calls)).rejects.toThrow('first');
+});
+
+test('a malformed skeptic answer is asked for once more and the second answer applies', async () => {
+	const lone = candidate('a1', 10);
+	const fake = harness([[lone], []]);
+
+	const answers = [
+		'{"verdicts": [',
+		JSON.stringify({ verdicts: [{ id: 'a1', verdict: 'drop', reason: 'unreachable' }] })
+	];
+
+	fake.calls.skeptic = async (prompt, parse) => {
+		fake.skeptics.push(prompt);
+
+		return parse(answers[fake.skeptics.length - 1]);
+	};
+
+	await runEnsemble(2, inventory, fake.calls);
+
+	expect(fake.skeptics).toHaveLength(2);
+	expect(lone.valid).toBe(false);
 });
