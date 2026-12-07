@@ -59,7 +59,7 @@ export function cleanReviewChecks(): Pick<Review, 'funnel' | 'questions'> {
 		},
 		funnel: {
 			raised: 7,
-			dropped: { location: 1, evidence: 2, category: 0, severity: 1, dismissed: 0, refuted: 3, covered: 0 },
+			dropped: { location: 1, evidence: 2, category: 0, severity: 1, dismissed: 0, refuted: 3, covered: 0, skeptic: 0 },
 			unproven: 0,
 			verified: 0,
 			shown: 0,

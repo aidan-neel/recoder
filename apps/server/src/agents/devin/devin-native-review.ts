@@ -105,8 +105,8 @@ export async function nativeDevinReview<T>(
 
 	const sandbox = await openDevinNativeSandbox(binary, env, call);
 
-	const spend = new DevinSpend(env, call.model, sandbox.exportFile, 'reviewer', loadPrices);
-	const metric = withTokenStage('reviewer', () => trackTokenCall(call.model, 'devin'));
+	const spend = new DevinSpend(env, call.model, sandbox.exportFile, call.stage ?? 'reviewer', loadPrices);
+	const metric = withTokenStage(call.stage ?? 'reviewer', () => trackTokenCall(call.model, 'devin'));
 
 	try {
 		await retainReviewerPrompt(call.prompt, env, 'devin');

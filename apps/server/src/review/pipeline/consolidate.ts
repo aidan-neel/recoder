@@ -25,7 +25,7 @@ import {
 	matchesDismissal,
 	snapToQuote
 } from './harness/findings.js';
-import type { ReviewInventory } from './inventory.js';
+import { addedLine, newSideAnchored, type ReviewInventory } from './inventory.js';
 import type { ChangeIntent, IntentClaim } from './intent/types.js';
 import { lensCategories, lensOwning } from './lenses/lenses.js';
 import type { LensId } from './lenses/types.js';
@@ -49,6 +49,8 @@ export interface CandidateFinding extends Finding {
 	dropReason?: string;
 	/** The stage that dropped it, set with `dropReason`. */
 	dropStage?: DropStage;
+	/** The candidate it was folded into as a restatement of the same claim; set with `dropStage` `covered`. */
+	coveredBy?: string;
 	/** Legacy reporting-bar metadata retained for checkpoints; FYI bypasses it. */
 	belowBar?: true;
 	/** Set once a verified candidate qualifies for the exception that publishes it despite `belowBar`. */
@@ -429,29 +431,6 @@ export function candidateFromDetector(
 	};
 }
 
-/** Whether the change added the new-side line. */
-function addedLine(inventory: ReviewInventory, path: string, line: number): boolean {
-	const file = inventory.diffs.find((entry) => entry.path === path);
-
-	return (file?.hunks ?? []).some((hunk) => hunk.lines.some((entry) => entry.type === 'add' && entry.newNo === line));
-}
-
-function newSideAnchored(inventory: ReviewInventory, path: string, line: number): boolean {
-	const file = inventory.diffs.find((entry) => entry.path === path);
-
-	if (!file) return false;
-
-	for (const hunk of file.hunks) {
-		for (const entry of hunk.lines) {
-			if (entry.newNo === line) return true;
-		}
-
-		if (line >= hunk.newStart && line < hunk.newStart + Math.max(hunk.newCount, 1)) return true;
-	}
-
-	return false;
-}
-
 /** Whether the candidate is a bug no verifier tried, because none of the repository's checks could run in this review. */
 export function isNotRun(candidate: CandidateFinding): boolean {
 	return findingTier(candidate) !== 'fyi' && candidate.verification?.outcome === 'not-run';
@@ -479,6 +458,7 @@ export function toFinding(candidate: CandidateFinding): Finding {
 		valid: _valid,
 		dropReason: _reason,
 		dropStage: _stage,
+		coveredBy: _coveredBy,
 		belowBar: _belowBar,
 		publishedBy: _publishedBy,
 		refuted: _refuted,

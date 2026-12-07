@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { DROP_STAGES } from '@recoder/shared';
 import type { ModelSettings, ObligationAnswer, ObligationCounts, ReviewFunnel, SubagentCap } from '@recoder/shared';
 import { recall, type BenchmarkSummary, type LabeledDefect, type PrScore, type Totals } from './benchmark-score';
 import { labelLines, percent } from './benchmark-labels-report';
@@ -287,9 +288,7 @@ function funnelLines(prs: PrResult[]): string[] {
 
 	const sum = (pick: (funnel: ReviewFunnel) => number) => funnels.reduce((total, funnel) => total + pick(funnel), 0);
 
-	const dropped = (['location', 'evidence', 'category', 'severity', 'dismissed', 'refuted', 'covered'] as const)
-		.map((stage) => `${stage} ${sum((funnel) => funnel.dropped[stage] ?? 0)}`)
-		.join(' · ');
+	const dropped = DROP_STAGES.map((stage) => `${stage} ${sum((funnel) => funnel.dropped[stage] ?? 0)}`).join(' · ');
 
 	return [
 		'',

@@ -11,6 +11,9 @@ const repro = z.object({
 	failureOutput: z.string().trim().min(8).max(300)
 });
 
+/** A native reviewer's own functional repro for one finding: the command, what should happen, and the failure it shows. */
+export type NativeRepro = z.infer<typeof repro>;
+
 export function nativeRepros(raw: unknown) {
 	const parsed = z.object({ findings: z.array(z.object({ repro: z.unknown().optional() })).max(50) }).safeParse(raw);
 
@@ -31,7 +34,7 @@ export function nativeRepros(raw: unknown) {
  * stays inconclusive rather than being dropped.
  */
 export async function verifyNativeRepro(
-	check: z.infer<typeof repro>,
+	check: NativeRepro,
 	run: (revision: 'head' | 'base', command: string) => Promise<ProcessOutput>,
 	record: (command: string, content: string, exitCode: number) => string
 ): Promise<FindingVerification> {

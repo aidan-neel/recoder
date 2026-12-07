@@ -2,6 +2,10 @@ import { expect, test } from 'bun:test';
 import type { Finding } from '@recoder/shared';
 import { carryHistory } from '../../../src/review/history/carry';
 import { diffFiles } from '../../../src/review/history/code-change';
+import type { CandidateFinding } from '../../../src/review/pipeline/consolidate';
+import { applySkeptic, parseSkeptic } from '../../../src/review/pipeline/harness/native-skeptic';
+import { unconfirmedFindings } from '../../../src/review/pipeline/harness/summary';
+import { buildInventory } from '../../../src/review/pipeline/inventory';
 import {
 	CRASH_CLAIM,
 	FIRST_PUSH,
@@ -70,6 +74,69 @@ test('a verifier refuting the defect after a commit touched its code resolves it
 	expect(resolved).toEqual([
 		{ finding: earlier, reason: 'the new guard reloads expired entries', resolvedAtSha: 'sha-2' }
 	]);
+});
+
+/** The head of `src/cache.ts` after `TOUCHING_PUSH`: the read at lines 10 to 14, its new guard at line 12. */
+const TOUCHED_HEAD = `${'\n'.repeat(9)}export function read(key: string) {
+\tconst entry = cache.get(key);
+\tif (!entry || entry.expired) return load(key);
+\treturn entry.value;
+}`;
+
+/** The stale-entry claim raised again at the touched read and hidden as not yet proven. */
+function hiddenCandidate(): CandidateFinding {
+	return {
+		...cacheFinding('hidden', STALE_CLAIM, {
+			line: 13,
+			verification: { status: 'unverified', outcome: 'not-run', reason: 'Not verified.' }
+		}),
+		candidateId: 'c1',
+		valid: true
+	};
+}
+
+test('a same-model skeptic dropping the defect after a commit touched its code hides it but resolves nothing', async () => {
+	const dropped = hiddenCandidate();
+
+	await applySkeptic(
+		[{ candidate: dropped, votes: 1 }],
+		parseSkeptic({
+			verdicts: [
+				{
+					id: 'c1',
+					verdict: 'drop',
+					ground: 'not-concrete',
+					reason: 'the new guard reloads expired entries',
+					quote: 'if (!entry || entry.expired) return load(key);'
+				}
+			]
+		}),
+		{ readHead: async () => TOUCHED_HEAD, inventory: buildInventory(TOUCHING_PUSH) }
+	);
+
+	const unconfirmed = unconfirmedFindings({ candidates: [dropped], hidden: [] });
+	const { findings, resolved } = carryHistory(previous, pushed(TOUCHING_PUSH, [], unconfirmed));
+
+	expect(dropped.valid).toBe(false);
+	expect(unconfirmed).toMatchObject([{ id: 'hidden', verification: { outcome: 'not-run' } }]);
+	expect(resolved).toEqual([]);
+	expect(findings).toMatchObject([{ id: 'old-stale', history: { state: 'carried' } }]);
+});
+
+test('a repro refuting the defect after a commit touched its code reaches history as refuted and resolves it', () => {
+	const refuted: CandidateFinding = {
+		...hiddenCandidate(),
+		valid: false,
+		refuted: true,
+		dropStage: 'refuted',
+		dropReason: 'refuted by its own repro: the repro passed on the clean head'
+	};
+
+	const unconfirmed = unconfirmedFindings({ candidates: [refuted], hidden: [] });
+	const { findings, resolved } = carryHistory(previous, pushed(TOUCHING_PUSH, [], unconfirmed));
+
+	expect(findings).toEqual([]);
+	expect(resolved).toMatchObject([{ finding: { id: 'old-stale' }, reason: refuted.dropReason }]);
 });
 
 test('a touched finding nothing new speaks to stays, carried where it was', () => {

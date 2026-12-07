@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { questionStatus, restoreQuestions } from '../../../src/review/pipeline/question-ledger';
+import { passConfirmations, questionStatus, restoreQuestions } from '../../../src/review/pipeline/question-ledger';
 import { TRACE, TRIED, answer, candidate, question, recorded, reply } from './question-fixtures';
 
 const Q1 = question('Q1', 2);
@@ -133,6 +133,23 @@ test('a confirmation still stands while another finding that names the question 
 	const [record] = recorded(first, second);
 
 	expect(questionStatus(record, [candidate('c1', { valid: false }), candidate('c2')]).result).toBe('confirmed');
+});
+
+test('a question a folded duplicate confirmed stays confirmed by the finding it was folded into', () => {
+	const [record] = afterAnswer([answer('Q1', 'confirmed')], [{ questionId: 'Q1', id: 'c2' }]);
+
+	const candidates = [
+		candidate('c1'),
+		candidate('c2', { valid: false, dropStage: 'covered', coveredBy: 'c3' }),
+		candidate('c3', { valid: false, dropStage: 'covered', coveredBy: 'c1' })
+	];
+
+	expect(questionStatus(record, candidates).result).toBe('unresolved');
+
+	passConfirmations([record], candidates);
+
+	expect(record.answers[0].candidateIds).toEqual(['c2', 'c1']);
+	expect(questionStatus(record, candidates).result).toBe('confirmed');
 });
 
 test('a reviewer that replies again replaces its answer, and its unsettled mark on a question it was not shown is dropped', () => {
