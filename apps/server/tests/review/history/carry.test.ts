@@ -95,7 +95,7 @@ function hiddenCandidate(): CandidateFinding {
 	};
 }
 
-test('a same-model skeptic dropping the defect after a commit touched its code hides it but resolves nothing', async () => {
+test('a skeptic dropping the defect after a commit touched its code hides it but resolves nothing', async () => {
 	const dropped = hiddenCandidate();
 
 	await applySkeptic(

@@ -17,11 +17,18 @@ const OWNED: Record<NativeLensId, readonly FindingCategory[]> = {
 	state: ['concurrency', 'data-persistence', 'error-handling', 'security']
 };
 
+/** What a pass can reach beyond `/head`: the `/base` tree through its shell, and type checkers it can run on it. */
+export interface NativeLensReach {
+	base: boolean;
+	typecheck: boolean;
+}
+
 /**
  * The brief that steers one pass toward `lens`. Passes stay unanchored: no brief names another pass's findings. The
- * contracts lens compares against `/base` only when the sandbox mounts it.
+ * contracts lens compares against `/base` only when the pass can read it, and runs type checkers only when it can run
+ * them.
  */
-export function nativeLensBrief(lens: NativeLensId, base: boolean): string {
+export function nativeLensBrief(lens: NativeLensId, reach: NativeLensReach): string {
 	if (lens === 'logic')
 		return `${FOCUS} every changed condition, comparison, boundary, off-by-one, null/undefined/empty/sentinel input, operator precedence, ordering direction, early return, loop termination, and default values.`;
 
@@ -29,8 +36,8 @@ export function nativeLensBrief(lens: NativeLensId, base: boolean): string {
 		return [
 			`${FOCUS} for every changed or added function, type, export or config key, grep all callers and implementers in /head.`,
 			'Check argument order and arity, return shape, thrown versus returned errors, renamed or moved symbols, imports and exports, serialization, and schema/API compatibility.',
-			base &&
-				'Diff behavior against /base, and run tsc or pyright on /base against /notes/work when /tools/bin has them.'
+			reach.base && 'Diff behavior against /base.',
+			reach.typecheck && 'Run tsc or pyright on /base and on /notes/work when /tools/bin has them.'
 		]
 			.filter(Boolean)
 			.join(' ');

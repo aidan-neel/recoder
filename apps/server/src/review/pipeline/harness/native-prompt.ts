@@ -29,7 +29,8 @@ const DEEP_EMPTY = 'Check every changed hunk before answering; an empty list is 
 
 const CALL_CAP = 'Aim for at most twelve shell calls; do not spend one just on notes. ';
 
-const BASE_TOOLS = '/base is the pre-change tree; git --git-dir=/git diff base HEAD shows the change.';
+const BASE_TOOLS =
+	'/base is the pre-change tree; git --git-dir=/git diff base HEAD shows the change. A repro command never names /base or /git: Recoder reruns it without them.';
 
 /** How a deep pass type-checks: the toolchain has `tsc` and `pyright`, but the snapshots have no installed packages. */
 function typecheckLine(base: boolean): string {

@@ -307,7 +307,7 @@ async function askSkeptic(
 		if (candidate.verification?.status === 'unverified' && candidate.verification.outcome === 'not-run')
 			candidate.verification = {
 				...candidate.verification,
-				reason: `Not verified: ${votes} of ${passes.length} independent native passes raised it, and a same-model skeptic kept it.`
+				reason: `Not verified: ${votes} of ${passes.length} independent native passes raised it, and a skeptic kept it.`
 			};
 	}
 }

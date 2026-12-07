@@ -172,6 +172,10 @@ const envSchema = z.object({
 		z.coerce.number().int().min(60).max(900).optional()
 	),
 	RECODER_NATIVE_LENSES: nativeLensesSchema,
+	RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		z.string().optional()
+	),
 	RECODER_NATIVE_ENSEMBLE: commaList(nativePassSchema, 6),
 	RECODER_NATIVE_SKEPTIC_MODEL: z.preprocess(
 		(value) => (value === '' ? undefined : value),

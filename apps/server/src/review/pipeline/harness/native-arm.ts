@@ -16,8 +16,8 @@ export interface NativeArm {
 	base: boolean;
 	commandTimeoutSec: number;
 	/**
-	 * How long one native CLI call may run, in seconds, in place of the benchmark attempt timeout: 900 under `deep`,
-	 * else unset, which keeps that timeout.
+	 * How long one native CLI call may run, in seconds, in place of the benchmark attempt timeout: 900 under `deep`
+	 * unless that timeout is set, else unset, which keeps that timeout.
 	 */
 	passTimeoutSec?: number;
 	/** Output a pass's shell command keeps, in bytes, in the compact variant. */
@@ -48,7 +48,9 @@ export function nativeArm(spark = false): NativeArm {
 		base,
 		commandTimeoutSec:
 			env.RECODER_NATIVE_CMD_TIMEOUT_SEC ?? (deep ? DEEP_COMMAND_TIMEOUT_SEC : NATIVE_COMMAND_TIMEOUT_SEC),
-		passTimeoutSec: env.RECODER_NATIVE_PASS_TIMEOUT_SEC ?? (deep ? DEEP_PASS_TIMEOUT_SEC : undefined),
+		passTimeoutSec:
+			env.RECODER_NATIVE_PASS_TIMEOUT_SEC ??
+			(deep && !env.RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS ? DEEP_PASS_TIMEOUT_SEC : undefined),
 		passOutputLimit: deep ? 65_536 : 16_384,
 		execOutputLimit: deep ? 16_384 : 4096,
 		reprosPerPass: deep ? 6 : 3,

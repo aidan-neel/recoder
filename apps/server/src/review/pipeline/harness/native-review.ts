@@ -9,7 +9,7 @@ import { passConfirmations } from '../question-ledger.js';
 import { publishHeldBack } from '../consolidate.js';
 import { parseReviewerOutput, salvageReviewerOutput } from '../reviewer.js';
 import type { ReviewUnit } from '../units.js';
-import { canLaunchInvestigation } from '../agent-loop/budget.js';
+import { canLaunchInvestigation, hasReviewTime } from '../agent-loop/budget.js';
 import { assignCoverage, recordFor, updateAssignment } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
@@ -50,7 +50,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const spark = input.speed === 'spark';
 	const arm = nativeArm(spark);
 	const passes = nativePasses(spark);
-	const skeptic = nativeSkeptic(passes);
+	const skeptic = passes.length > 1 ? nativeSkeptic(passes) : null;
 
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
@@ -111,19 +111,24 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		onLog: (line: string) => events?.onLog?.(line)
 	});
 
-	const prompts = passes.map((pass) =>
-		nativePrompt(run, patch, lenses, {
+	const toolchain = execution && !!process.env.RECODER_NATIVE_TOOLCHAIN_DIR;
+
+	const prompts = passes.map((pass) => {
+		const readTools = pass.agent?.id === 'opencode';
+		const base = arm.base && !readTools;
+
+		return nativePrompt(run, patch, lenses, {
 			compact,
 			execution,
-			readTools: pass.agent?.id === 'opencode',
+			readTools,
 			contextWindow: pass.config.contextWindow,
-			lens: pass.lens && nativeLensBrief(pass.lens, arm.base),
+			lens: pass.lens && nativeLensBrief(pass.lens, { base, typecheck: base && toolchain }),
 			deep: arm.deep,
 			base: arm.base,
-			toolchain: execution && !!process.env.RECODER_NATIVE_TOOLCHAIN_DIR,
+			toolchain,
 			commandTimeoutSec: arm.commandTimeoutSec
-		})
-	);
+		});
+	});
 
 	let verifying = false;
 
@@ -201,6 +206,16 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			},
 			canRetry: () => canLaunchInvestigation(run.deadlineAt, run.budget),
 			async repro(candidate, repro, votes) {
+				if (!hasReviewTime(run.deadlineAt)) {
+					candidate.verification = {
+						status: 'unverified',
+						outcome: 'not-run',
+						reason: 'Not run: the review ran out of time before rerunning this repro.'
+					};
+
+					return;
+				}
+
 				enterVerify();
 				await reviewPausePoint(signal);
 
@@ -236,6 +251,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				}
 			},
 			async skeptic(skepticPrompt, decode) {
+				if (!skeptic) throw new Error('A single-pass native review has no skeptic.');
 				if (!canLaunchInvestigation(run.deadlineAt, run.budget))
 					throw new Error('Native review has no time or model calls left for the skeptic.');
 				enterVerify();

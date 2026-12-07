@@ -298,7 +298,7 @@ export async function applySkeptic(
 
 		item.candidate.valid = false;
 		item.candidate.dropStage = 'skeptic';
-		item.candidate.dropReason = `dropped by a same-model skeptic (${decision.ground}): ${reason}`;
+		item.candidate.dropReason = `dropped by a skeptic (${decision.ground}): ${reason}`;
 		log.push(`dropped ${label(item)} as ${decision.ground}: ${reason}`);
 	}
 
@@ -329,7 +329,7 @@ export async function applySkeptic(
 		folded.candidate.valid = false;
 		folded.candidate.dropStage = 'covered';
 		folded.candidate.coveredBy = kept.candidate.candidateId;
-		folded.candidate.dropReason = `a same-model skeptic found it restates ${kept.candidate.candidateId}: ${verdict.reason || 'same root cause'}`;
+		folded.candidate.dropReason = `a skeptic found it restates ${kept.candidate.candidateId}: ${verdict.reason || 'same root cause'}`;
 		log.push(`folded ${label(folded)} into ${kept.candidate.candidateId}: ${verdict.reason || 'same root cause'}`);
 	}
 

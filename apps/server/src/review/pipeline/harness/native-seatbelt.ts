@@ -27,6 +27,8 @@ import { populateNativeRoot } from './native-snapshot.js';
 /** How a command runs: offline execution gets a deadline like the Linux wrapper's, and output can be capped. */
 interface CommandLimits {
 	execution: boolean;
+	/** Whether `/base` and `/git` are mounted, so a command's literal `/base` or `/git` names them. */
+	base: boolean;
 	outputLimit?: number;
 	timeoutSec: number;
 }
@@ -159,7 +161,7 @@ async function runSeatbeltCommand(
 			'-c',
 			'exec /bin/bash "$@" 2>&1',
 			'bash',
-			...args.map((arg) => toHostPaths(arg, layout))
+			...args.map((arg) => toHostPaths(arg, layout, limits.base))
 		],
 		{
 			cwd: commandCwd(layout, cwd),
@@ -383,6 +385,7 @@ export async function openSeatbeltSandbox(
 
 		const limits = {
 			execution,
+			base: !!call.baseSha,
 			outputLimit: call.outputLimit ?? (execution ? 4096 : undefined),
 			timeoutSec: call.commandTimeoutSec ?? NATIVE_COMMAND_TIMEOUT_SEC
 		};

@@ -48,14 +48,20 @@ export const OFFLINE_ENV = {
 /** The paths the prompts name, which a reviewer's commands use as written. */
 const MOUNTED = ['head', 'base', 'git', 'diff', 'notes'] as const;
 
+/** The mounts that exist only when the review call names a base. */
+const BASE_MOUNTS = new Set<string>(['base', 'git']);
+
 const MOUNT_NAME = new RegExp(`(?<![\\w.~/})-])/(${MOUNTED.join('|')})(?![\\w.-])`, 'g');
 
 /**
  * A command written against the Linux names, pointed at this review's directories. Only a name that starts a path
- * is rewritten: `/head/src` and `cd /notes` move, while `pr/diff` and `/header` stay.
+ * is rewritten: `/head/src` and `cd /notes` move, while `pr/diff` and `/header` stay, and so do `/base` and `/git`
+ * when no base is mounted.
  */
-export function toHostPaths(text: string, paths: NativePaths): string {
-	return text.replace(MOUNT_NAME, (_, name: (typeof MOUNTED)[number]) => paths[name]);
+export function toHostPaths(text: string, paths: NativePaths, base = true): string {
+	return text.replace(MOUNT_NAME, (match, name: (typeof MOUNTED)[number]) =>
+		base || !BASE_MOUNTS.has(name) ? paths[name] : match
+	);
 }
 
 /** Command output with this review's directories shown under the Linux names the prompts use. */

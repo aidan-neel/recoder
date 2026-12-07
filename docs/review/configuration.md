@@ -73,11 +73,13 @@ lenses, samples and ensemble: it runs one plain pass on the review model.
 - **RECODER_NATIVE_DEEP**: On by default; `0` turns it off. Asks the reviewer to check every changed hunk instead of inviting an empty answer, drops
   the twelve-call guidance, allows up to six repro calls, and names the `/tools/bin` type checkers when a toolchain is
   mounted. A shell command keeps 64 KiB of output (16 KiB without it), a repro rerun 16 KiB (4 KiB), and each pass
-  may have 6 repros rerun (3), each reviewer command may run 90 seconds (20), and each native call may run 900 seconds
-  unless `RECODER_NATIVE_CMD_TIMEOUT_SEC` or `RECODER_NATIVE_PASS_TIMEOUT_SEC` says otherwise.
+  may have 6 repros rerun (3), and each reviewer command may run 90 seconds (20) unless `RECODER_NATIVE_CMD_TIMEOUT_SEC`
+  says otherwise. Under a benchmark ledger, each native call may run 900 seconds unless
+  `RECODER_NATIVE_PASS_TIMEOUT_SEC` or `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS` is set. A repro that would start after
+  the review's deadline is left unverified instead.
 - **RECODER_NATIVE_PASS_TIMEOUT_SEC**: How long one native pass or skeptic call may run under a benchmark ledger, in
   seconds, a whole number from 60 to 900. It replaces `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS` (five minutes by default)
-  for those calls. Unset keeps that timeout without `DEEP`, and gives 900 with it.
+  for those calls. Unset keeps that timeout, or gives 900 with `DEEP` when that timeout is unset too.
 - **RECODER_NATIVE_CMD_TIMEOUT_SEC**: How long one reviewer command or repro rerun may run, in seconds. `90` by
   default (`20` with `DEEP=0`); a whole number from 5 to 180. The prompt states the same limit.
 - **RECODER_NATIVE_BASE**: On by default; `0` turns it off. Mounts the base tree read-only at `/base`, and at `/git` a fresh repository with two
