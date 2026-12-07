@@ -62,7 +62,8 @@ Benchmark ledgers record the passes under stage `reviewer` and the skeptic under
 
 `DEEP`, `BASE` and every lens are on by default; set `RECODER_NATIVE_DEEP=0`, `RECODER_NATIVE_BASE=0` or
 `RECODER_NATIVE_LENSES=none` to turn one off. The other switches are off by default. `recoder bench` copies every lever
-that is set, `0` included, into every worker and into the run identity.
+that is set, `0` included, into every worker and into the run identity. A Spark review ignores `DEEP`, `BASE`, the
+lenses, samples and ensemble: it runs one plain pass on the review model.
 
 - **RECODER_NATIVE_VENDOR_PROMPT=1**: Keeps the CLI's own system prompt. Claude Code gets the review through
   `--append-system-prompt-file` and starts in `/notes`, and its standard input stays a fixed line, so no `@path`

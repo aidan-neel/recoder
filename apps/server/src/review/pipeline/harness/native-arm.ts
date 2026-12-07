@@ -37,9 +37,10 @@ const DEEP_PASS_TIMEOUT_SEC = 900;
 /** How long one shell command of a deep pass may run: long enough for a type checker or a test suite to finish. */
 const DEEP_COMMAND_TIMEOUT_SEC = 90;
 
-export function nativeArm(): NativeArm {
-	const deep = env.RECODER_NATIVE_DEEP;
-	const base = env.RECODER_NATIVE_BASE;
+/** The levers a whole-PR native review runs with; a Spark review, a fast first look, takes neither `deep` nor `base`. */
+export function nativeArm(spark = false): NativeArm {
+	const deep = env.RECODER_NATIVE_DEEP && !spark;
+	const base = env.RECODER_NATIVE_BASE && !spark;
 
 	return {
 		vendorPrompt: env.RECODER_NATIVE_VENDOR_PROMPT,
@@ -90,9 +91,11 @@ function specModel({ model, effort, vendorPrompt }: NativePassSpec): NativeModel
 /**
  * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else one per
  * `RECODER_NATIVE_LENSES` lens on the review model (every lens by default), else, with `RECODER_NATIVE_LENSES=none`,
- * `RECODER_NATIVE_SAMPLES` identical passes on it.
+ * `RECODER_NATIVE_SAMPLES` identical passes on it. A Spark review runs one plain pass on the review model.
  */
-export function nativePasses(): NativePass[] {
+export function nativePasses(spark = false): NativePass[] {
+	if (spark) return [nativeModel(configForOrchestrator())];
+
 	if (env.RECODER_NATIVE_ENSEMBLE.length)
 		return env.RECODER_NATIVE_ENSEMBLE.map((spec) => ({ ...specModel(spec), lens: spec.lens }));
 

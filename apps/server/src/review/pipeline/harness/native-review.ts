@@ -47,8 +47,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const { input, events } = run;
 	const revision = input.revision;
 	const signal = run.controller.signal;
-	const arm = nativeArm();
-	const passes = nativePasses();
+	const spark = input.speed === 'spark';
+	const arm = nativeArm(spark);
+	const passes = nativePasses(spark);
 	const skeptic = nativeSkeptic(passes);
 
 	if (!revision)
