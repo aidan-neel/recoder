@@ -9,7 +9,7 @@ const FOCUS = 'Primary focus for this pass (still report any other concrete regr
 
 /**
  * The finding categories each lens is primarily responsible for. A single-vote claim in one of them, raised by that
- * lens's pass, is as strong as a consensus claim, since the other passes were looking elsewhere.
+ * lens's pass, is as strong as a consensus claim when every other pass was looking elsewhere.
  */
 const OWNED: Record<NativeLensId, readonly FindingCategory[]> = {
 	logic: ['correctness', 'intent-mismatch'],
@@ -41,4 +41,9 @@ export function nativeLensBrief(lens: NativeLensId, base: boolean): string {
 /** Whether `lens` is primarily responsible for `category`. */
 export function lensOwns(lens: NativeLensId | undefined, category: string | undefined): boolean {
 	return !!lens && OWNED[lens].some((owned) => owned === category);
+}
+
+/** Whether a pass with `lens` looks for `category`: it owns it, or it has no lens and looks for everything. */
+export function lensCovers(lens: NativeLensId | undefined, category: string | undefined): boolean {
+	return !lens || lensOwns(lens, category);
 }

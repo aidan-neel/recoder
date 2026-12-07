@@ -1,8 +1,10 @@
 import { findingKind, findingTier } from '@recoder/shared';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import type { CandidateFinding } from '../consolidate.js';
+import { OutOfTimeError, TimedOutError } from '../../../models/llm/errors.js';
 import type { ReviewInventory } from '../inventory.js';
 import { claimDice, claimTerms, lineAnchor, type ClaimTerms } from './findings.js';
+import { lensCovers, lensOwns, type NativeLensId } from './native-lenses.js';
 import type { NativeRepro } from './native-verification.js';
 import { withNativeOutputRetry } from './native-output.js';
 import {
@@ -45,8 +47,11 @@ interface SettledPass extends SamplePass {
 export interface EnsembleOptions {
 	/** How many functional repros each pass may have rerun, so more passes can settle more of their claims. */
 	reprosPerPass: number;
-	/** Whether pass `index`'s lens owns `category`, so its single vote is held to the consensus bar. */
-	owns?(index: number, category: string | undefined): boolean;
+	/**
+	 * Pass `index`'s lens, when a lens's single vote may be presumed true: its lens owns the claim's category and no
+	 * other answered pass covers it, so the claim is held to the consensus bar.
+	 */
+	lensOf?(index: number): NativeLensId | undefined;
 	/** The passes differ by lens or model: a failed pass is retried once, and the skeptic folds only close duplicates. */
 	diverse?: boolean;
 	skeptic?: SkepticBrief;
@@ -60,8 +65,10 @@ export interface EnsembleCalls {
 	review(index: number): Promise<SamplePass>;
 	/** Hears that pass `index` failed for good, after any retry. */
 	failed?(index: number): void;
-	/** Reruns `repro` and records its verdict on `candidate`. */
-	repro(candidate: CandidateFinding, repro: NativeRepro): Promise<void>;
+	/** Whether the review has the time and a model call left to run a failed pass once more. */
+	canRetry?(): boolean;
+	/** Reruns `repro` and records its verdict on `candidate`, which `votes` passes raised. */
+	repro(candidate: CandidateFinding, repro: NativeRepro, votes: number): Promise<void>;
 	/** Asks the same model to refute the candidates in `prompt`. */
 	skeptic<T>(prompt: string, parse: (text: string) => T): Promise<T>;
 	/** A file's text on the head, or null when it cannot be read. */
@@ -139,13 +146,27 @@ export function mergeSamples(samples: CandidateFinding[][], inventory: ReviewInv
 	});
 }
 
-/** Runs pass `index`, and with `retry` runs it once more when it fails for any reason but cancellation. */
+/**
+ * Whether `error` means the pass ran out of time or was stopped: a rerun would spend the same time again and likely
+ * end the same way, so only a quick failure, such as a refusal or a malformed answer, is worth one more try.
+ */
+function outOfTime(error: unknown): boolean {
+	if (error instanceof TimedOutError || error instanceof OutOfTimeError) return true;
+	if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return true;
+
+	return /timed out|cancelled|aborted|deadline/i.test(errorText(error));
+}
+
+/**
+ * Runs pass `index`, and with `retry` runs it once more when it fails quickly and the review can still afford it. A
+ * pass that timed out or was stopped is never rerun.
+ */
 async function runPass(index: number, count: number, retry: boolean, calls: EnsembleCalls): Promise<SamplePass> {
 	try {
 		return await calls.review(index);
 	} catch (error) {
 		calls.signal.throwIfAborted();
-		if (!retry) throw error;
+		if (!retry || outOfTime(error) || calls.canRetry?.() === false) throw error;
 		calls.log(`Native pass ${index + 1} of ${count} failed, so it runs once more: ${errorText(error)}`);
 
 		return calls.review(index);
@@ -207,15 +228,35 @@ async function rerunRepros(
 
 		if (!repro || !lead.valid || lead.category === 'security' || findingKind(lead.category) !== 'bug') continue;
 		if (!remaining--) break;
-		await calls.repro(lead, repro);
+		await calls.repro(lead, repro, members.length);
 	}
 }
 
 /**
+ * Whether a claim one pass raised is presumed true: the lens of a pass that raised it owns its category, and no other
+ * answered pass covers that category, whether by owning it too or by having no lens. A pass that also looked there and
+ * found nothing makes the single vote an ordinary one.
+ */
+function presumed(
+	raisers: number[],
+	category: string | undefined,
+	passes: SettledPass[],
+	lensOf: EnsembleOptions['lensOf']
+) {
+	if (!lensOf) return false;
+
+	return raisers.some(
+		(raiser) =>
+			lensOwns(lensOf(raiser), category) &&
+			passes.every(({ index }) => index === raiser || !lensCovers(lensOf(index), category))
+	);
+}
+
+/**
  * Asks the skeptic once about the merged bugs no repro proved, once more when its answer is malformed, and applies
- * what it may refute. A claim is held to the consensus bar when 2 or more passes raised it, or when `owns` says the
- * lens of a pass that raised it owns its category. A skeptic that fails leaves every candidate as it was, since its
- * verdict can only take findings away.
+ * what it may refute. A claim is held to the consensus bar when 2 or more passes raised it, or when it is
+ * {@link presumed}. A skeptic that fails leaves every candidate as it was, since its verdict can only take findings
+ * away.
  */
 async function askSkeptic(
 	clusters: SampleCluster[],
@@ -226,10 +267,7 @@ async function askSkeptic(
 ): Promise<void> {
 	const passOf = new Map(passes.flatMap(({ candidates, index }) => candidates.map((c) => [c, index] as const)));
 
-	const { owns } = options;
-
-	const owned = (members: CandidateFinding[], category: string | undefined) =>
-		!!owns && members.some((member) => owns(passOf.get(member) ?? -1, category));
+	const raisers = (members: CandidateFinding[]) => members.map((member) => passOf.get(member) ?? -1);
 
 	const pending: VotedCandidate[] = clusters
 		.filter(
@@ -238,7 +276,7 @@ async function askSkeptic(
 		.map(({ lead, members }) => ({
 			candidate: lead,
 			votes: members.length,
-			...(owned(members, lead.category) && { presumed: true })
+			...(presumed(raisers(members), lead.category, passes, options.lensOf) && { presumed: true })
 		}));
 
 	if (!pending.length) return;

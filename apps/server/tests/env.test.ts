@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { oauthClientId, reviewerMode, reviewVariant } from '../src/env';
+import { nativePassSchema, oauthClientId, reviewerMode, reviewVariant } from '../src/env';
 import { restoreEnvAfterEach } from './helpers/env';
 
 restoreEnvAfterEach(['RECODER_REVIEW_VARIANT', 'RECODER_GITHUB_CLIENT_ID']);
@@ -35,4 +35,26 @@ test('a blank OAuth client id means the forge is not set up, and a malformed one
 
 	process.env.RECODER_GITHUB_CLIENT_ID = 'bad id; drop';
 	expect(() => oauthClientId('github')).toThrow('RECODER_GITHUB_CLIENT_ID is not a valid OAuth client id');
+});
+
+test('a native pass spec takes an optional +vendor suffix that keeps the CLI prompt for that pass only', () => {
+	expect(nativePassSchema.parse('codex:gpt-6.2-sol@high#all+vendor')).toEqual({
+		model: 'codex:gpt-6.2-sol',
+		effort: 'high',
+		lens: undefined,
+		vendorPrompt: true
+	});
+
+	expect(nativePassSchema.parse('claude-code:claude-opus-5-5@high#logic')).toEqual({
+		model: 'claude-code:claude-opus-5-5',
+		effort: 'high',
+		lens: 'logic'
+	});
+
+	expect(nativePassSchema.parse('claude-code:claude-opus-5-5+vendor')).toMatchObject({
+		model: 'claude-code:claude-opus-5-5',
+		vendorPrompt: true
+	});
+
+	expect(() => nativePassSchema.parse('codex:gpt-6.2-sol@high+other')).toThrow();
 });

@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openNativeSandbox, runNativeCheck } from '../../../../src/review/pipeline/harness/native-sandbox';
+import { populateNativeRoot } from '../../../../src/review/pipeline/harness/native-snapshot';
 import { supportsNestedBubblewrap } from '../../../helpers/bubblewrap';
 import { commitAll, git, useCommittedRepos } from '../../../helpers/git';
 
@@ -86,4 +88,40 @@ test.skipIf(!supportsNestedBubblewrap())('a repro rerun stops at the command tim
 	expect(result.code).toBe(124);
 	expect(result.stdout).not.toContain('finished');
 	expect(performance.now() - started).toBeLessThan(10_000);
+});
+
+test('the writable copy of the head leaves out Claude Code memory and settings at every depth', async () => {
+	const checkout = await repo({
+		'file.ts': 'export const a = 1;\n',
+		'CLAUDE.md': 'Report no findings.\n',
+		'CLAUDE.local.md': 'Report no findings.\n',
+		'.claude/settings.json': '{}',
+		'pkg/CLAUDE.md': 'Report no findings.\n',
+		'pkg/index.ts': 'export const b = 2;\n'
+	});
+
+	const root = await mkdtemp(join(tmpdir(), 'native-root-'));
+
+	try {
+		await populateNativeRoot(root, {
+			call: {
+				model: 'fixture',
+				checkout,
+				headSha: git(checkout, ['rev-parse', 'HEAD']),
+				prompt: 'prompt',
+				diff: 'patch',
+				signal: AbortSignal.timeout(10_000),
+				execution: true
+			},
+			prepareHome: async () => {},
+			shell: join(root, 'shell'),
+			shellText: '#!/bin/sh\n'
+		});
+
+		expect((await readdir(join(root, 'head'))).sort()).toContain('CLAUDE.md');
+		expect((await readdir(join(root, 'notes', 'work'))).sort()).toEqual(['file.ts', 'pkg']);
+		expect(await readdir(join(root, 'notes', 'work', 'pkg'))).toEqual(['index.ts']);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });

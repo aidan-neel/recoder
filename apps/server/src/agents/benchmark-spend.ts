@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdir, open, readFile, rmdir } from 'node:fs/promises';
 import type { TokenUsage } from '@recoder/shared';
 import { z } from 'zod';
+import { timedOutError } from '../models/llm/errors';
 import { loadPriceLookup, tokenCost, type PriceLookup } from '../models/model-prices';
 
 type Env = Record<string, string | undefined>;
@@ -130,10 +131,16 @@ export class BenchmarkSpend {
 		private selfHosted = false
 	) {}
 
+	/**
+	 * Runs one metered invocation, stopped after `timeoutMs` when given, else after `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS`
+	 * (five minutes by default). An invocation stopped by that timer fails with a timed-out model error, so callers can
+	 * tell it from a cancelled review.
+	 */
 	async attempt<T>(
 		signal: AbortSignal,
 		run: (signal: AbortSignal) => Promise<T>,
-		failed: (result: T) => boolean
+		failed: (result: T) => boolean,
+		timeoutMs?: number
 	): Promise<T> {
 		const ledger = benchmarkLedger(this.env);
 		const { path } = ledger;
@@ -153,11 +160,11 @@ export class BenchmarkSpend {
 		if (!unpriced && (!Number.isFinite(minimum) || minimum <= 0 || minimum > capUsd))
 			throw new Error(`Benchmark spend reservation must be positive and no greater than $${capUsd}.`);
 
-		const timeoutMs = Number(
-			this.env.RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS ?? this.env.RECODER_DEVIN_ATTEMPT_TIMEOUT_MS ?? 300_000
+		const limitMs = Number(
+			timeoutMs ?? this.env.RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS ?? this.env.RECODER_DEVIN_ATTEMPT_TIMEOUT_MS ?? 300_000
 		);
 
-		if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
+		if (!Number.isSafeInteger(limitMs) || limitMs <= 0 || limitMs > 2_147_483_647)
 			throw new Error('Invalid benchmark attempt timeout in milliseconds.');
 
 		if (!price && this.harness === 'devin') throw new Error(`No catalog price for benchmark model ${this.model}.`);
@@ -198,11 +205,16 @@ export class BenchmarkSpend {
 		let outcome = 'failed';
 		let result: T;
 
+		const timer = AbortSignal.timeout(limitMs);
+
 		try {
 			signal.throwIfAborted();
-			result = await run(AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]));
+			result = await run(AbortSignal.any([signal, timer]));
 
 			if (!failed(result)) outcome = 'ok';
+		} catch (error) {
+			if (timer.aborted && !signal.aborted) throw timedOutError(limitMs);
+			throw error;
 		} finally {
 			const tokens = await this.tokens();
 			const input = tokens?.inputTokens;

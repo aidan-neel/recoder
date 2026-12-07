@@ -15,12 +15,12 @@ import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { diversePasses, nativeArm, nativePasses, nativeSkeptic, type NativeModel } from './native-arm.js';
-import { lensOwns, nativeLensBrief } from './native-lenses.js';
+import { nativeLensBrief } from './native-lenses.js';
 import { nativeRetries } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { runEnsemble } from './native-samples.js';
-import { applyNativeRepro, nativeRepros, verifyNativeRepro } from './native-verification.js';
+import { anchoredInChange, applyNativeRepro, nativeRepros, verifyNativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
 import { understandChanges } from './understand.js';
@@ -96,14 +96,15 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	publishCoverage(run);
 	events?.onStage?.('reviewing');
 
-	const call = ({ config }: NativeModel) => ({
+	const call = ({ config, vendorPrompt }: NativeModel) => ({
 		model: config.model,
 		reasoningEffort: config.reasoningEffort,
 		checkout: revision.checkoutPath,
 		headSha: revision.headSha,
 		baseSha: arm.base ? revision.mergeBaseSha : undefined,
 		commandTimeoutSec: arm.commandTimeoutSec,
-		vendorPrompt: arm.vendorPrompt,
+		vendorPrompt: vendorPrompt ?? arm.vendorPrompt,
+		timeoutSec: arm.passTimeoutSec,
 		diff: patch.diff,
 		signal,
 		onLog: (line: string) => events?.onLog?.(line)
@@ -197,7 +198,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				updateAssignment(run.assignments, id, { status: 'error', completedAt: new Date().toISOString() });
 				events?.onAssignment?.(recordFor(run.assignments, id));
 			},
-			async repro(candidate, repro) {
+			canRetry: () => canLaunchInvestigation(run.deadlineAt, run.budget),
+			async repro(candidate, repro, votes) {
 				enterVerify();
 				await reviewPausePoint(signal);
 
@@ -214,7 +216,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 								signal,
 								checkLimits
 							),
-						(command, content, code) => run.evidence.recordRun(command, content, code)
+						(command, content, code) => run.evidence.recordRun(command, content, code),
+						anchoredInChange(candidate, votes, run.inventory)
 					);
 
 					applyNativeRepro(candidate, verification);
@@ -256,7 +259,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		},
 		{
 			reprosPerPass: arm.reprosPerPass,
-			owns: arm.strictVotes ? undefined : (index, category) => lensOwns(passes[index]?.lens, category),
+			lensOf: arm.strictVotes ? undefined : (index) => passes[index]?.lens,
 			diverse: diversePasses(passes),
 			skeptic: {
 				tools: arm.deepSkeptic && execution,

@@ -67,7 +67,11 @@ bench` copies the ones that are set into every worker and into the run identity.
 - **RECODER_NATIVE_DEEP=1**: Asks the reviewer to check every changed hunk instead of inviting an empty answer, drops
   the twelve-call guidance, allows up to six repro calls, and names the `/tools/bin` type checkers when a toolchain is
   mounted. A shell command keeps 64 KiB of output (16 KiB without it), a repro rerun 16 KiB (4 KiB), and each pass
-  may have 6 repros rerun (3).
+  may have 6 repros rerun (3). Each native call may run 900 seconds unless `RECODER_NATIVE_PASS_TIMEOUT_SEC` says
+  otherwise.
+- **RECODER_NATIVE_PASS_TIMEOUT_SEC**: How long one native pass or skeptic call may run under a benchmark ledger, in
+  seconds, a whole number from 60 to 900. It replaces `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS` (five minutes by default)
+  for those calls. Unset keeps that timeout, or 900 with `DEEP`.
 - **RECODER_NATIVE_CMD_TIMEOUT_SEC**: How long one reviewer command or repro rerun may run, in seconds. `20` by
   default; a whole number from 5 to 180. The prompt states the same limit.
 - **RECODER_NATIVE_BASE=1**: Mounts the base tree read-only at `/base`, and at `/git` a fresh repository with two
@@ -75,19 +79,23 @@ bench` copies the ones that are set into every worker and into the run identity.
   or commit is reachable.
 - **RECODER_NATIVE_LENSES**: A comma-separated subset of `logic`, `contracts` and `state`. Runs one pass per lens on
   the review model, each with a brief that names its primary focus, in place of `RECODER_NATIVE_SAMPLES`.
-- **RECODER_NATIVE_ENSEMBLE**: Comma-separated passes as `model@effort#lens`, for example
-  `codex:gpt-6.2-sol@high#all,claude-code:claude-opus-5-5@high#logic`. The effort is optional and `#all` (or no lens)
-  gives no lens brief. Up to 6 passes, each on its own model and metered under it. It overrides
+- **RECODER_NATIVE_ENSEMBLE**: Comma-separated passes as `model@effort#lens+vendor`, for example
+  `codex:gpt-6.2-sol@high#all+vendor,claude-code:claude-opus-5-5@high#logic`. The effort is optional and `#all` (or no
+  lens) gives no lens brief. `+vendor` keeps the CLI's own system prompt for that pass, as
+  `RECODER_NATIVE_VENDOR_PROMPT=1` does for every pass. Up to 6 passes, each on its own model and metered under it. It overrides
   `RECODER_NATIVE_LENSES` and `RECODER_NATIVE_SAMPLES`. A model that cannot review natively fails the review.
-- **RECODER_NATIVE_SKEPTIC_MODEL**: The skeptic's model as `model@effort`. Default: the first pass's model.
+- **RECODER_NATIVE_SKEPTIC_MODEL**: The skeptic's model as `model@effort`, with an optional `+vendor`. Default: the
+  first pass's model.
 - **RECODER_NATIVE_SKEPTIC_STRICT_VOTES=1**: With lenses, the skeptic otherwise holds a single-vote claim to the
   consensus bar when the pass whose lens owns its category raised it (`logic`: correctness and intent-mismatch;
   `contracts`: api-contract and intent-mismatch; `state`: concurrency, data-persistence, error-handling and
-  security). This switch holds only claims with 2 or more votes to that bar.
+  security) and no other answered pass covers that category, by owning it too or by having no lens. This switch
+  holds only claims with 2 or more votes to that bar.
 
 With `DEEP` or `BASE`, the skeptic gets the same sandbox as the passes, including `/base` and `/git`, execution and
 the toolchain, and keeps 32 KiB of command output. It still only refutes, and the base never grounds a drop. When the
-passes differ by lens or model, a failed pass runs once more before the review goes on without it. In that case the
+passes differ by lens or model, a pass that failed quickly runs once more before the review goes on without it, when
+the review still has time and a model call for it. A pass that timed out or was stopped never runs again. In that case the
 skeptic folds a duplicate only when both claims sit in one file within 3 lines and share at least 40% of their claim
 terms; otherwise it keeps both.
 
@@ -105,6 +113,10 @@ events with its tool, a redacted argument summary, exit code, output size and du
 
 Whole-PR native reviews can run bounded functional tests in a writable snapshot by default; the head stays read-only.
 Recoder reruns a supplied functional repro against separate clean head and base snapshots before marking it reproduced.
+A repro that passes on the head refutes its bug. One that fails the same way on the base refutes it too, unless the
+bug sits on a line the change added or 2 or more passes raised it; then it stays inconclusive and goes to the skeptic.
+A copy of the head made writable for these commands leaves out `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` at every
+depth.
 Commands run offline and use installed or vendored dependencies. Set `RECODER_EXEC=off` or pass `--no-exec` to skip execution.
 If needed, `RECODER_NATIVE_TOOLCHAIN_DIR` points to a trusted toolchain-only directory mounted read-only as `/tools` with `/tools/bin` on PATH.
 

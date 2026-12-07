@@ -1,5 +1,5 @@
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { NativeReviewCall } from '../../../agents/contract';
 
 /** Runs `/usr/bin/git` with no system or global config, and returns its trimmed output; throws `failure` on exit. */
@@ -78,6 +78,13 @@ async function twoCommitRepo(gitDir: string, base: string, head: string, signal:
 	}
 }
 
+/**
+ * Claude Code's project memory and settings. The writable copy at `/notes/work` sits under the CLI's working folder,
+ * where Claude Code loads a nested `CLAUDE.md` as soon as it reads a file beside one, so the copy leaves them out at
+ * every depth.
+ */
+const CLAUDE_CONFIG = new Set(['CLAUDE.md', 'CLAUDE.local.md', '.claude']);
+
 /** The files a native sandbox serves from `root`, and the shell its agent CLI starts. */
 interface NativeRootFiles {
 	call: NativeReviewCall;
@@ -112,5 +119,10 @@ export async function populateNativeRoot(root: string, files: NativeRootFiles): 
 
 	for (const result of setup) if (result.status === 'rejected') throw result.reason;
 	if (call.baseSha) await twoCommitRepo(join(root, 'git'), base, head, call.signal);
-	if (call.execution === true) await cp(head, join(notes, 'work'), { recursive: true, verbatimSymlinks: true });
+	if (call.execution === true)
+		await cp(head, join(notes, 'work'), {
+			recursive: true,
+			verbatimSymlinks: true,
+			filter: (source) => !CLAUDE_CONFIG.has(basename(source))
+		});
 }

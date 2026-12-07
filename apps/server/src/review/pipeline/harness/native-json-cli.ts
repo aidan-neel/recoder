@@ -68,7 +68,8 @@ export async function runNativeJsonCli<T>(
 
 				return parse(answer.text);
 			},
-			() => false
+			() => false,
+			call.timeoutSec ? call.timeoutSec * 1000 : undefined
 		);
 
 		metric.complete();

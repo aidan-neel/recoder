@@ -110,6 +110,8 @@ export interface NativeReviewCall {
 	commandTimeoutSec?: number;
 	/** Keep the CLI's own system prompt and add the review to it, instead of replacing it with the review. */
 	vendorPrompt?: boolean;
+	/** How long the CLI may run, in seconds; unset keeps the benchmark attempt timeout. */
+	timeoutSec?: number;
 }
 
 /** A concurrency cap of its own: the env var that sets it, and the cap when that is unset. */

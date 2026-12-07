@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { CandidateFinding } from '../../../../src/review/pipeline/consolidate';
 import { consolidateFindings } from '../../../../src/review/pipeline/consolidate-merge';
 import {
+	anchoredInChange,
 	applyNativeRepro,
 	nativeRepros,
 	verifyNativeRepro
@@ -39,13 +40,14 @@ function candidate(): CandidateFinding {
 }
 
 /** Runs the repro with fixed head and base outputs and settles the candidate as the native review does. */
-async function settle(head: ProcessOutput, base: ProcessOutput) {
+async function settle(head: ProcessOutput, base: ProcessOutput, anchored = false) {
 	const settled = candidate();
 
 	const verification = await verifyNativeRepro(
 		check,
 		async (revision) => (revision === 'head' ? head : base),
-		() => 'ev_1'
+		() => 'ev_1',
+		anchored
 	);
 
 	applyNativeRepro(settled, verification);
@@ -115,4 +117,40 @@ test('keeps a legacy inconclusive verdict out of the findings', () => {
 	legacy.verification = { status: 'unverified', outcome: 'inconclusive', reason: 'The verifier could not settle it.' };
 
 	expect(consolidateFindings([legacy], buildInventory(''))).toEqual([]);
+});
+
+/** A change that adds line 4 of `src/empty.ts` and keeps line 3. */
+const ADDS_LINE_4 = [
+	'diff --git a/src/empty.ts b/src/empty.ts',
+	'--- a/src/empty.ts',
+	'+++ b/src/empty.ts',
+	'@@ -1,3 +1,4 @@',
+	' a',
+	' b',
+	' c',
+	'+d'
+].join('\n');
+
+test('a claim is anchored in the change when it sits on an added line or several passes raised it', () => {
+	const inventory = buildInventory(ADDS_LINE_4);
+	const kept = { ...candidate(), line: 3 };
+
+	expect(anchoredInChange(candidate(), 1, inventory)).toBe(true);
+	expect(anchoredInChange(kept, 1, inventory)).toBe(false);
+	expect(anchoredInChange(kept, 2, inventory)).toBe(true);
+	expect(anchoredInChange({ ...candidate(), side: 'old' }, 1, inventory)).toBe(false);
+});
+
+test('an anchored claim whose base fails the same way stays inconclusive instead of falling', async () => {
+	const { settled, published } = await settle(failure, failure, true);
+
+	expect(settled.valid).toBe(true);
+	expect(settled.verification).toMatchObject({ status: 'unverified', outcome: 'inconclusive' });
+	expect(published).toHaveLength(1);
+});
+
+test('an anchored claim whose repro passes on the head is still refuted', async () => {
+	const { settled } = await settle(pass, failure, true);
+
+	expect(settled).toMatchObject({ valid: false, refuted: true, dropStage: 'refuted' });
 });

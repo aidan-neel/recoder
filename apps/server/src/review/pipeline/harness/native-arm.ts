@@ -14,6 +14,11 @@ export interface NativeArm {
 	deep: boolean;
 	base: boolean;
 	commandTimeoutSec: number;
+	/**
+	 * How long one native CLI call may run, in seconds, in place of the benchmark attempt timeout: 900 under `deep`,
+	 * else unset, which keeps that timeout.
+	 */
+	passTimeoutSec?: number;
 	/** Output a pass's shell command keeps, in bytes, in the compact variant. */
 	passOutputLimit: number;
 	/** Output a repro rerun and an uncapped variant's command keep, in bytes. */
@@ -25,6 +30,9 @@ export interface NativeArm {
 	strictVotes: boolean;
 }
 
+/** How long a deep native call may run: a deep pass reads, runs type checkers and reruns repros past five minutes. */
+const DEEP_PASS_TIMEOUT_SEC = 900;
+
 export function nativeArm(): NativeArm {
 	const deep = env.RECODER_NATIVE_DEEP;
 	const base = env.RECODER_NATIVE_BASE;
@@ -34,6 +42,7 @@ export function nativeArm(): NativeArm {
 		deep,
 		base,
 		commandTimeoutSec: env.RECODER_NATIVE_CMD_TIMEOUT_SEC,
+		passTimeoutSec: env.RECODER_NATIVE_PASS_TIMEOUT_SEC ?? (deep ? DEEP_PASS_TIMEOUT_SEC : undefined),
 		passOutputLimit: deep ? 65_536 : 16_384,
 		execOutputLimit: deep ? 16_384 : 4096,
 		reprosPerPass: deep ? 6 : 3,
@@ -42,11 +51,13 @@ export function nativeArm(): NativeArm {
 	};
 }
 
-/** One model that reviews natively, and its review call. */
+/** One model that reviews natively, its review call, and whether it keeps the CLI's own system prompt. */
 export interface NativeModel {
 	config: ModelConfig;
 	agent: AgentAdapter | null;
 	review: NativeReview;
+	/** Set by a spec's `+vendor`, in place of `RECODER_NATIVE_VENDOR_PROMPT` for this model's calls. */
+	vendorPrompt?: boolean;
 }
 
 /** One independent pass of a whole-PR native review: its model, and the lens it focuses on, if any. */
@@ -67,8 +78,8 @@ function nativeModel(config: ModelConfig): NativeModel {
 	throw new Error(`${reason} ${NATIVE_REVIEW_FALLBACK}`);
 }
 
-function specModel({ model, effort }: NativePassSpec): NativeModel {
-	return nativeModel(configForModel(model, effort));
+function specModel({ model, effort, vendorPrompt }: NativePassSpec): NativeModel {
+	return { ...nativeModel(configForModel(model, effort)), ...(vendorPrompt && { vendorPrompt }) };
 }
 
 /**

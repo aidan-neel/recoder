@@ -93,20 +93,29 @@ function commaList<T extends z.ZodType>(item: T, max: number) {
 	);
 }
 
-/** One native pass as `model@effort#lens`: the effort is optional, and `#all` or no lens gives no lens brief. */
-const nativePassSchema = z.preprocess(
+/**
+ * One native pass as `model@effort#lens+vendor`: the effort is optional, `#all` or no lens gives no lens brief, and
+ * `+vendor` keeps the CLI's own system prompt for this pass whatever `RECODER_NATIVE_VENDOR_PROMPT` says.
+ */
+export const nativePassSchema = z.preprocess(
 	(spec) => {
 		if (typeof spec !== 'string') return spec;
 
-		const match = /^(.+?)(?:@([^@#]*))?(?:#([^#]*))?$/.exec(spec);
+		const match = /^([^@#]+?)(?:@([^@#+]*))?(?:#([^#+]*))?(\+vendor)?$/.exec(spec);
 		const lens = match?.[3];
 
-		return { model: match?.[1] ?? '', effort: match?.[2], lens: lens === 'all' ? undefined : lens };
+		return {
+			model: match?.[1] ?? '',
+			effort: match?.[2],
+			lens: lens === 'all' ? undefined : lens,
+			...(match?.[4] && { vendorPrompt: true })
+		};
 	},
 	z.object({
 		model: z.string().min(1, 'A native pass names a model, as model@effort#lens.'),
 		effort: z.enum(REASONING_EFFORTS).optional(),
-		lens: z.enum(NATIVE_LENS_IDS).optional()
+		lens: z.enum(NATIVE_LENS_IDS).optional(),
+		vendorPrompt: z.literal(true).optional()
 	})
 );
 
@@ -143,6 +152,10 @@ const envSchema = z.object({
 	RECODER_NATIVE_DEEP: switchSchema,
 	RECODER_NATIVE_BASE: switchSchema,
 	RECODER_NATIVE_CMD_TIMEOUT_SEC: z.coerce.number().int().min(5).max(180).default(NATIVE_COMMAND_TIMEOUT_SEC),
+	RECODER_NATIVE_PASS_TIMEOUT_SEC: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		z.coerce.number().int().min(60).max(900).optional()
+	),
 	RECODER_NATIVE_LENSES: commaList(z.enum(NATIVE_LENS_IDS), NATIVE_LENS_IDS.length),
 	RECODER_NATIVE_ENSEMBLE: commaList(nativePassSchema, 6),
 	RECODER_NATIVE_SKEPTIC_MODEL: z.preprocess(
