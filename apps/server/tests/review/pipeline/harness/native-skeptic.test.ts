@@ -3,8 +3,10 @@ import type { CandidateFinding } from '../../../../src/review/pipeline/consolida
 import {
 	applySkeptic,
 	parseSkeptic,
+	type SkepticEvidence,
 	type VotedCandidate
 } from '../../../../src/review/pipeline/harness/native-skeptic';
+import { buildInventory } from '../../../../src/review/pipeline/inventory';
 
 function voted(id: string, votes: number): VotedCandidate {
 	const candidate: CandidateFinding = {
@@ -24,12 +26,19 @@ function voted(id: string, votes: number): VotedCandidate {
 }
 
 const HEAD = 'export function a(x: number) {\n\tif (x < 0) return 0;\n\treturn x;\n}';
-const readHead = async (file: string) => (file === 'src/a.ts' ? HEAD : null);
+
+/** The head above, where the diff added line 3 of `src/a.ts`. */
+const head: SkepticEvidence = {
+	readHead: async (file: string) => (file === 'src/a.ts' ? HEAD : null),
+	inventory: buildInventory(
+		'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,4 @@\n export function a(x: number) {\n \tif (x < 0) return 0;\n+\treturn x;\n }\n'
+	)
+};
 
 test('verdicts on ids the skeptic was not asked about change nothing', async () => {
 	const asked = voted('c1', 1);
 
-	await applySkeptic([asked], parseSkeptic({ verdicts: [{ id: 'c9', verdict: 'drop', reason: 'x' }] }), readHead);
+	await applySkeptic([asked], parseSkeptic({ verdicts: [{ id: 'c9', verdict: 'drop', reason: 'x' }] }), head);
 
 	expect(asked.candidate.valid).toBe(true);
 });
@@ -46,7 +55,7 @@ test('a consensus drop needs a quote of at least a few words found in the head f
 			{ id: 'c2', verdict: 'drop', reason: 'guarded', quote: 'if (x < 0) return 0;', quoteFile: '../etc/passwd' },
 			{ id: 'c3', verdict: 'drop', reason: 'guarded', quote: 'if (x < 0)   return 0;' }
 		],
-		readHead
+		head
 	);
 
 	expect([short.candidate.valid, elsewhere.candidate.valid, quoted.candidate.valid]).toEqual([true, true, false]);
@@ -60,7 +69,7 @@ test("quoting the consensus claim's own flagged line back does not refute it", a
 	await applySkeptic(
 		[flagged],
 		[{ id: 'c1', verdict: 'drop', reason: 'guarded', quote: 'if (x < 0) return 0;' }],
-		readHead
+		head
 	);
 
 	expect(flagged.candidate.valid).toBe(true);
@@ -73,16 +82,50 @@ test('a duplicate folds the claim with fewer votes into the other, whichever sid
 	const log = await applySkeptic(
 		[single, consensus],
 		[{ id: 'c2', verdict: 'duplicate', duplicateOf: 'c1', reason: 'same root cause' }],
-		readHead
+		head
 	);
 
-	expect([single.candidate.valid, single.candidate.dropStage, consensus.candidate.valid]).toEqual([
+	expect([single.candidate.valid, single.candidate.dropStage, single.candidate.coveredBy]).toEqual([
 		false,
 		'covered',
-		true
+		'c2'
 	]);
 
+	expect(consensus.candidate.valid).toBe(true);
+
 	expect(log).toContain('folded c1 (1 votes) at src/a.ts:3 into c2: same root cause');
+});
+
+test('a single-vote drop stands only on a named failed check the server can hold it to', async () => {
+	const [unnamed, inDiff, unquoted, untouched, quoted, vague] = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((id) =>
+		voted(id, 1)
+	);
+
+	untouched.candidate.line = 4;
+
+	await applySkeptic(
+		[unnamed, inDiff, unquoted, untouched, quoted, vague],
+		parseSkeptic({
+			verdicts: [
+				{ id: 'c1', verdict: 'drop', reason: 'the base already did this' },
+				{ id: 'c2', verdict: 'drop', ground: 'not-in-diff', reason: 'pre-existing' },
+				{ id: 'c3', verdict: 'drop', ground: 'guarded', reason: 'guarded' },
+				{ id: 'c4', verdict: 'drop', ground: 'not-in-diff', reason: 'untouched closing brace' },
+				{ id: 'c5', verdict: 'drop', ground: 'guarded', reason: 'guarded', quote: 'if (x < 0) return 0;' },
+				{ id: 'c6', verdict: 'drop', ground: 'not-concrete', reason: 'only a missing test' }
+			]
+		}),
+		head
+	);
+
+	expect([unnamed, inDiff, unquoted, untouched, quoted, vague].map(({ candidate }) => candidate.valid)).toEqual([
+		true,
+		true,
+		true,
+		false,
+		false,
+		false
+	]);
 });
 
 test('an answer that is not a verdict list is rejected', () => {

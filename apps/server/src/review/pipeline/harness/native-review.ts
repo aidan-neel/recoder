@@ -6,6 +6,7 @@ import { withProductRegistry } from '../../../sandbox/product-registry.js';
 import { registrySocket } from '../../../sandbox/registry-session.js';
 import { reviewPausePoint } from '../../session/review-control.js';
 import { LENSES } from '../lenses/lenses.js';
+import { passConfirmations } from '../question-ledger.js';
 import { publishHeldBack } from '../consolidate.js';
 import { parseReviewerOutput, salvageReviewerOutput } from '../reviewer.js';
 import type { ReviewUnit } from '../units.js';
@@ -232,6 +233,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		}
 	});
 
+	passConfirmations(run.questions, run.candidates);
 	publishCoverage(run);
 
 	return completeReview(run, consolidate(run));

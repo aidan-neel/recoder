@@ -178,6 +178,35 @@ export function recordReply(records: BriefQuestion[], reply: QuestionReply, evid
 	}
 }
 
+/** The candidate `id` was last folded into, following `coveredBy`; `id` itself when nothing folded it. */
+function foldedInto(id: string, byId: Map<string, CandidateFinding>): string {
+	const seen = new Set([id]);
+	let current = id;
+
+	for (let next = byId.get(current)?.coveredBy; next && !seen.has(next); next = byId.get(current)?.coveredBy) {
+		seen.add(next);
+		current = next;
+	}
+
+	return current;
+}
+
+/**
+ * Hands each confirmation to the candidate its finding was folded into as the same claim, so a question a merged-away
+ * duplicate confirmed stays confirmed by the finding that is kept.
+ */
+export function passConfirmations(records: BriefQuestion[], candidates: CandidateFinding[]): void {
+	const byId = new Map(candidates.map((candidate) => [candidate.candidateId, candidate]));
+
+	for (const answer of records.flatMap((record) => record.answers)) {
+		if (answer.result !== 'confirmed') continue;
+
+		const kept = answer.candidateIds.map((id) => foldedInto(id, byId));
+
+		answer.candidateIds = [...new Set([...answer.candidateIds, ...kept])];
+	}
+}
+
 /** How many reviewers looked at the question and left it unresolved. */
 export function unsettledCount(record: BriefQuestion): number {
 	return record.answers.filter((answer) => answer.result === 'unresolved').length;

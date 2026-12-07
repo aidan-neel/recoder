@@ -112,6 +112,7 @@ export function mergeSamples(samples: CandidateFinding[][], inventory: ReviewInv
 		for (const member of members.slice(1)) {
 			member.valid = false;
 			member.dropStage = 'covered';
+			member.coveredBy = lead.candidateId;
 			member.dropReason = `another native pass raised the same claim as ${lead.candidateId}`;
 		}
 
@@ -164,7 +165,12 @@ async function rerunRepros(clusters: SampleCluster[], passes: SamplePass[], call
  * what it may refute. A skeptic that fails leaves every candidate as it was, since its verdict can only take findings
  * away.
  */
-async function askSkeptic(clusters: SampleCluster[], passes: number, calls: EnsembleCalls): Promise<void> {
+async function askSkeptic(
+	clusters: SampleCluster[],
+	passes: number,
+	inventory: ReviewInventory,
+	calls: EnsembleCalls
+): Promise<void> {
 	const pending: VotedCandidate[] = clusters
 		.filter(
 			({ lead }) => lead.valid && lead.verification?.status !== 'verified' && findingKind(lead.category) === 'bug'
@@ -188,7 +194,9 @@ async function askSkeptic(clusters: SampleCluster[], passes: number, calls: Ense
 		return;
 	}
 
-	for (const line of await applySkeptic(pending, verdicts, calls.readHead)) calls.log(`Native skeptic: ${line}`);
+	const evidence = { readHead: calls.readHead, inventory };
+
+	for (const line of await applySkeptic(pending, verdicts, evidence)) calls.log(`Native skeptic: ${line}`);
 
 	for (const { candidate, votes } of pending.filter((item) => item.candidate.valid)) {
 		if (candidate.verification?.status === 'unverified' && candidate.verification.outcome === 'not-run')
@@ -227,5 +235,5 @@ export async function runEnsemble(count: number, inventory: ReviewInventory, cal
 		);
 
 	await rerunRepros(clusters, passes, calls);
-	await askSkeptic(clusters, answered, calls);
+	await askSkeptic(clusters, answered, inventory, calls);
 }

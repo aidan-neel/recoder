@@ -105,9 +105,9 @@ test('three passes reporting one bug merge into one lead holding three votes', (
 	expect(clusters[0].lead.id).toBe('a1');
 	expect(clusters[0].members).toHaveLength(3);
 
-	expect(reports.slice(1).map(({ valid, dropStage }) => [valid, dropStage])).toEqual([
-		[false, 'covered'],
-		[false, 'covered']
+	expect(reports.slice(1).map(({ valid, dropStage, coveredBy }) => [valid, dropStage, coveredBy])).toEqual([
+		[false, 'covered', 'a1'],
+		[false, 'covered', 'a1']
 	]);
 });
 
@@ -138,7 +138,7 @@ test('the skeptic runs once and drops a refuted singleton while a consensus clai
 		[[consensus[0]], [consensus[1], singleton], []],
 		[
 			{ id: 'a1', verdict: 'drop', reason: 'guarded', quote: 'a line that is not on the head at all' },
-			{ id: 'c1', verdict: 'drop', reason: 'the caller already checks netloc' }
+			{ id: 'c1', verdict: 'drop', ground: 'not-concrete', reason: 'an empty netloc never reaches replace' }
 		]
 	);
 
@@ -214,7 +214,7 @@ test('a malformed skeptic answer is asked for once more and the second answer ap
 
 	const answers = [
 		'{"verdicts": [',
-		JSON.stringify({ verdicts: [{ id: 'a1', verdict: 'drop', reason: 'unreachable' }] })
+		JSON.stringify({ verdicts: [{ id: 'a1', verdict: 'drop', ground: 'not-in-diff', reason: 'unreachable' }] })
 	];
 
 	fake.calls.skeptic = async (prompt, parse) => {
