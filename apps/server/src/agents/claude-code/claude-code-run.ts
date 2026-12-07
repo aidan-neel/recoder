@@ -9,7 +9,7 @@ import { ProcessRun } from '../process-run';
 import type { ToolLease } from '../tools/mcp-host';
 import { claudeCodeInput } from './claude-code-input';
 import { effortArgs } from './claude-code-models';
-import { claudeCodeEnv } from './claude-code-process';
+import { CLAUDE_CODE_SETTINGS, claudeCodeEnv } from './claude-code-process';
 import { RunReader } from './claude-code-run-reader';
 import { openSessionFolder, type SessionFiles } from './claude-code-session';
 
@@ -18,21 +18,18 @@ type Env = Record<string, string | undefined>;
 /** The empty directory the CLI runs in, shared with single calls so their saved sessions are swept together. */
 export const CLAUDE_CODE_EMPTY_DIR = 'claude-code-empty';
 
-/** Settings passed on the command line: no hook of the user's or of a plugin runs a command. */
-const NO_HOOKS = JSON.stringify({ disableAllHooks: true });
-
 /**
  * Print mode for an agent run. No built-in tool (`--tools ""`), so the CLI has no shell, file, edit or web tool
- * of its own; no settings file (`--setting-sources ""`) and no hooks; only the MCP server Recoder passes
- * (`--strict-mcp-config`); no slash commands. `--safe-mode` is not used here: it drops the `--mcp-config`
- * servers too. `dontAsk` refuses any tool that is not allowed, and only Recoder's server is.
+ * of its own; no settings file (`--setting-sources ""`), no hooks and no `@path` attachments; only the MCP server
+ * Recoder passes (`--strict-mcp-config`); no slash commands. `--safe-mode` is not used here: it drops the
+ * `--mcp-config` servers too. `dontAsk` refuses any tool that is not allowed, and only Recoder's server is.
  */
 const RUN_ARGS = [
 	'-p',
 	'--setting-sources',
 	'',
 	'--settings',
-	NO_HOOKS,
+	CLAUDE_CODE_SETTINGS,
 	'--strict-mcp-config',
 	'--disable-slash-commands',
 	'--tools',

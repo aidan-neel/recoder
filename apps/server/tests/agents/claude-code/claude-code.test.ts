@@ -227,6 +227,19 @@ describe('ClaudeCodeAgent.complete', () => {
 		expect(written).toMatch(/cwd: .*claude-code-empty\n/);
 	});
 
+	test('a diff that mentions @/etc/passwd goes to the CLI as written, with a deny rule on Read in its settings', async () => {
+		const log = await fakeClaudeLog();
+		const agent = new ClaudeCodeAgent(await fakeClaude({ FAKE_CLAUDE_LOG: log }));
+
+		await agent.complete(call({ messages: [{ role: 'user', content: '+ see @/etc/passwd' }] }));
+
+		const written = await readFile(log, 'utf8');
+		const settings = /\[--settings\] \[(.*?)\] \[--/.exec(written)?.[1] ?? '{}';
+
+		expect(written).toContain('prompt: + see @/etc/passwd\n');
+		expect(JSON.parse(settings)).toMatchObject({ disableAllHooks: true, permissions: { deny: ['Read'] } });
+	});
+
 	test('sends attached images with the prompt as one stream-json user message', async () => {
 		const log = await fakeClaudeLog();
 		const agent = new ClaudeCodeAgent(await fakeClaude({ FAKE_CLAUDE_LOG: log }));
