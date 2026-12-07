@@ -83,7 +83,7 @@ Terms as the code uses them, each with the file that defines it. For how they fi
 
 ## Where a candidate stopped
 
-**DropStage.** The stage that dropped a candidate. In `packages/shared/src/review.ts`: `location`, `evidence`, `category`, `severity`, `dismissed`, `refuted`, `covered`.
+**DropStage.** The stage that dropped a candidate. In `packages/shared/src/review.ts`: `location`, `evidence`, `category`, `severity`, `dismissed`, `refuted`, `covered`, `skeptic`. A `skeptic` drop comes from the native ensemble's same-model skeptic, which runs no code, so it is never read as `refuted`.
 
 **StopStage.** `DropStage` plus `unproven`. Type `StopStage`, and the record `CandidateOutcome` (`stage`, `reason`, `verified`, `publishedBy`, `repair`), in `apps/server/src/review/pipeline/candidate-outcome.ts`. A `null` stage means the candidate reached consolidation.
 

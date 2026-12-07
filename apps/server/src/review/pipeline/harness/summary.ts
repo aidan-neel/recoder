@@ -237,7 +237,7 @@ function finishOutOfTime(run: ReviewRun, minutes: number): AdaptiveReviewResult 
 
 	return {
 		findings: confirmed,
-		unconfirmed: run.hidden.map(toFinding),
+		unconfirmed: unconfirmedFindings(run),
 		funnel: reviewFunnel(run, confirmed.filter((finding) => findingTier(finding) !== 'fyi').length),
 		...measuredContext(run, confirmed),
 		summary: `${summary} The review ran out of time after ${minutes} minutes; findings still being verified then are hidden.`,
