@@ -109,8 +109,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		headSha: revision.headSha,
 		diff: patch.diff,
 		signal,
-		onLog: (line: string) => events?.onLog?.(line),
-		...nativeRetries(run)
+		onLog: (line: string) => events?.onLog?.(line)
 	};
 
 	const prompt = nativePrompt(run, patch, lenses, {
@@ -146,7 +145,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			await spendCall();
 
 			const { output, repros } = await review(
-				{ ...call, prompt, outputLimit: compact ? 16_384 : undefined, execution },
+				{ ...call, ...nativeRetries(run), prompt, outputLimit: compact ? 16_384 : undefined, execution },
 				(text) => {
 					const raw = extractJsonValue(text);
 					const parsed = parseReviewerOutput(raw);
@@ -224,7 +223,10 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			enterVerify();
 			await spendCall();
 
-			return review({ ...call, prompt: skepticPrompt, outputLimit: 8_192, stage: 'verifier' }, decode);
+			return review(
+				{ ...call, ...nativeRetries(run), prompt: skepticPrompt, outputLimit: 8_192, stage: 'verifier' },
+				decode
+			);
 		},
 		async readHead(file) {
 			const blob = await readBlob(revision.checkoutPath, revision.headSha, file, signal);

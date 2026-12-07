@@ -128,6 +128,49 @@ test('a single-vote drop stands only on a named failed check the server can hold
 	]);
 });
 
+test('a quote inside the cited lines does not refute a consensus claim because one of its lines repeats elsewhere', async () => {
+	const twice =
+		'function b(x) {\n\tconst y = x + 1;\n\treturn y;\n}\nfunction c(x) {\n\tconst y = x + 1;\n\treturn y * 2;\n}';
+
+	const flagged = voted('c1', 2);
+
+	flagged.candidate.line = 6;
+	flagged.candidate.endLine = 7;
+
+	await applySkeptic(
+		[flagged],
+		[{ id: 'c1', verdict: 'drop', reason: 'guarded', quote: 'const y = x + 1;\nreturn y * 2;' }],
+		{ ...head, readHead: async () => twice }
+	);
+
+	expect(flagged.candidate.valid).toBe(true);
+});
+
+test('a huge cited range is checked against the diff without enumerating it', async () => {
+	const wide = voted('c1', 1);
+
+	wide.candidate.endLine = 2_000_000_000;
+
+	await applySkeptic([wide], [{ id: 'c1', verdict: 'drop', ground: 'not-in-diff', reason: 'untouched' }], head);
+
+	expect(wide.candidate.valid).toBe(true);
+});
+
+test('a consensus claim does not fold into a claim in another file', async () => {
+	const consensus = voted('c1', 2);
+	const elsewhere = voted('c2', 3);
+
+	elsewhere.candidate.file = 'src/b.ts';
+
+	await applySkeptic(
+		[consensus, elsewhere],
+		[{ id: 'c1', verdict: 'duplicate', duplicateOf: 'c2', reason: 'same' }],
+		head
+	);
+
+	expect(consensus.candidate.valid).toBe(true);
+});
+
 test('an answer that is not a verdict list is rejected', () => {
 	expect(() => parseSkeptic({ findings: [] })).toThrow('valid verdict list');
 });

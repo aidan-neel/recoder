@@ -149,7 +149,7 @@ test('the skeptic runs once and drops a refuted singleton while a consensus clai
 	expect(fake.skeptics[0]).toContain('"votes":"2/3"');
 	expect(consensus[0].valid).toBe(true);
 	expect(consensus[0].verification?.reason).toContain('2 of 3');
-	expect([singleton.valid, singleton.dropStage]).toEqual([false, 'evidence']);
+	expect([singleton.valid, singleton.dropStage, singleton.refuted]).toEqual([false, 'refuted', true]);
 });
 
 test('a consensus claim falls when the skeptic quotes head lines that guard it', async () => {
@@ -227,4 +227,38 @@ test('a malformed skeptic answer is asked for once more and the second answer ap
 
 	expect(fake.skeptics).toHaveLength(2);
 	expect(lone.valid).toBe(false);
+});
+
+test('an observation and a bug near each other stay apart', () => {
+	const note = { ...candidate('a1', 10), tier: 'fyi' as const };
+	const clusters = mergeSamples([[note], [candidate('b1', 10)]], inventory);
+
+	expect(clusters.map(({ lead }) => lead.id)).toEqual(['a1', 'b1']);
+});
+
+test('a claim never reruns the repro of a security report merged into it', async () => {
+	const fake = harness([[candidate('a1', 10)], [{ ...candidate('b1', 10), category: 'security' }]], [], { b1: REPRO });
+
+	await runEnsemble(2, inventory, fake.calls);
+
+	expect(fake.repros).toEqual([]);
+});
+
+test('a review cancelled while the skeptic reads the head fails instead of finishing', async () => {
+	const controller = new AbortController();
+
+	const fake = harness(
+		[[candidate('a1', 10)], []],
+		[{ id: 'a1', verdict: 'drop', ground: 'guarded', reason: 'x', quote: 'if (issue.values.length === 1)' }]
+	);
+
+	fake.calls.signal = controller.signal;
+
+	fake.calls.readHead = async () => {
+		controller.abort();
+
+		return null;
+	};
+
+	await expect(runEnsemble(2, inventory, fake.calls)).rejects.toThrow();
 });

@@ -47,7 +47,7 @@ or a container without Bubblewrap.
 - One more call on the same model checks the merged bugs no repro proved. This skeptic can only refute or merge.
 - It can drop a single-vote bug only by naming the check it fails: `not-in-diff` (the defect is in code the patch does not touch), `guarded` (with the guarding head lines quoted), or `not-concrete` (no wrong result, such as a missing test or style). The server refuses a `not-in-diff` drop of a bug on a line the diff changes, a `guarded` drop without a head quote, and a drop that names no check. The skeptic has no base checkout, so "the old code did the same" is not a reason.
 - It can drop a bug that 2 or more passes raised only by quoting head lines that the server then finds in the file.
-- It may fold a restatement of one root cause into another. A brief question that the folded report confirmed stays confirmed by the kept one.
+- It may fold a restatement of one root cause into another. A claim that 2 or more passes raised folds only into one in its own file.
 - A review with no unproven bug makes no skeptic call. A malformed skeptic answer is asked for once more. A skeptic that still fails keeps every candidate.
 - A pass that fails is logged, and the review goes on with the others.
 

@@ -177,11 +177,15 @@ function rankFiles(files: InventoryFile[]): InventoryFile[] {
 	);
 }
 
-/** Whether the change added the new-side line. */
-export function addedLine(inventory: ReviewInventory, path: string, line: number): boolean {
+/** Whether the change added a new-side line from `line` through `last`. */
+export function addedLine(inventory: ReviewInventory, path: string, line: number, last = line): boolean {
 	const file = inventory.diffs.find((entry) => entry.path === path);
 
-	return (file?.hunks ?? []).some((hunk) => hunk.lines.some((entry) => entry.type === 'add' && entry.newNo === line));
+	return (file?.hunks ?? []).some((hunk) =>
+		hunk.lines.some(
+			(entry) => entry.type === 'add' && entry.newNo !== null && entry.newNo >= line && entry.newNo <= last
+		)
+	);
 }
 
 /** Whether a new-side line is in the diff: a line a hunk shows, or one inside a hunk's new-side range. */

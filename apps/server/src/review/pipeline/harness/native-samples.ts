@@ -1,4 +1,4 @@
-import { findingKind } from '@recoder/shared';
+import { findingKind, findingTier } from '@recoder/shared';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import type { CandidateFinding } from '../consolidate.js';
 import type { ReviewInventory } from '../inventory.js';
@@ -57,6 +57,7 @@ function nearby(a: CandidateFinding, b: CandidateFinding): boolean {
 		a.file === b.file &&
 		(a.side ?? 'new') === (b.side ?? 'new') &&
 		findingKind(a.category) === findingKind(b.category) &&
+		(findingTier(a) === 'fyi') === (findingTier(b) === 'fyi') &&
 		Math.abs((a.line ?? 0) - (b.line ?? 0)) <= SAMPLE_LINES
 	);
 }
@@ -137,6 +138,7 @@ async function settlePasses(count: number, calls: EnsembleCalls): Promise<Sample
 
 	const failure = settled.find((result) => result.status === 'rejected');
 
+	calls.signal.throwIfAborted();
 	if (!passes.length && failure) throw failure.reason;
 
 	return passes;
@@ -146,13 +148,19 @@ function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-/** Reruns one repro per claim, the first its reports gave, for bugs a repro can settle, up to the passes' allowance. */
+/**
+ * Reruns one repro per claim, the first a report outside the security category gave, for bugs a repro can settle, up
+ * to the passes' allowance.
+ */
 async function rerunRepros(clusters: SampleCluster[], passes: SamplePass[], calls: EnsembleCalls): Promise<void> {
 	const repros = new Map(passes.flatMap(({ candidates, repros }) => candidates.map((c, i) => [c, repros[i]] as const)));
 	let remaining = REPROS_PER_PASS * passes.length;
 
 	for (const { lead, members } of clusters) {
-		const repro = members.map((member) => repros.get(member)).find(Boolean);
+		const repro = members
+			.filter((member) => member.category !== 'security')
+			.map((member) => repros.get(member))
+			.find(Boolean);
 
 		if (!repro || !lead.valid || lead.category === 'security' || findingKind(lead.category) !== 'bug') continue;
 		if (!remaining--) break;
@@ -196,7 +204,10 @@ async function askSkeptic(
 
 	const evidence = { readHead: calls.readHead, inventory };
 
-	for (const line of await applySkeptic(pending, verdicts, evidence)) calls.log(`Native skeptic: ${line}`);
+	const log = await applySkeptic(pending, verdicts, evidence);
+
+	calls.signal.throwIfAborted();
+	for (const line of log) calls.log(`Native skeptic: ${line}`);
 
 	for (const { candidate, votes } of pending.filter((item) => item.candidate.valid)) {
 		if (candidate.verification?.status === 'unverified' && candidate.verification.outcome === 'not-run')

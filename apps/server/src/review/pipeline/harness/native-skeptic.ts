@@ -90,10 +90,34 @@ function flat(text: string): string {
 	return text.replace(/\s+/g, ' ').trim();
 }
 
+/** The non-blank lines of `text`, whitespace-flattened, with their 1-based line numbers. */
+function numbered(text: string): { text: string; line: number }[] {
+	return text
+		.split('\n')
+		.map((line, index) => ({ text: flat(line), line: index + 1 }))
+		.filter((entry) => entry.text);
+}
+
 /**
- * Whether `quote` refutes `candidate` from the head: it appears in the head copy of `file`, and one of its lines of at
- * least `MIN_QUOTE` characters is a whole head line outside the lines the candidate cites, so quoting the flagged code
- * back proves nothing.
+ * Whether the head lines from `start` hold `quote` as one run: its first line may end a head line, its last may begin
+ * one, and the lines between match whole.
+ */
+function holdsAt(head: { text: string }[], start: number, quote: string[]): boolean {
+	return quote.every((line, offset) => {
+		const at = head[start + offset].text;
+
+		if (quote.length === 1) return at.includes(line);
+		if (!offset) return at.endsWith(line);
+		if (offset === quote.length - 1) return at.startsWith(line);
+
+		return at === line;
+	});
+}
+
+/**
+ * Whether `quote` refutes `candidate` from the head: it appears as one run of lines in the head copy of `file`, and
+ * that run holds a whole head line of at least `MIN_QUOTE` characters outside the lines the candidate cites, so
+ * quoting the flagged code back proves nothing.
  */
 async function refutingQuote(
 	quote: string | undefined,
@@ -101,25 +125,28 @@ async function refutingQuote(
 	candidate: CandidateFinding,
 	readHead: (file: string) => Promise<string | null>
 ): Promise<boolean> {
-	const wanted = flat(quote ?? '');
+	const wanted = numbered(quote ?? '').map((entry) => entry.text);
 
-	if (wanted.length < MIN_QUOTE || !file) return false;
+	if (wanted.join(' ').length < MIN_QUOTE || !file) return false;
 
 	const text = await readHead(file);
 
-	if (text === null || !flat(text).includes(wanted)) return false;
+	if (text === null) return false;
 
-	const lines = new Set(
-		(quote ?? '')
-			.split('\n')
-			.map(flat)
-			.filter((line) => line.length >= MIN_QUOTE)
-	);
-
+	const head = numbered(text);
 	const first = file === candidate.file ? (candidate.line ?? 0) : 0;
 	const last = file === candidate.file ? (candidate.endLine ?? first) : -1;
 
-	return text.split('\n').some((line, index) => lines.has(flat(line)) && (index + 1 < first || index + 1 > last));
+	const outside = (start: number) =>
+		wanted.some((line, offset) => {
+			const at = head[start + offset];
+
+			return line.length >= MIN_QUOTE && at.text === line && (at.line < first || at.line > last);
+		});
+
+	return Array.from({ length: Math.max(head.length - wanted.length + 1, 0) }, (_, start) => start).some(
+		(start) => holdsAt(head, start, wanted) && outside(start)
+	);
 }
 
 function label({ candidate, votes }: VotedCandidate): string {
@@ -128,16 +155,11 @@ function label({ candidate, votes }: VotedCandidate): string {
 
 /** Whether `candidate` cites a line the diff adds or one it removes, so its defect is in the change. */
 function citesChangedLine(candidate: CandidateFinding, inventory: ReviewInventory): boolean {
-	const first = candidate.line;
+	const { file, line, endLine, side } = candidate;
 
-	if ((candidate.side ?? 'new') === 'old') return true;
-	if (!first) return false;
+	if ((side ?? 'new') === 'old') return true;
 
-	const count = (candidate.endLine ?? first) - first + 1;
-
-	return Array.from({ length: count }, (_, index) => first + index).some((line) =>
-		addedLine(inventory, candidate.file, line)
-	);
+	return line ? addedLine(inventory, file, line, endLine ?? line) : false;
 }
 
 /**
@@ -166,8 +188,9 @@ async function ruling(
 
 /**
  * Applies the skeptic's verdicts to `candidates`, refute-only. A verdict on an id it was not asked about is set aside,
- * and a drop falls only as `ruling` allows. A duplicate folds the candidate with fewer votes into the other, so one
- * root cause stays one finding, and records which one it folded into. Returns a log line for each candidate's fate.
+ * and a drop falls only as `ruling` allows, refuting the candidate. A duplicate folds the candidate with fewer votes
+ * into the other, so one root cause stays one finding, and records which one it folded into; a consensus claim folds
+ * only into one in its own file, so an unrelated id cannot hide it. Returns a log line for each candidate's fate.
  */
 export async function applySkeptic(
 	candidates: VotedCandidate[],
@@ -193,7 +216,8 @@ export async function applySkeptic(
 		}
 
 		item.candidate.valid = false;
-		item.candidate.dropStage = 'evidence';
+		item.candidate.refuted = true;
+		item.candidate.dropStage = 'refuted';
 		item.candidate.dropReason = `refuted by a same-model skeptic (${decision.ground}): ${reason}`;
 		log.push(`dropped ${label(item)} as ${decision.ground}: ${reason}`);
 	}
@@ -205,6 +229,14 @@ export async function applySkeptic(
 		if (!first || !second || first === second || !first.candidate.valid || !second.candidate.valid) continue;
 
 		const [folded, kept] = first.votes > second.votes ? [second, first] : [first, second];
+
+		if (folded.votes >= 2 && folded.candidate.file !== kept.candidate.file) {
+			log.push(
+				`refused to fold ${label(folded)} into ${kept.candidate.candidateId}: a consensus claim folds only within its file`
+			);
+
+			continue;
+		}
 
 		folded.candidate.valid = false;
 		folded.candidate.dropStage = 'covered';
