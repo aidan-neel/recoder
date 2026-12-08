@@ -48,10 +48,10 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const { input, events } = run;
 	const revision = input.revision;
 	const signal = run.controller.signal;
-	const spark = input.speed === 'spark';
-	const arm = nativeArm(spark);
-	const passes = nativePasses(spark);
-	const skeptic = passes.length > 1 && !arm.exclusion ? nativeSkeptic(passes) : null;
+	const arm = nativeArm();
+	const passes = nativePasses();
+	const exclusion = passes.some((pass) => pass.excludesEarlier);
+	const skeptic = passes.length > 1 && !exclusion ? nativeSkeptic(passes) : null;
 
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
@@ -158,7 +158,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				await spendCall();
 
 				const outputLimit = compact ? arm.passOutputLimit : execution ? arm.execOutputLimit : undefined;
-				const followUp = index && earlier ? exclusionTrailer(earlier) : undefined;
+				const followUp = pass.excludesEarlier && earlier ? exclusionTrailer(earlier) : undefined;
 
 				const { output, repros } = await pass.review(
 					{ ...call(pass), ...nativeRetries(run), prompt: prompts[index], outputLimit, execution, followUp },
@@ -187,7 +187,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 				const candidates = run.candidates.slice(start);
 
-				if (arm.exclusion) events?.onLog?.(exclusionLog(index, candidates, followUp ? earlier : undefined));
+				if (exclusion) events?.onLog?.(exclusionLog(index, candidates, followUp ? earlier : undefined));
 
 				for (const candidate of candidates) {
 					if (candidate.valid)
@@ -280,7 +280,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		},
 		{
 			reprosPerPass: arm.reprosPerPass,
-			exclusion: arm.exclusion,
+			exclusion,
 			lensOf: arm.strictVotes ? undefined : (index) => passes[index]?.lens,
 			diverse: diversePasses(passes),
 			skeptic: {

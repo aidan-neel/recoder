@@ -38,12 +38,22 @@ or a container without Bubblewrap.
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
 
-A whole-PR native review (`compact` or `full`) runs one pass per lens by default: three passes, each on the review
-model with its own focus (see `RECODER_NATIVE_LENSES` below), then one skeptic call.
+A whole-PR native review (`compact` or `full`), Standard or Spark, runs two passes on the review model by default,
+one after the other, with no skeptic:
 
-**RECODER_NATIVE_SAMPLES**: How many identical passes a whole-PR native review runs when
-`RECODER_NATIVE_LENSES=none`. `1` by default; a whole number from 1 to 6. With 2 or more passes, from samples, lenses
-or an ensemble:
+- Pass 1 is one plain pass with the CLI's own system prompt, as `RECODER_NATIVE_VENDOR_PROMPT=1` gives.
+- Pass 2 sends the same prompt byte for byte, so the provider's prompt cache serves it, and then, last in the user
+  turn, pass 1's valid findings as already reported. It looks only for distinct bugs pass 1 missed. When pass 1 found
+  none, it re-checks every changed hunk instead; when pass 1 failed, it runs as a plain pass.
+- Their candidates merge as below, and their repros rerun. A later pass never votes on an earlier one's claim, so no
+  skeptic runs and `RECODER_NATIVE_SKEPTIC_MODEL` does not apply.
+- Only Claude Code and Codex can send pass 1's findings after the cached prompt. Another reviewer CLI runs one plain
+  pass.
+
+Setting `RECODER_NATIVE_SAMPLES`, `RECODER_NATIVE_LENSES` or `RECODER_NATIVE_ENSEMBLE` replaces the two passes.
+
+**RECODER_NATIVE_SAMPLES**: How many identical passes a whole-PR native review runs in place of the default two; a
+whole number from 1 to 6. `1` is one plain pass. With 2 or more passes, from samples, lenses or an ensemble:
 
 - The passes run at once, each in its own sandbox, and each costs one model call.
 - Candidates that two passes raise in one file within 10 lines, with claims that share at least half their terms, merge into one candidate. Its votes count the passes that raised it. Two reports from one pass never merge.
@@ -60,10 +70,9 @@ Benchmark ledgers record the passes under stage `reviewer` and the skeptic under
 
 ### Native review levers
 
-`DEEP`, `BASE` and every lens are on by default; set `RECODER_NATIVE_DEEP=0`, `RECODER_NATIVE_BASE=0` or
-`RECODER_NATIVE_LENSES=none` to turn one off. The other switches are off by default. `recoder bench` copies every lever
-that is set, `0` included, into every worker and into the run identity. A Spark review ignores `DEEP`, `BASE`, the
-lenses, samples and ensemble: it runs one plain pass on the review model.
+`DEEP` and `BASE` are on by default; set `RECODER_NATIVE_DEEP=0` or `RECODER_NATIVE_BASE=0` to turn one off. The
+other switches are off by default. `recoder bench` copies every lever that is set, `0` included, into every worker and
+into the run identity. A Spark review takes the same levers and passes; it only runs no code.
 
 - **RECODER_NATIVE_VENDOR_PROMPT=1**: Keeps the CLI's own system prompt. Claude Code gets the review through
   `--append-system-prompt-file` and starts in `/notes`, and its standard input stays a fixed line, so no `@path`
@@ -85,9 +94,9 @@ lenses, samples and ensemble: it runs one plain pass on the review model.
 - **RECODER_NATIVE_BASE**: On by default; `0` turns it off. Mounts the base tree read-only at `/base`, and at `/git` a fresh repository with two
   commits, `base` and `HEAD`, built from the two trees alone. The real object store is never mounted, so no other ref
   or commit is reachable.
-- **RECODER_NATIVE_LENSES**: A comma-separated subset of `logic`, `contracts` and `state`; unset or blank is all
-  three, and `none` is no lens. Runs one pass per lens on the review model, each with a brief that names its primary
-  focus. With `none`, `RECODER_NATIVE_SAMPLES` sets the passes instead.
+- **RECODER_NATIVE_LENSES**: A comma-separated subset of `logic`, `contracts` and `state`; unset or blank is none.
+  Runs one pass per lens on the review model, each with a brief that names its primary focus. It overrides
+  `RECODER_NATIVE_SAMPLES`.
 - **RECODER_NATIVE_ENSEMBLE**: Comma-separated passes as `model@effort#lens+vendor`, for example
   `codex:gpt-6.2-sol@high#all+vendor,claude-code:claude-opus-5-5@high#logic`. The effort is optional and `#all` (or no
   lens) gives no lens brief. `+vendor` keeps the CLI's own system prompt for that pass, as

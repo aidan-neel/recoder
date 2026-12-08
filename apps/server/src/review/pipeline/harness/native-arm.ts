@@ -29,8 +29,6 @@ export interface NativeArm {
 	deepSkeptic: boolean;
 	/** Only votes of 2 or more presume a claim true, even when its pass's lens owns its category. */
 	strictVotes: boolean;
-	/** One plain pass, then a second that excludes its findings, with no skeptic (`RECODER_NATIVE_TWO_PASS_EXCLUDE`). */
-	exclusion: boolean;
 }
 
 /** How long a deep native call may run: a deep pass reads, runs type checkers and reruns repros past five minutes. */
@@ -39,10 +37,10 @@ const DEEP_PASS_TIMEOUT_SEC = 900;
 /** How long one shell command of a deep pass may run: long enough for a type checker or a test suite to finish. */
 const DEEP_COMMAND_TIMEOUT_SEC = 90;
 
-/** The levers a whole-PR native review runs with; a Spark review, a fast first look, takes neither `deep` nor `base`. */
-export function nativeArm(spark = false): NativeArm {
-	const deep = env.RECODER_NATIVE_DEEP && !spark;
-	const base = env.RECODER_NATIVE_BASE && !spark;
+/** The levers a whole-PR native review runs with. */
+export function nativeArm(): NativeArm {
+	const deep = env.RECODER_NATIVE_DEEP;
+	const base = env.RECODER_NATIVE_BASE;
 
 	return {
 		vendorPrompt: env.RECODER_NATIVE_VENDOR_PROMPT,
@@ -57,8 +55,7 @@ export function nativeArm(spark = false): NativeArm {
 		execOutputLimit: deep ? 16_384 : 4096,
 		reprosPerPass: deep ? 6 : 3,
 		deepSkeptic: deep || base,
-		strictVotes: env.RECODER_NATIVE_SKEPTIC_STRICT_VOTES,
-		exclusion: env.RECODER_NATIVE_TWO_PASS_EXCLUDE && !spark
+		strictVotes: env.RECODER_NATIVE_SKEPTIC_STRICT_VOTES
 	};
 }
 
@@ -74,6 +71,11 @@ export interface NativeModel {
 /** One independent pass of a whole-PR native review: its model, and the lens it focuses on, if any. */
 export interface NativePass extends NativeModel {
 	lens?: NativeLensId;
+	/**
+	 * Reads the earlier passes' findings after the prompt they share and reports only new ones. Such passes run in
+	 * order, and no skeptic follows them.
+	 */
+	excludesEarlier?: boolean;
 }
 
 /** `config`'s native reviewer; throws, with the fallback hint, when the model cannot review natively. */
@@ -97,31 +99,24 @@ function specModel({ model, effort, vendorPrompt }: NativePassSpec): NativeModel
 const FOLLOW_UP_AGENTS = new Set(['claude-code', 'codex']);
 
 /**
- * Two plain passes on the review model with the CLI's own system prompt, the raw harness's setup: the second excludes
- * the first's findings. Throws for a reviewer CLI that cannot send the exclusion after the cached prompt.
+ * The default passes: two plain passes on the review model with the CLI's own system prompt, the raw harness's setup,
+ * the second excluding the first's findings. A reviewer CLI that cannot send the exclusion after the cached prompt
+ * runs one plain pass.
  */
-function exclusionPasses(): NativePass[] {
-	const review: NativePass = { ...nativeModel(configForOrchestrator()), vendorPrompt: true };
+function exclusionPasses(review: NativeModel): NativePass[] {
+	if (!FOLLOW_UP_AGENTS.has(review.agent?.id ?? '')) return [review];
 
-	if (!FOLLOW_UP_AGENTS.has(review.agent?.id ?? ''))
-		throw new Error(
-			`RECODER_NATIVE_TWO_PASS_EXCLUDE needs a Claude Code or Codex reviewer, not ${review.agent?.name ?? review.config.model}. Unset it or pick such a reviewer.`
-		);
+	const first: NativePass = { ...review, vendorPrompt: true };
 
-	return [review, review];
+	return [first, { ...first, excludesEarlier: true }];
 }
 
 /**
- * The passes a whole-PR native review runs: two exclusion passes under `RECODER_NATIVE_TWO_PASS_EXCLUDE`, else one per
- * `RECODER_NATIVE_ENSEMBLE` entry, else one per `RECODER_NATIVE_LENSES` lens on the review model (every lens by
- * default), else, with `RECODER_NATIVE_LENSES=none`, `RECODER_NATIVE_SAMPLES` identical passes on it. A Spark review
- * runs one plain pass on the review model.
+ * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else one per
+ * `RECODER_NATIVE_LENSES` lens on the review model, else `RECODER_NATIVE_SAMPLES` identical passes on it, else, by
+ * default, two exclusion passes.
  */
-export function nativePasses(spark = false): NativePass[] {
-	if (spark) return [nativeModel(configForOrchestrator())];
-
-	if (env.RECODER_NATIVE_TWO_PASS_EXCLUDE) return exclusionPasses();
-
+export function nativePasses(): NativePass[] {
 	if (env.RECODER_NATIVE_ENSEMBLE.length)
 		return env.RECODER_NATIVE_ENSEMBLE.map((spec) => ({ ...specModel(spec), lens: spec.lens }));
 
@@ -129,7 +124,9 @@ export function nativePasses(spark = false): NativePass[] {
 
 	if (env.RECODER_NATIVE_LENSES.length) return env.RECODER_NATIVE_LENSES.map((lens) => ({ ...review, lens }));
 
-	return Array.from({ length: env.RECODER_NATIVE_SAMPLES }, () => review);
+	if (env.RECODER_NATIVE_SAMPLES) return Array.from({ length: env.RECODER_NATIVE_SAMPLES }, () => review);
+
+	return exclusionPasses(review);
 }
 
 /** The model that refutes the merged passes' claims: `RECODER_NATIVE_SKEPTIC_MODEL`, else the first pass's. */

@@ -95,16 +95,6 @@ function commaList<T extends z.ZodType>(item: T, max: number) {
 	return z.preprocess((value) => (typeof value === 'string' ? splitList(value) : []), z.array(item).max(max));
 }
 
-/** The lenses a whole-PR native review runs, one pass each: unset or blank is every lens, `none` is no lens. */
-const nativeLensesSchema = z.preprocess(
-	(value) => {
-		if (typeof value !== 'string' || !value.trim()) return [...NATIVE_LENS_IDS];
-
-		return value.trim() === 'none' ? [] : splitList(value);
-	},
-	z.array(z.enum(NATIVE_LENS_IDS)).max(NATIVE_LENS_IDS.length)
-);
-
 /**
  * One native pass as `model@effort#lens+vendor`: the effort is optional, `#all` or no lens gives no lens brief, and
  * `+vendor` keeps the CLI's own system prompt for this pass whatever `RECODER_NATIVE_VENDOR_PROMPT` says.
@@ -159,7 +149,10 @@ const envSchema = z.object({
 	RECODER_REVIEWER_TOOLS: reviewerToolsSchema,
 	RECODER_REVIEWER_MODE: reviewerModeSchema,
 	RECODER_NATIVE_REVIEW_VARIANT: z.enum(['compact', 'full', 'scoped', 'scoped-specialist']).default('compact'),
-	RECODER_NATIVE_SAMPLES: z.coerce.number().int().min(1).max(6).default(1),
+	RECODER_NATIVE_SAMPLES: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		z.coerce.number().int().min(1).max(6).optional()
+	),
 	RECODER_NATIVE_VENDOR_PROMPT: switchSchema,
 	RECODER_NATIVE_DEEP: defaultOnSwitchSchema,
 	RECODER_NATIVE_BASE: defaultOnSwitchSchema,
@@ -171,7 +164,7 @@ const envSchema = z.object({
 		(value) => (value === '' ? undefined : value),
 		z.coerce.number().int().min(60).max(900).optional()
 	),
-	RECODER_NATIVE_LENSES: nativeLensesSchema,
+	RECODER_NATIVE_LENSES: commaList(z.enum(NATIVE_LENS_IDS), NATIVE_LENS_IDS.length),
 	RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS: z.preprocess(
 		(value) => (value === '' ? undefined : value),
 		z.string().optional()
@@ -182,7 +175,6 @@ const envSchema = z.object({
 		nativePassSchema.refine((spec) => !spec.lens, 'The native skeptic takes model@effort, with no lens.').optional()
 	),
 	RECODER_NATIVE_SKEPTIC_STRICT_VOTES: switchSchema,
-	RECODER_NATIVE_TWO_PASS_EXCLUDE: switchSchema,
 	RECODER_EVAL_BLIND: z.enum(['0', '1']).optional(),
 	RECODER_GITHUB_CLIENT_ID: oauthClientIdSchema,
 	RECODER_GITLAB_CLIENT_ID: oauthClientIdSchema,
