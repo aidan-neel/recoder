@@ -59,7 +59,7 @@ whole number from 1 to 6. `1` is one plain pass. With 2 or more passes, from sam
 - Candidates that two passes raise in one file within 10 lines, with claims that share at least half their terms, merge into one candidate. Its votes count the passes that raised it. Two reports from one pass never merge.
 - At most one functional repro runs per merged candidate, up to 3 per pass.
 - One more call on the same model checks the merged bugs no repro proved. This skeptic can only refute or merge.
-- It can drop a single-vote bug only by naming the check it fails: `not-in-diff` (the defect is in code the patch does not touch), `guarded` (with the guarding head lines quoted), or `not-concrete` (no wrong result, such as a missing test or style, or behavior the change clearly intends or that is harmless in context, with head lines quoted that show it). The server refuses a `not-in-diff` drop of a bug on a line the diff changes, a `guarded` drop without a head quote, a `not-concrete` drop without a head quote outside a test or docs file, and a drop that names no check. The skeptic has no base checkout, so "the old code did the same" is not a reason.
+- It can drop a single-vote bug only by naming the check it fails: `not-in-diff` (the defect is in code the patch does not touch), `guarded` (with the guarding head lines quoted), or `not-concrete` (no wrong result, such as a missing test or style, or behavior the change clearly intends or that is harmless in context, with head lines quoted that show it). The server refuses a `not-in-diff` drop of a bug on a line the diff changes, a `guarded` drop without a head quote, a `not-concrete` drop without a head quote outside a test or docs file, and a drop that names no check. The base tree never grounds a drop, so "the old code did the same" is not a reason.
 - A skeptic drop is hidden at its own `skeptic` drop stage, with its reason, among the unconfirmed findings. It is never `refuted`: the skeptic runs no code, so on a re-review its drop never marks an earlier finding fixed.
 - It can drop a bug that 2 or more passes raised only by quoting head lines that the server then finds in the file.
 - It may fold a restatement of one root cause into another. A claim that 2 or more passes raised folds only into one in its own file.
@@ -75,8 +75,9 @@ other switches are off by default. `recoder bench` copies every lever that is se
 into the run identity. A Spark review takes the same levers and passes; it only runs no code.
 
 - **RECODER_NATIVE_VENDOR_PROMPT=1**: Keeps the CLI's own system prompt. Claude Code gets the review through
-  `--append-system-prompt-file` and starts in `/notes`, and its standard input stays a fixed line, so no `@path`
-  mention in the diff can attach a file. Codex gets the review as its user turn and no `model_instructions_file`.
+  `--append-system-prompt-file` and starts in `/notes`, and its standard input is a fixed line, so no `@path`
+  mention in the diff can attach a file. An exclusion pass adds the earlier findings after that line with every `@`
+  made a fullwidth `＠`. Codex gets the review as its user turn and no `model_instructions_file`.
   `--safe-mode`, `--setting-sources ""`, the hooks switch and `project_doc_max_bytes=0` still keep the checkout's
   `CLAUDE.md` and `AGENTS.md` out.
 - **RECODER_NATIVE_DEEP**: On by default; `0` turns it off. Asks the reviewer to check every changed hunk instead of inviting an empty answer, drops

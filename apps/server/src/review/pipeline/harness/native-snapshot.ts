@@ -24,7 +24,10 @@ function gitRunner(signal: AbortSignal, failure: string) {
 	};
 }
 
-/** The agent configuration a snapshot leaves out, in its files and in its `/git` tree. */
+/**
+ * The agent configuration a snapshot leaves out of its files and of its `/git` commits. The blobs stay in `/git`'s
+ * object store, which no CLI reads its configuration from.
+ */
 const SNAPSHOT_REMOVED = ['.devin', '.mcp.json'];
 
 /** A tracked snapshot has no remotes, Git objects, local worktree files, or agent configuration. */

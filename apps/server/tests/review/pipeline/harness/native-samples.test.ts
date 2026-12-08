@@ -319,7 +319,7 @@ async function failOnce(error: Error, canRetry = true) {
 	let first = true;
 
 	fake.calls.failed = (index) => failed.push(index);
-	fake.calls.canRetry = () => canRetry;
+	fake.calls.canRunPass = () => canRetry;
 
 	fake.calls.review = async (index) => {
 		if (index === 0 && first) {

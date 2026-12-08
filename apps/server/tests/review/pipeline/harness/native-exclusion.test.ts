@@ -116,3 +116,49 @@ test('after the first exclusion pass fails, the second runs as a plain pass and 
 	expect(seen.earlier).toEqual([[], undefined]);
 	expect(lone.valid).toBe(true);
 });
+
+test('an exclusion pass the review has no time left for is not started, and the first pass still reruns its repro', async () => {
+	const first = candidate('a1', 12);
+	const seen = fake([[first], []]);
+	const reran: string[] = [];
+
+	seen.calls.canRunPass = () => false;
+
+	seen.calls.review = async (index) => {
+		seen.order.push(`start ${index}`);
+
+		return { candidates: [first], repros: [{ command: 'true', expected: 'ok', failureOutput: 'bad' }] };
+	};
+
+	seen.calls.repro = async (candidate, _repro, votes) => {
+		reran.push(`${candidate.id}:${votes}`);
+	};
+
+	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, exclusion: true });
+
+	expect(seen.order).toEqual(['start 0']);
+	expect(reran).toEqual(['a1:1']);
+});
+
+test('a later exclusion pass that restates an earlier claim adds no vote to its repro', async () => {
+	const first = candidate('a1', 12);
+	const restated = candidate('b1', 14);
+	const seen = fake([[first], [restated]]);
+	const votes: number[] = [];
+	const review = seen.calls.review;
+
+	seen.calls.review = async (index, earlier) => {
+		const pass = await review(index, earlier);
+
+		return { ...pass, repros: [{ command: 'true', expected: 'ok', failureOutput: 'bad' }] };
+	};
+
+	seen.calls.repro = async (_candidate, _repro, count) => {
+		votes.push(count);
+	};
+
+	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, exclusion: true });
+
+	expect(restated.coveredBy).toBe('a1');
+	expect(votes).toEqual([1]);
+});

@@ -208,7 +208,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				updateAssignment(run.assignments, id, { status: 'error', completedAt: new Date().toISOString() });
 				events?.onAssignment?.(recordFor(run.assignments, id));
 			},
-			canRetry: () => canLaunchInvestigation(run.deadlineAt, run.budget),
+			canRunPass: () => canLaunchInvestigation(run.deadlineAt, run.budget),
 			async repro(candidate, repro, votes) {
 				if (!hasReviewTime(run.deadlineAt)) {
 					candidate.verification = {

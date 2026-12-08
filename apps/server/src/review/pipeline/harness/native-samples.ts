@@ -74,8 +74,8 @@ export interface EnsembleCalls {
 	review(index: number, earlier?: CandidateFinding[]): Promise<SamplePass>;
 	/** Hears that pass `index` failed for good, after any retry. */
 	failed?(index: number): void;
-	/** Whether the review has the time and a model call left to run a failed pass once more. */
-	canRetry?(): boolean;
+	/** Whether the review has the time and a model call left to start one more pass: a retry, or a later exclusion pass. */
+	canRunPass?(): boolean;
 	/** Reruns `repro` and records its verdict on `candidate`, which `votes` passes raised. */
 	repro(candidate: CandidateFinding, repro: NativeRepro, votes: number): Promise<void>;
 	/** Asks the same model to refute the candidates in `prompt`. */
@@ -181,7 +181,7 @@ async function runPass(
 		return await calls.review(index, earlier);
 	} catch (error) {
 		calls.signal.throwIfAborted();
-		if (!retry || outOfTime(error) || calls.canRetry?.() === false) throw error;
+		if (!retry || outOfTime(error) || calls.canRunPass?.() === false) throw error;
 		calls.log(`Native pass ${index + 1} of ${count} failed, so it runs once more: ${errorText(error)}`);
 
 		return calls.review(index, earlier);
@@ -190,13 +190,19 @@ async function runPass(
 
 /**
  * Runs the passes one after another, each told the candidates of every earlier pass, so the prompt it shares with
- * them is already in the provider's cache. After a failed pass the rest run as plain passes.
+ * them is already in the provider's cache. After a failed pass the rest run as plain passes. A later pass the review
+ * has no time or model call left for fails unstarted, so the earlier passes' repros still run.
  */
 async function settleInOrder(count: number, calls: EnsembleCalls): Promise<PromiseSettledResult<SamplePass>[]> {
 	const settled: PromiseSettledResult<SamplePass>[] = [];
 	let earlier: CandidateFinding[] | undefined = [];
 
 	for (let index = 0; index < count; index++) {
+		if (index && calls.canRunPass?.() === false) {
+			settled.push({ status: 'rejected', reason: new Error('The review has no time or model call left to start it.') });
+			continue;
+		}
+
 		try {
 			const pass = await runPass(index, count, false, calls, earlier);
 
@@ -253,12 +259,13 @@ function errorText(error: unknown): string {
 
 /**
  * Reruns one repro per claim, the first a report outside the security category gave, for bugs a repro can settle, up
- * to the passes' allowance.
+ * to the passes' allowance. Under `exclusion` a later pass was shown the earlier claims, so a restatement is no second
+ * vote.
  */
 async function rerunRepros(
 	clusters: SampleCluster[],
 	passes: SamplePass[],
-	reprosPerPass: number,
+	{ reprosPerPass, exclusion }: EnsembleOptions,
 	calls: EnsembleCalls
 ): Promise<void> {
 	const repros = new Map(passes.flatMap(({ candidates, repros }) => candidates.map((c, i) => [c, repros[i]] as const)));
@@ -272,7 +279,7 @@ async function rerunRepros(
 
 		if (!repro || !lead.valid || lead.category === 'security' || findingKind(lead.category) !== 'bug') continue;
 		if (!remaining--) break;
-		await calls.repro(lead, repro, members.length);
+		await calls.repro(lead, repro, exclusion ? 1 : members.length);
 	}
 }
 
@@ -374,7 +381,7 @@ export async function runEnsemble(
 	if (count === 1) {
 		const clusters = passes[0].candidates.map((candidate) => ({ lead: candidate, members: [candidate] }));
 
-		await rerunRepros(clusters, passes, options.reprosPerPass, calls);
+		await rerunRepros(clusters, passes, options, calls);
 
 		return;
 	}
@@ -389,6 +396,6 @@ export async function runEnsemble(
 			`Native ensemble: ${lead.candidateId} raised by ${members.length} of ${answered} passes at ${lead.file}:${lead.line ?? 0} (${lead.title ?? lead.category})`
 		);
 
-	await rerunRepros(clusters, passes, options.reprosPerPass, calls);
+	await rerunRepros(clusters, passes, options, calls);
 	if (!options.exclusion) await askSkeptic(clusters, passes, inventory, options, calls);
 }
