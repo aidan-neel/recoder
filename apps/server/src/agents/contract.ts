@@ -112,6 +112,11 @@ export interface NativeReviewCall {
 	vendorPrompt?: boolean;
 	/** How long the CLI may run, in seconds; unset keeps the benchmark attempt timeout. */
 	timeoutSec?: number;
+	/**
+	 * Text sent last, after `prompt`, at the end of the user turn: everything before it stays byte-identical to a call
+	 * without it, so the provider's prompt cache serves that prefix. Only Claude Code and Codex reviews take it.
+	 */
+	followUp?: string;
 }
 
 /** A concurrency cap of its own: the env var that sets it, and the cap when that is unset. */

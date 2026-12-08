@@ -47,6 +47,14 @@ function nativeClaudeArgs(call: NativeReviewCall, promptFile: string): string[] 
 /** Standard input of a native Claude Code review: a fixed line with no mention to expand. */
 export const NATIVE_CLAUDE_STDIN = 'Review the proposed change using the supplied instructions.';
 
+/**
+ * Standard input with `followUp` after the fixed line. Every `@` becomes a fullwidth `＠`, since `claude -p` would
+ * expand an `@path` the follow-up quotes from a finding into an attached file.
+ */
+function nativeClaudeStdin(followUp?: string): string {
+	return followUp ? `${NATIVE_CLAUDE_STDIN}\n\n${followUp.replaceAll('@', '＠')}` : NATIVE_CLAUDE_STDIN;
+}
+
 export async function nativeClaudeCodeReview<T>(
 	env: NodeJS.ProcessEnv,
 	binary: string,
@@ -91,7 +99,7 @@ export async function nativeClaudeCodeReview<T>(
 				harness: 'claude-code',
 				name: 'Claude Code',
 				args: nativeClaudeArgs(call, sandbox.paths.prompt),
-				stdin: NATIVE_CLAUDE_STDIN,
+				stdin: nativeClaudeStdin(call.followUp),
 				line(line) {
 					reader.line(line);
 					limits.line(line);

@@ -58,9 +58,14 @@ export async function nativeCodexReview<T>(
 			harness: 'codex',
 			name: 'Codex',
 			args: ['exec', ...flags, '--ephemeral', '--add-dir', sandbox.paths.notes, '-'],
-			stdin: call.vendorPrompt
-				? call.prompt
-				: 'Follow the supplied system instructions. Use the native shell to read /diff for the proposed patch and /head for the resulting files as needed.',
+			stdin: [
+				call.vendorPrompt
+					? call.prompt
+					: 'Follow the supplied system instructions. Use the native shell to read /diff for the proposed patch and /head for the resulting files as needed.',
+				call.followUp
+			]
+				.filter(Boolean)
+				.join('\n\n'),
 			line: reader.line,
 			finish: (exit) => reader.finish(exit),
 			usage: () => usage

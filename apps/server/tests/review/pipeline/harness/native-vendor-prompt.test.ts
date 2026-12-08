@@ -68,7 +68,8 @@ afterAll(() => rm(bin, { recursive: true, force: true }));
 /** Runs a native review of a checkout holding the planted files; returns the CLI's folder, arguments and input. */
 async function launch(
 	agent: AgentAdapter,
-	vendorPrompt: boolean
+	vendorPrompt: boolean,
+	followUp?: string
 ): Promise<{ cwd: string; args: string[]; stdin: string }> {
 	const checkout = await repo(PLANTED);
 
@@ -79,7 +80,8 @@ async function launch(
 		prompt: PROMPT,
 		diff: 'patch',
 		signal: AbortSignal.timeout(10_000),
-		vendorPrompt
+		vendorPrompt,
+		followUp
 	};
 
 	try {
@@ -123,5 +125,28 @@ test.skipIf(!supportsNestedBubblewrap())(
 		expect(args).toContain('project_doc_max_bytes=0');
 		expect(args).toContain('--ignore-user-config');
 		expect(stdin).toBe(PROMPT);
+	}
+);
+
+/** An exclusion trailer that quotes a finding's `@path`, which must not attach a file. */
+const FOLLOW_UP = 'Findings already reported:\n- src/a.ts:3 — reads @/etc/hostname';
+
+test.skipIf(!supportsNestedBubblewrap())(
+	'a follow-up reaches Claude Code after the fixed line with its at signs defused, and the prompt file is unchanged',
+	async () => {
+		const plain = await launch(claude(), true);
+		const followed = await launch(claude(), true, FOLLOW_UP);
+
+		expect(followed.args).toEqual(plain.args);
+		expect(followed.stdin).toBe(`${NATIVE_CLAUDE_STDIN}\n\n${FOLLOW_UP.replace('@', '＠')}`);
+	}
+);
+
+test.skipIf(!supportsNestedBubblewrap())(
+	'a follow-up reaches Codex after the whole review prompt, so the turn before it is byte-identical',
+	async () => {
+		const { stdin } = await launch(new CodexAgent(env()), true, FOLLOW_UP);
+
+		expect(stdin).toBe(`${PROMPT}\n\n${FOLLOW_UP}`);
 	}
 );

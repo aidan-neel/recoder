@@ -15,6 +15,7 @@ import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { diversePasses, nativeArm, nativePasses, nativeSkeptic, type NativeModel } from './native-arm.js';
+import { exclusionLog, exclusionTrailer } from './native-exclusion.js';
 import { nativeLensBrief } from './native-lenses.js';
 import { nativeRetries } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
@@ -50,7 +51,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const spark = input.speed === 'spark';
 	const arm = nativeArm(spark);
 	const passes = nativePasses(spark);
-	const skeptic = passes.length > 1 ? nativeSkeptic(passes) : null;
+	const skeptic = passes.length > 1 && !arm.exclusion ? nativeSkeptic(passes) : null;
 
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
@@ -151,15 +152,16 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		{
 			signal,
 			log: (line) => events?.onLog?.(line),
-			async review(index) {
+			async review(index, earlier) {
 				const pass = passes[index];
 
 				await spendCall();
 
 				const outputLimit = compact ? arm.passOutputLimit : execution ? arm.execOutputLimit : undefined;
+				const followUp = index && earlier ? exclusionTrailer(earlier) : undefined;
 
 				const { output, repros } = await pass.review(
-					{ ...call(pass), ...nativeRetries(run), prompt: prompts[index], outputLimit, execution },
+					{ ...call(pass), ...nativeRetries(run), prompt: prompts[index], outputLimit, execution, followUp },
 					(text) => {
 						const raw = extractJsonValue(text);
 						const parsed = parseReviewerOutput(raw);
@@ -184,6 +186,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				);
 
 				const candidates = run.candidates.slice(start);
+
+				if (arm.exclusion) events?.onLog?.(exclusionLog(index, candidates, followUp ? earlier : undefined));
 
 				for (const candidate of candidates) {
 					if (candidate.valid)
@@ -276,6 +280,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		},
 		{
 			reprosPerPass: arm.reprosPerPass,
+			exclusion: arm.exclusion,
 			lensOf: arm.strictVotes ? undefined : (index) => passes[index]?.lens,
 			diverse: diversePasses(passes),
 			skeptic: {

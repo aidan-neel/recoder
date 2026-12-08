@@ -182,6 +182,7 @@ const envSchema = z.object({
 		nativePassSchema.refine((spec) => !spec.lens, 'The native skeptic takes model@effort, with no lens.').optional()
 	),
 	RECODER_NATIVE_SKEPTIC_STRICT_VOTES: switchSchema,
+	RECODER_NATIVE_TWO_PASS_EXCLUDE: switchSchema,
 	RECODER_EVAL_BLIND: z.enum(['0', '1']).optional(),
 	RECODER_GITHUB_CLIENT_ID: oauthClientIdSchema,
 	RECODER_GITLAB_CLIENT_ID: oauthClientIdSchema,

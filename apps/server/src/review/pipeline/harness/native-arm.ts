@@ -29,6 +29,8 @@ export interface NativeArm {
 	deepSkeptic: boolean;
 	/** Only votes of 2 or more presume a claim true, even when its pass's lens owns its category. */
 	strictVotes: boolean;
+	/** One plain pass, then a second that excludes its findings, with no skeptic (`RECODER_NATIVE_TWO_PASS_EXCLUDE`). */
+	exclusion: boolean;
 }
 
 /** How long a deep native call may run: a deep pass reads, runs type checkers and reruns repros past five minutes. */
@@ -55,7 +57,8 @@ export function nativeArm(spark = false): NativeArm {
 		execOutputLimit: deep ? 16_384 : 4096,
 		reprosPerPass: deep ? 6 : 3,
 		deepSkeptic: deep || base,
-		strictVotes: env.RECODER_NATIVE_SKEPTIC_STRICT_VOTES
+		strictVotes: env.RECODER_NATIVE_SKEPTIC_STRICT_VOTES,
+		exclusion: env.RECODER_NATIVE_TWO_PASS_EXCLUDE && !spark
 	};
 }
 
@@ -90,13 +93,34 @@ function specModel({ model, effort, vendorPrompt }: NativePassSpec): NativeModel
 	return { ...nativeModel(configForModel(model, effort)), ...(vendorPrompt && { vendorPrompt }) };
 }
 
+/** The adapters whose native review sends a `followUp` after a cached prompt, which an exclusion pass needs. */
+const FOLLOW_UP_AGENTS = new Set(['claude-code', 'codex']);
+
 /**
- * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else one per
- * `RECODER_NATIVE_LENSES` lens on the review model (every lens by default), else, with `RECODER_NATIVE_LENSES=none`,
- * `RECODER_NATIVE_SAMPLES` identical passes on it. A Spark review runs one plain pass on the review model.
+ * Two plain passes on the review model with the CLI's own system prompt, the raw harness's setup: the second excludes
+ * the first's findings. Throws for a reviewer CLI that cannot send the exclusion after the cached prompt.
+ */
+function exclusionPasses(): NativePass[] {
+	const review: NativePass = { ...nativeModel(configForOrchestrator()), vendorPrompt: true };
+
+	if (!FOLLOW_UP_AGENTS.has(review.agent?.id ?? ''))
+		throw new Error(
+			`RECODER_NATIVE_TWO_PASS_EXCLUDE needs a Claude Code or Codex reviewer, not ${review.agent?.name ?? review.config.model}. Unset it or pick such a reviewer.`
+		);
+
+	return [review, review];
+}
+
+/**
+ * The passes a whole-PR native review runs: two exclusion passes under `RECODER_NATIVE_TWO_PASS_EXCLUDE`, else one per
+ * `RECODER_NATIVE_ENSEMBLE` entry, else one per `RECODER_NATIVE_LENSES` lens on the review model (every lens by
+ * default), else, with `RECODER_NATIVE_LENSES=none`, `RECODER_NATIVE_SAMPLES` identical passes on it. A Spark review
+ * runs one plain pass on the review model.
  */
 export function nativePasses(spark = false): NativePass[] {
 	if (spark) return [nativeModel(configForOrchestrator())];
+
+	if (env.RECODER_NATIVE_TWO_PASS_EXCLUDE) return exclusionPasses();
 
 	if (env.RECODER_NATIVE_ENSEMBLE.length)
 		return env.RECODER_NATIVE_ENSEMBLE.map((spec) => ({ ...specModel(spec), lens: spec.lens }));
