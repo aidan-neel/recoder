@@ -72,10 +72,37 @@ export const HELD_OUT = {
 	controls: 4,
 	labeledBugs: 18,
 	curated: 57,
+	curatedRepos: 21,
 	devPrs: 22,
 	judge: 'GPT-6.1 Terra, high effort',
 	date: 'December 2026'
 } as const;
+
+/** The held-out PRs' case ids in `real-pr-curated`, for `bench run --only`. */
+export const HELD_OUT_CASES = [
+	'case-004',
+	'case-008',
+	'case-013',
+	'case-016',
+	'case-018',
+	'case-020',
+	'case-021',
+	'case-022',
+	'case-024',
+	'case-025',
+	'case-026',
+	'case-037',
+	'case-038',
+	'case-039',
+	'case-040',
+	'case-041',
+	'case-042',
+	'case-043',
+	'case-049',
+	'case-050',
+	'case-054',
+	'case-057'
+] as const;
 
 /** The held-out PRs by language: bug PRs and clean controls, and the repositories they come from. */
 export const LANGUAGES = [

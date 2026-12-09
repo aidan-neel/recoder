@@ -1,6 +1,7 @@
 import { ScrollArea } from '@recoder/ui';
 import type { CSSProperties } from 'react';
 
+import { HELD_OUT, SOL_PARTIAL } from '~/lib/benchmarks/data';
 import { bugsPerPr, formatBugs, formatChange, formatFalse, lifts, type Lift } from '~/lib/benchmarks/metrics';
 
 import { Figure } from './figure';
@@ -35,7 +36,7 @@ function Dumbbell({ lift }: { lift: Lift }) {
 function LiftRow({ lift }: { lift: Lift }) {
 	const raw = bugsPerPr(lift.raw);
 	const recoder = bugsPerPr(lift.recoder);
-	const partial = lift.scored < 22;
+	const partial = lift.scored < HELD_OUT.prs;
 
 	return (
 		<tr data-partial={partial || undefined}>
@@ -63,7 +64,7 @@ export function LiftFigure() {
 	return (
 		<Figure
 			number={3}
-			caption="Ring: the raw harness. Dot: Recoder. The last row compares GPT-6.2 Sol's partial Recoder run with the raw harness on the same 7 PRs, not all 22."
+			caption={`Ring: the raw harness. Dot: Recoder. The last row compares GPT-6.2 Sol's partial Recoder run with the raw harness on the same ${SOL_PARTIAL.arm.scored} PRs, not all ${HELD_OUT.prs}.`}
 		>
 			<ScrollArea orientation="horizontal" className="bench-table-scroll">
 				<table className="bench-table bench-lift">

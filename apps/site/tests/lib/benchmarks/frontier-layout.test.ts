@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { axesFor, frameOf, placeLabels, priceX, type LabelBox } from '~/lib/benchmarks/frontier-layout';
+import { axesFor, frameOf, placeLabels, priceX, tipPosition, type LabelBox } from '~/lib/benchmarks/frontier-layout';
 
 const frame = frameOf(600, 400);
 
@@ -37,4 +37,21 @@ test('a point at the top of the plot gets its label underneath', () => {
 	const [label] = placeLabels([{ id: 'top', x: 300, y: frame.top - 10, width: 80, height: 20 }], frame);
 
 	expect(label.y).toBeGreaterThan(frame.top - 10);
+});
+
+test('the tooltip stays inside the chart for a point near every edge', () => {
+	const chart = { width: 340, height: 340 };
+
+	for (const point of [
+		{ x: 4, y: 4 },
+		{ x: 336, y: 336 },
+		{ x: 170, y: 330 },
+		{ x: 330, y: 10 }
+	]) {
+		const tip = tipPosition(point, chart, 168);
+
+		expect(tip.left).toBeGreaterThanOrEqual(0);
+		expect(tip.top).toBeGreaterThanOrEqual(0);
+		expect(tip.top + 168).toBeLessThanOrEqual(chart.height);
+	}
 });

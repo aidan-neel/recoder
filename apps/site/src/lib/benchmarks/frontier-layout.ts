@@ -100,6 +100,8 @@ export function placeLabels(anchors: readonly LabelBox[], frame: Frame): LabelBo
 			if (overlaps(box, other)) box.y = other.y + (other.height + box.height) / 2 + LABEL_GAP;
 		}
 
+		box.y = Math.min(box.y, frame.bottom - box.height / 2);
+
 		placed.push(box);
 	}
 
@@ -109,4 +111,41 @@ export function placeLabels(anchors: readonly LabelBox[], frame: Frame): LabelBo
 /** A label's width for its text, from the label face's average glyph width, so it can be placed before it is drawn. */
 export function labelWidth(text: string): number {
 	return Math.ceil(text.length * 6.4) + 14;
+}
+
+/** The tooltip's width in px, fixed in `benchmarks.css` so it can be placed before it is drawn. */
+const TIP_WIDTH = 304;
+
+/** The tip's height with its usual rows, and with the two a partial run adds. */
+export const TIP_HEIGHT = 168;
+
+export const TIP_TALL = 210;
+
+const TIP_GAP = 16;
+
+/**
+ * Where the tip's top-left corner goes for a point, inside the chart: beside
+ * the point on whichever side has room, or over or under it when neither
+ * side does, as on a phone.
+ */
+export function tipPosition(
+	point: { x: number; y: number },
+	chart: { width: number; height: number },
+	tipHeight: number
+): { left: number; top: number } {
+	const maxLeft = Math.max(0, chart.width - TIP_WIDTH);
+	const maxTop = Math.max(0, chart.height - tipHeight);
+
+	if (point.x + TIP_GAP + TIP_WIDTH <= chart.width)
+		return { left: point.x + TIP_GAP, top: clamp(point.y - tipHeight / 2, 0, maxTop) };
+
+	if (point.x - TIP_GAP - TIP_WIDTH >= 0)
+		return { left: point.x - TIP_GAP - TIP_WIDTH, top: clamp(point.y - tipHeight / 2, 0, maxTop) };
+
+	const below = point.y + TIP_GAP + tipHeight <= chart.height;
+
+	return {
+		left: clamp(point.x - TIP_WIDTH / 2, 0, maxLeft),
+		top: below ? point.y + TIP_GAP : clamp(point.y - TIP_GAP - tipHeight, 0, maxTop)
+	};
 }

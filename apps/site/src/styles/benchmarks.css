@@ -145,6 +145,14 @@
 }
 .bench-frontier [data-ui='chart-tooltip'] {
 	top: 0;
+	width: 304px;
+	max-width: none;
+}
+.bench-frontier [data-ui='chart-tip'] [data-part='total'] {
+	white-space: nowrap;
+}
+.bench-frontier-placeholder {
+	height: 420px;
 }
 .bench-frontier [data-part='grid'] {
 	stroke: var(--line-card);
@@ -438,6 +446,11 @@
 	.bench-section {
 		grid-template-columns: minmax(0, 1fr);
 		gap: 20px;
+	}
+}
+@media (max-width: 591px) {
+	.bench-frontier-placeholder {
+		height: 340px;
 	}
 }
 @media (max-width: 640px) {

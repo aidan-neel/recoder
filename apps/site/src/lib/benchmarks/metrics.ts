@@ -34,7 +34,7 @@ function falseShare(arm: Scored): number {
 	return arm.published === 0 ? 0 : arm.falseFindings / arm.published;
 }
 
-function modelById(id: ModelId): Model {
+export function modelById(id: ModelId): Model {
 	const model = MODELS.find((entry) => entry.id === id);
 
 	if (!model) throw new Error(`No model "${id}" in MODELS; add it to lib/benchmarks/data.ts.`);
@@ -59,6 +59,15 @@ export function resultsAt(effort: Effort, partials: readonly PartialRun[] = [SOL
 	const cut = partials.filter((run) => run.arm.effort === effort).map((run) => toResult(run.arm, true));
 
 	return [...full, ...cut];
+}
+
+/** The full arm for one model, harness and effort. */
+export function resultFor(model: ModelId, harness: Harness, effort: Effort): Result {
+	const result = resultsAt(effort, []).find((entry) => entry.model === model && entry.harness === harness);
+
+	if (!result) throw new Error(`No ${harness} ${model} arm at ${effort} in ARMS; add it to lib/benchmarks/data.ts.`);
+
+	return result;
 }
 
 /** One model's raw harness against Recoder on the same PRs. */

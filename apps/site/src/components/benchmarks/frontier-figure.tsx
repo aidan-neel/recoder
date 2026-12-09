@@ -3,7 +3,7 @@
 import { Button, SegmentedControl } from '@recoder/ui';
 import { useState } from 'react';
 
-import { MODELS, type Effort, type ModelId } from '~/lib/benchmarks/data';
+import { HELD_OUT, MODELS, type Effort, type ModelId } from '~/lib/benchmarks/data';
 import { resultsAt, showsHarness, type HarnessFilter } from '~/lib/benchmarks/metrics';
 
 import { EffortControl } from './effort-control';
@@ -65,7 +65,7 @@ export function FrontierFigure() {
 	return (
 		<Figure
 			number={1}
-			caption="Each line joins a model's raw harness (ring) to Recoder (dot) on the same 22 held-out PRs at one reasoning effort. Price is the reviewer's list-price token cost per PR. Hover a point for its figures; click a model to hide it."
+			caption={`Each line joins a model's raw harness (ring) to Recoder (dot) on the same ${HELD_OUT.prs} held-out PRs at one reasoning effort. Price is the reviewer's list-price token cost per PR. Hover a point for its figures; click a model to hide it.`}
 		>
 			<div className="bench-controls">
 				<EffortControl value={effort} onValueChange={setEffort} />

@@ -3,7 +3,7 @@
 import { ChartTip, useWidth, type ChartTipRow } from '@recoder/ui';
 import { useState } from 'react';
 
-import { HARNESS_NAME, SOL_PARTIAL, type ModelId } from '~/lib/benchmarks/data';
+import { HARNESS_NAME, HELD_OUT, SOL_PARTIAL, type ModelId } from '~/lib/benchmarks/data';
 import {
 	axesFor,
 	bugsY,
@@ -11,6 +11,9 @@ import {
 	labelWidth,
 	placeLabels,
 	priceX,
+	TIP_HEIGHT,
+	TIP_TALL,
+	tipPosition,
 	type Axes,
 	type Frame
 } from '~/lib/benchmarks/frontier-layout';
@@ -39,7 +42,7 @@ function tipRows(result: Result): ChartTipRow[] {
 	if (!result.partial) return rows;
 
 	return [
-		{ id: 'scored', label: 'PRs scored', value: `${result.scored} of 22` },
+		{ id: 'scored', label: 'PRs scored', value: `${result.scored} of ${HELD_OUT.prs}` },
 		{ id: 'same', label: 'Raw on the same PRs', value: formatBugs(bugsPerPr(SOL_PARTIAL.rawSamePrs)) },
 		...rows
 	];
@@ -146,6 +149,7 @@ export function FrontierPlot({ results, scale, highlight, onHighlight }: Frontie
 	);
 
 	const shown = points.find((point) => point.result.key === active) ?? null;
+	const tip = shown ? tipPosition(shown, { width, height }, shown.result.partial ? TIP_TALL : TIP_HEIGHT) : null;
 	const dim = (model: ModelId) => (highlight !== null && highlight !== model) || undefined;
 
 	/** Brings a point's model forward and opens its tip, or clears both. */
@@ -220,15 +224,10 @@ export function FrontierPlot({ results, scale, highlight, onHighlight }: Frontie
 					})}
 				</svg>
 			) : (
-				<div style={{ height }} />
+				<div className="bench-frontier-placeholder" />
 			)}
-			{shown ? (
-				<div
-					data-ui="chart-tooltip"
-					style={{
-						transform: `translate(${shown.x}px, ${shown.y}px) translate(${shown.x > width * 0.55 ? 'calc(-100% - 16px)' : '16px'}, -50%)`
-					}}
-				>
+			{shown && tip ? (
+				<div data-ui="chart-tooltip" style={{ transform: `translate(${tip.left}px, ${tip.top}px)` }}>
 					<ChartTip
 						heading={armLabel(shown.result)}
 						value={`${formatBugs(shown.result.bugsPerPr)} / PR`}
@@ -236,11 +235,11 @@ export function FrontierPlot({ results, scale, highlight, onHighlight }: Frontie
 					/>
 				</div>
 			) : null}
-			{shown ? (
-				<span className="sr-only" aria-live="polite">
-					{`${shown.result.modelInfo.name}, ${HARNESS_NAME[shown.result.harness]}: ${formatBugs(shown.result.bugsPerPr)} bugs per PR`}
-				</span>
-			) : null}
+			<span className="sr-only" aria-live="polite">
+				{shown
+					? `${shown.result.modelInfo.name}, ${HARNESS_NAME[shown.result.harness]}: ${formatBugs(shown.result.bugsPerPr)} bugs per PR`
+					: ''}
+			</span>
 		</div>
 	);
 }

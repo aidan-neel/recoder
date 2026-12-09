@@ -3,7 +3,7 @@
 import { Button, Icon, Meter, Pill, ScrollArea } from '@recoder/ui';
 import { useState } from 'react';
 
-import { HARNESS_NAME, type Effort } from '~/lib/benchmarks/data';
+import { HARNESS_NAME, HELD_OUT, type Effort } from '~/lib/benchmarks/data';
 import {
 	formatBugs,
 	formatFalse,
@@ -50,7 +50,7 @@ function ResultRow({ result }: { result: Result }) {
 		<tr data-harness={result.harness} data-partial={result.partial || undefined}>
 			<ModelCell model={result.modelInfo}>
 				{HARNESS_NAME[result.harness]}
-				{result.partial ? <Pill>{`${result.scored} of 22 PRs`}</Pill> : null}
+				{result.partial ? <Pill>{`${result.scored} of ${HELD_OUT.prs} PRs`}</Pill> : null}
 			</ModelCell>
 			<td className="bench-cell-bar">
 				<Meter
@@ -118,7 +118,7 @@ export function ResultsTable() {
 										>
 											{column.label}
 											<Icon
-												name={active && sort.direction === 'asc' ? 'arrow_upward' : 'arrow_downward'}
+												name={(active ? sort.direction : column.first) === 'asc' ? 'arrow_upward' : 'arrow_downward'}
 												className="bench-sort-arrow"
 											/>
 										</Button>
