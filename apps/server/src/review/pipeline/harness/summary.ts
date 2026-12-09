@@ -25,7 +25,7 @@ import type { AdaptiveReviewResult } from './types.js';
 import { hideUnproven } from './verification.js';
 
 /**
- * Candidates a verifier refuted or a same-model skeptic dropped, each carrying its drop reason as its verification, so
+ * Candidates a verifier refuted or a skeptic dropped, each carrying its drop reason as its verification, so
  * an eval can tell a wrong drop from a finding nobody raised. Only a verifier's drop is `refuted`, which history reads
  * as evidence an earlier finding is fixed; a skeptic ran nothing, so its drop keeps the outcome it had.
  */

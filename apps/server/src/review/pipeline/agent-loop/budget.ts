@@ -45,8 +45,13 @@ export class ModelBudget {
 	}
 }
 
+/** Whether work that spends no model call, such as a repro rerun, still leaves time to consolidate before `deadlineAt`. */
+export function hasReviewTime(deadlineAt: number): boolean {
+	return reviewNow() + REVIEW_POLICY.reserveMsForConsolidation < deadlineAt;
+}
+
 export function canLaunchInvestigation(deadlineAt: number, budget: ModelBudget): boolean {
-	return budget.canSpend(1) && reviewNow() + REVIEW_POLICY.reserveMsForConsolidation < deadlineAt;
+	return budget.canSpend(1) && hasReviewTime(deadlineAt);
 }
 
 export function throwIfAborted(signal: AbortSignal): void {

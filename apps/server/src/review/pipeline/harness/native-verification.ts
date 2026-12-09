@@ -3,6 +3,7 @@ import type { FindingVerification } from '@recoder/shared';
 import { redacted } from '../../../util/redact.js';
 import type { ProcessOutput } from '../../../util/process.js';
 import type { CandidateFinding } from '../consolidate.js';
+import { addedLine, type ReviewInventory } from '../inventory.js';
 import { SETUP_FAILURE } from './run-outcome.js';
 
 const repro = z.object({
@@ -27,16 +28,31 @@ export function nativeRepros(raw: unknown) {
 }
 
 /**
+ * Whether a base that fails like the head cannot clear `candidate`: it sits on a line the diff added, or `votes` of 2
+ * or more passes raised it. A repro that fails on both trees then shows only that the command cannot isolate the
+ * change, as when the base run reaches the same assertion through code the change still relies on.
+ */
+export function anchoredInChange(candidate: CandidateFinding, votes: number, inventory: ReviewInventory): boolean {
+	const { file, line, endLine, side } = candidate;
+
+	if (votes >= 2) return true;
+
+	return (side ?? 'new') === 'new' && !!line && addedLine(inventory, file, line, endLine ?? line);
+}
+
+/**
  * Reruns a native reviewer's own repro on clean head and base copies. A head
- * that passes, or a base that fails with the same stated diagnostic, refutes
- * the bug. A head that fails some other way, or a base that fails for another
- * reason such as a symbol only the head defines, settles nothing, so the bug
- * stays inconclusive rather than being dropped.
+ * that passes refutes the bug, and so does a base that fails with the same
+ * stated diagnostic, unless the claim is `anchored` in the change. A head that
+ * fails some other way, or a base that fails for another reason such as a
+ * symbol only the head defines, settles nothing, so the bug stays inconclusive
+ * rather than being dropped.
  */
 export async function verifyNativeRepro(
 	check: NativeRepro,
 	run: (revision: 'head' | 'base', command: string) => Promise<ProcessOutput>,
-	record: (command: string, content: string, exitCode: number) => string
+	record: (command: string, content: string, exitCode: number) => string,
+	anchored = false
 ): Promise<FindingVerification> {
 	const settled = (outcome: 'not-run' | 'inconclusive' | 'refuted', reason: string): FindingVerification => ({
 		status: 'unverified',
@@ -61,8 +77,14 @@ export async function verifyNativeRepro(
 	const base = await run('base', check.command);
 	const sameOnBase = (base.stdout + base.stderr).includes(check.failureOutput);
 
-	if (base.code !== 0 && sameOnBase)
+	if (base.code !== 0 && sameOnBase && !anchored)
 		return settled('refuted', 'The clean base failed with the same stated assertion, so the bug predates the change.');
+
+	if (base.code !== 0 && sameOnBase)
+		return settled(
+			'inconclusive',
+			'The clean base failed with the same stated assertion, but the claim sits on added lines or has several votes.'
+		);
 
 	if (base.code !== 0 || sameOnBase)
 		return settled(

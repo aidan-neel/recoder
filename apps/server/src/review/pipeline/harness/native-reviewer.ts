@@ -7,7 +7,7 @@ import { reviewNow } from '../../session/review-control.js';
 import type { ReviewRun } from './context.js';
 
 /** One native review call on a model, parsed by `parse`. */
-type NativeReview = <T>(call: NativeReviewCall, parse: (text: string) => T) => Promise<T>;
+export type NativeReview = <T>(call: NativeReviewCall, parse: (text: string) => T) => Promise<T>;
 
 /**
  * The agent that reviews natively on `config`, and its review call; no call when the agent cannot review natively.

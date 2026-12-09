@@ -1,4 +1,6 @@
+import { REASONING_EFFORTS } from '@recoder/shared';
 import { z } from 'zod';
+import { NATIVE_LENS_IDS } from './review/pipeline/harness/native-lenses';
 import { decodeSecretKey } from './secrets/key-format';
 
 /**
@@ -71,6 +73,56 @@ const tlsModeSchema = z.preprocess((value) => (value === 'off' ? 'off' : undefin
 /** The address Caddy's admin API answers at, from the server's point of view on the Compose network. */
 const caddyAdminSchema = z.preprocess((value) => (value === '' ? undefined : value), z.url().optional());
 
+/** A switch for one native review lever: `1` turns it on, unset, blank or `0` leaves it off. */
+const switchSchema = z
+	.preprocess((value) => (value === '' ? undefined : value), z.enum(['0', '1']).optional())
+	.transform((value) => value === '1');
+
+/** A native review lever on by default: only `0` turns it off. */
+const defaultOnSwitchSchema = z
+	.preprocess((value) => (value === '' ? undefined : value), z.enum(['0', '1']).optional())
+	.transform((value) => value !== '0');
+
+function splitList(value: string) {
+	return value
+		.split(',')
+		.map((entry) => entry.trim())
+		.filter(Boolean);
+}
+
+/** A comma-separated list; unset or blank is empty. */
+function commaList<T extends z.ZodType>(item: T, max: number) {
+	return z.preprocess((value) => (typeof value === 'string' ? splitList(value) : []), z.array(item).max(max));
+}
+
+/**
+ * One native pass as `model@effort#lens+vendor`: the effort is optional, `#all` or no lens gives no lens brief, and
+ * `+vendor` keeps the CLI's own system prompt for this pass whatever `RECODER_NATIVE_VENDOR_PROMPT` says.
+ */
+export const nativePassSchema = z.preprocess(
+	(spec) => {
+		if (typeof spec !== 'string') return spec;
+
+		const match = /^([^@#]+?)(?:@([^@#+]*))?(?:#([^#+]*))?(\+vendor)?$/.exec(spec);
+		const lens = match?.[3];
+
+		return {
+			model: match?.[1] ?? '',
+			effort: match?.[2],
+			lens: lens === 'all' ? undefined : lens,
+			...(match?.[4] && { vendorPrompt: true })
+		};
+	},
+	z.object({
+		model: z.string().min(1, 'A native pass names a model, as model@effort#lens.'),
+		effort: z.enum(REASONING_EFFORTS).optional(),
+		lens: z.enum(NATIVE_LENS_IDS).optional(),
+		vendorPrompt: z.literal(true).optional()
+	})
+);
+
+export type NativePassSpec = z.infer<typeof nativePassSchema>;
+
 const envSchema = z.object({
 	PORT: z.coerce.number().int().positive().default(3001),
 	HOST: z.string().default('0.0.0.0'),
@@ -97,7 +149,32 @@ const envSchema = z.object({
 	RECODER_REVIEWER_TOOLS: reviewerToolsSchema,
 	RECODER_REVIEWER_MODE: reviewerModeSchema,
 	RECODER_NATIVE_REVIEW_VARIANT: z.enum(['compact', 'full', 'scoped', 'scoped-specialist']).default('compact'),
-	RECODER_NATIVE_SAMPLES: z.coerce.number().int().min(1).max(3).default(1),
+	RECODER_NATIVE_SAMPLES: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		z.coerce.number().int().min(1).max(6).optional()
+	),
+	RECODER_NATIVE_VENDOR_PROMPT: switchSchema,
+	RECODER_NATIVE_DEEP: defaultOnSwitchSchema,
+	RECODER_NATIVE_BASE: defaultOnSwitchSchema,
+	RECODER_NATIVE_CMD_TIMEOUT_SEC: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		z.coerce.number().int().min(5).max(180).optional()
+	),
+	RECODER_NATIVE_PASS_TIMEOUT_SEC: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		z.coerce.number().int().min(60).max(900).optional()
+	),
+	RECODER_NATIVE_LENSES: commaList(z.enum(NATIVE_LENS_IDS), NATIVE_LENS_IDS.length),
+	RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		z.string().optional()
+	),
+	RECODER_NATIVE_ENSEMBLE: commaList(nativePassSchema, 6),
+	RECODER_NATIVE_SKEPTIC_MODEL: z.preprocess(
+		(value) => (value === '' ? undefined : value),
+		nativePassSchema.refine((spec) => !spec.lens, 'The native skeptic takes model@effort, with no lens.').optional()
+	),
+	RECODER_NATIVE_SKEPTIC_STRICT_VOTES: switchSchema,
 	RECODER_EVAL_BLIND: z.enum(['0', '1']).optional(),
 	RECODER_GITHUB_CLIENT_ID: oauthClientIdSchema,
 	RECODER_GITLAB_CLIENT_ID: oauthClientIdSchema,

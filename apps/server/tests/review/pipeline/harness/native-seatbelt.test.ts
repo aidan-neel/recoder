@@ -25,6 +25,16 @@ test('commands written against /head, /diff and /notes reach the review folder a
 	);
 });
 
+test('a literal /base or /git in a command stays as written when the review mounts no base', () => {
+	const command = `curl /base/health && ls /git /head`;
+
+	expect(toHostPaths(command, layout, false)).toBe(`curl /base/health && ls /git ${layout.root}/head`);
+
+	expect(toHostPaths(command, layout)).toBe(
+		`curl ${layout.root}/base/health && ls ${layout.root}/git ${layout.root}/head`
+	);
+});
+
 test('command output names the review folder by the paths the prompts use', () => {
 	expect(toSandboxPaths(`${layout.head}/src/a.ts:3: x\n${layout.notes}/work\n${layout.diff}`, layout)).toBe(
 		'/head/src/a.ts:3: x\n/notes/work\n/diff'

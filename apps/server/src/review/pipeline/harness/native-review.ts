@@ -1,7 +1,6 @@
 import { env } from '../../../env.js';
 import { readBlob } from '../../../evidence/git.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
-import { configForOrchestrator } from '../../../models/models.js';
 import { withProductRegistry } from '../../../sandbox/product-registry.js';
 import { registrySocket } from '../../../sandbox/registry-session.js';
 import { reviewPausePoint } from '../../session/review-control.js';
@@ -10,16 +9,19 @@ import { passConfirmations } from '../question-ledger.js';
 import { publishHeldBack } from '../consolidate.js';
 import { parseReviewerOutput, salvageReviewerOutput } from '../reviewer.js';
 import type { ReviewUnit } from '../units.js';
-import { canLaunchInvestigation } from '../agent-loop/budget.js';
+import { canLaunchInvestigation, hasReviewTime } from '../agent-loop/budget.js';
 import { assignCoverage, recordFor, updateAssignment } from './assignments.js';
 import { consolidate } from './consolidation.js';
 import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
-import { nativeRetries, nativeReviewer } from './native-reviewer.js';
+import { diversePasses, nativeArm, nativePasses, nativeSkeptic, type NativeModel } from './native-arm.js';
+import { exclusionLog, exclusionTrailer } from './native-exclusion.js';
+import { nativeLensBrief } from './native-lenses.js';
+import { nativeRetries } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { runEnsemble } from './native-samples.js';
-import { applyNativeRepro, nativeRepros, verifyNativeRepro } from './native-verification.js';
+import { anchoredInChange, applyNativeRepro, nativeRepros, verifyNativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
 import { understandChanges } from './understand.js';
@@ -44,18 +46,12 @@ export async function runNativeReview(run: ReviewRun) {
 
 async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolean) {
 	const { input, events } = run;
-	const config = configForOrchestrator();
 	const revision = input.revision;
 	const signal = run.controller.signal;
-	const { agent, review } = nativeReviewer(config);
-
-	if (!review) {
-		const reason = agent
-			? `Native review is not supported by ${agent.name}.`
-			: 'Native review requires a supported reviewer CLI model.';
-
-		throw new Error(`${reason} ${NATIVE_REVIEW_FALLBACK}`);
-	}
+	const arm = nativeArm();
+	const passes = nativePasses();
+	const exclusion = passes.some((pass) => pass.excludesEarlier);
+	const skeptic = passes.length > 1 && !exclusion ? nativeSkeptic(passes) : null;
 
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
@@ -76,9 +72,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	if (!patch.files.length) return completeReview(run, consolidate(run));
 
 	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
-	const count = env.RECODER_NATIVE_SAMPLES;
+	const count = passes.length;
 
-	const units: ReviewUnit[] = Array.from({ length: count }, (_, index) => ({
+	const units: ReviewUnit[] = passes.map((_, index) => ({
 		id: index ? `native-${index + 1}` : 'native',
 		title: index ? `Native review pass ${index + 1}` : 'Native review',
 		reason: 'The reviewer CLI examines the changed hunks and checks its findings.',
@@ -89,11 +85,11 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	run.candidates = [];
 	run.units = units;
 
-	run.assignments = units.map((unit) => ({
+	run.assignments = units.map((unit, index) => ({
 		...unit,
 		role: 'reviewer',
 		status: 'running',
-		model: config.model,
+		model: passes[index].config.model,
 		startedAt: new Date().toISOString()
 	}));
 
@@ -102,21 +98,37 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	publishCoverage(run);
 	events?.onStage?.('reviewing');
 
-	const call = {
+	const call = ({ config, vendorPrompt }: NativeModel) => ({
 		model: config.model,
 		reasoningEffort: config.reasoningEffort,
 		checkout: revision.checkoutPath,
 		headSha: revision.headSha,
+		baseSha: arm.base ? revision.mergeBaseSha : undefined,
+		commandTimeoutSec: arm.commandTimeoutSec,
+		vendorPrompt: vendorPrompt ?? arm.vendorPrompt,
+		timeoutSec: arm.passTimeoutSec,
 		diff: patch.diff,
 		signal,
 		onLog: (line: string) => events?.onLog?.(line)
-	};
+	});
 
-	const prompt = nativePrompt(run, patch, lenses, {
-		compact,
-		execution,
-		readTools: agent?.id === 'opencode',
-		contextWindow: config.contextWindow
+	const toolchain = execution && !!process.env.RECODER_NATIVE_TOOLCHAIN_DIR;
+
+	const prompts = passes.map((pass) => {
+		const readTools = pass.agent?.id === 'opencode';
+		const base = arm.base && !readTools;
+
+		return nativePrompt(run, patch, lenses, {
+			compact,
+			execution,
+			readTools,
+			contextWindow: pass.config.contextWindow,
+			lens: pass.lens && nativeLensBrief(pass.lens, { base, typecheck: base && toolchain }),
+			deep: arm.deep,
+			base: arm.base,
+			toolchain,
+			commandTimeoutSec: arm.commandTimeoutSec
+		});
 	});
 
 	let verifying = false;
@@ -126,114 +138,158 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		verifying = true;
 	};
 
-	const failPass = (unit: ReviewUnit) => {
-		if (signal.aborted) return;
-		updateAssignment(run.assignments, unit.id, { status: 'error', completedAt: new Date().toISOString() });
-		events?.onAssignment?.(recordFor(run.assignments, unit.id));
-	};
-
 	const spendCall = async () => {
 		await reviewPausePoint(signal);
 		run.budget.spend();
 		publishBudget(run);
 	};
 
-	await runEnsemble(count, run.inventory, {
-		signal,
-		log: (line) => events?.onLog?.(line),
-		async review(index) {
-			await spendCall();
+	const checkLimits = { commandTimeoutSec: arm.commandTimeoutSec, outputLimit: arm.execOutputLimit };
 
-			const { output, repros } = await review(
-				{ ...call, ...nativeRetries(run), prompt, outputLimit: compact ? 16_384 : undefined, execution },
-				(text) => {
-					const raw = extractJsonValue(text);
-					const parsed = parseReviewerOutput(raw);
-					const output = parsed ?? salvageReviewerOutput(raw);
+	await runEnsemble(
+		count,
+		run.inventory,
+		{
+			signal,
+			log: (line) => events?.onLog?.(line),
+			async review(index, earlier) {
+				const pass = passes[index];
 
-					if (!output) throw new Error(`${agent?.name ?? config.model} did not return a valid native review result.`);
+				await spendCall();
 
-					return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
+				const outputLimit = compact ? arm.passOutputLimit : execution ? arm.execOutputLimit : undefined;
+				const followUp = pass.excludesEarlier && earlier ? exclusionTrailer(earlier) : undefined;
+
+				const { output, repros } = await pass.review(
+					{ ...call(pass), ...nativeRetries(run), prompt: prompts[index], outputLimit, execution, followUp },
+					(text) => {
+						const raw = extractJsonValue(text);
+						const parsed = parseReviewerOutput(raw);
+						const output = parsed ?? salvageReviewerOutput(raw);
+
+						if (!output)
+							throw new Error(`${pass.agent?.name ?? pass.config.model} did not return a valid native review result.`);
+
+						return { output, repros: execution && parsed ? nativeRepros(raw) : [] };
+					}
+				);
+
+				const start = run.candidates.length;
+
+				applyUnitResult(
+					units[index],
+					run.assignments,
+					{ ...poolContext(run), subagentRequests: 0, onFinished: undefined },
+					pass.config.model,
+					output,
+					[]
+				);
+
+				const candidates = run.candidates.slice(start);
+
+				if (exclusion) events?.onLog?.(exclusionLog(index, candidates, followUp ? earlier : undefined));
+
+				for (const candidate of candidates) {
+					if (candidate.valid)
+						candidate.verification = {
+							status: 'unverified',
+							outcome: 'not-run',
+							reason: 'Not verified: the native reviewer self-checked it without an independent verifier.'
+						};
 				}
-			).catch((error: unknown) => {
-				failPass(units[index]);
-				throw error;
-			});
 
-			const start = run.candidates.length;
+				return { candidates, repros };
+			},
+			failed(index) {
+				if (signal.aborted) return;
 
-			applyUnitResult(
-				units[index],
-				run.assignments,
-				{ ...poolContext(run), subagentRequests: 0, onFinished: undefined },
-				config.model,
-				output,
-				[]
-			);
+				const { id } = units[index];
 
-			const candidates = run.candidates.slice(start);
-
-			for (const candidate of candidates) {
-				if (candidate.valid)
+				updateAssignment(run.assignments, id, { status: 'error', completedAt: new Date().toISOString() });
+				events?.onAssignment?.(recordFor(run.assignments, id));
+			},
+			canRunPass: () => canLaunchInvestigation(run.deadlineAt, run.budget),
+			async repro(candidate, repro, votes) {
+				if (!hasReviewTime(run.deadlineAt)) {
 					candidate.verification = {
 						status: 'unverified',
 						outcome: 'not-run',
-						reason: 'Not verified: the native reviewer self-checked it without an independent verifier.'
+						reason: 'Not run: the review ran out of time before rerunning this repro.'
 					};
-			}
 
-			return { candidates, repros };
-		},
-		async repro(candidate, repro) {
-			enterVerify();
-			await reviewPausePoint(signal);
+					return;
+				}
 
-			try {
-				events?.onLog?.(`Checking functional repro for ${candidate.candidateId}`);
+				enterVerify();
+				await reviewPausePoint(signal);
 
-				const verification = await verifyNativeRepro(
-					repro,
-					(tree, command) =>
-						runNativeCheck(
-							revision.checkoutPath,
-							tree === 'head' ? revision.headSha : revision.mergeBaseSha,
-							command,
-							signal
-						),
-					(command, content, code) => run.evidence.recordRun(command, content, code)
+				try {
+					events?.onLog?.(`Checking functional repro for ${candidate.candidateId}`);
+
+					const verification = await verifyNativeRepro(
+						repro,
+						(tree, command) =>
+							runNativeCheck(
+								revision.checkoutPath,
+								tree === 'head' ? revision.headSha : revision.mergeBaseSha,
+								command,
+								signal,
+								checkLimits
+							),
+						(command, content, code) => run.evidence.recordRun(command, content, code),
+						anchoredInChange(candidate, votes, run.inventory)
+					);
+
+					applyNativeRepro(candidate, verification);
+
+					events?.onLog?.(`Functional repro: ${verification.reason}`);
+					publishHeldBack(candidate, run.ledger);
+				} catch {
+					signal.throwIfAborted();
+
+					candidate.verification = {
+						status: 'unverified',
+						outcome: 'not-run',
+						reason: 'The native verification sandbox could not rerun the check.'
+					};
+				}
+			},
+			async skeptic(skepticPrompt, decode) {
+				if (!skeptic) throw new Error('A single-pass native review has no skeptic.');
+				if (!canLaunchInvestigation(run.deadlineAt, run.budget))
+					throw new Error('Native review has no time or model calls left for the skeptic.');
+				enterVerify();
+				await spendCall();
+
+				return skeptic.review(
+					{
+						...call(skeptic),
+						...nativeRetries(run),
+						prompt: skepticPrompt,
+						stage: 'verifier',
+						...(arm.deepSkeptic ? { outputLimit: 32_768, execution } : { outputLimit: 8_192 })
+					},
+					decode
 				);
+			},
+			async readHead(file) {
+				const blob = await readBlob(revision.checkoutPath, revision.headSha, file, signal);
 
-				applyNativeRepro(candidate, verification);
-
-				events?.onLog?.(`Functional repro: ${verification.reason}`);
-				publishHeldBack(candidate, run.ledger);
-			} catch {
-				signal.throwIfAborted();
-
-				candidate.verification = {
-					status: 'unverified',
-					outcome: 'not-run',
-					reason: 'The native verification sandbox could not rerun the check.'
-				};
+				return blob.ok ? blob.text : null;
 			}
 		},
-		async skeptic(skepticPrompt, decode) {
-			if (!canLaunchInvestigation(run.deadlineAt, run.budget))
-				throw new Error('Native review has no time or model calls left for the skeptic.');
-			enterVerify();
-			await spendCall();
-
-			return review(
-				{ ...call, ...nativeRetries(run), prompt: skepticPrompt, outputLimit: 8_192, stage: 'verifier' },
-				decode
-			);
-		},
-		async readHead(file) {
-			const blob = await readBlob(revision.checkoutPath, revision.headSha, file, signal);
-
-			return blob.ok ? blob.text : null;
+		{
+			reprosPerPass: arm.reprosPerPass,
+			exclusion,
+			lensOf: arm.strictVotes ? undefined : (index) => passes[index]?.lens,
+			diverse: diversePasses(passes),
+			skeptic: {
+				tools: arm.deepSkeptic && execution,
+				base: arm.base,
+				lenses: !arm.strictVotes && passes.some((pass) => pass.lens)
+			}
 		}
-	});
+	);
 
 	passConfirmations(run.questions, run.candidates);
 	publishCoverage(run);

@@ -24,6 +24,8 @@ export function seatbeltLayout(
 	return {
 		root,
 		head: join(root, 'head'),
+		base: join(root, 'base'),
+		git: join(root, 'git'),
 		diff: join(root, 'diff'),
 		notes: join(root, 'notes'),
 		work: join(root, 'notes', 'work'),
@@ -68,7 +70,7 @@ const subpaths = (dirs: string[]) => dirs.map((dir) => `(subpath ${sbpl(dir)})`)
 
 /**
  * The profile of one reviewer command: no network at all, reads limited to the system, toolchains, the head, the
- * diff and the notes, and writes limited to the notes and a scratch folder. It denies by default, so services such as
+ * base tree and repository when mounted, the diff and the notes, and writes limited to the notes and a scratch folder. It denies by default, so services such as
  * Launch Services, which could open a URL outside the sandbox, stay unreachable.
  */
 export function seatbeltCommandProfile(layout: SeatbeltLayout): string {
@@ -86,7 +88,7 @@ export function seatbeltCommandProfile(layout: SeatbeltLayout): string {
 		`(allow file-read* (literal "/") ${subpaths(SYSTEM_READ)} ${DEVICES})`,
 		`(deny file-read* ${subpaths(PACKAGE_PREFIXES)})`,
 		`(allow file-read* ${subpaths(PACKAGE_PREFIXES.flatMap((prefix) => PACKAGE_FOLDERS.map((folder) => join(prefix, folder))))})`,
-		`(allow file-read* ${subpaths([...layout.toolchains, layout.head, layout.notes, layout.tmp])} (literal ${sbpl(layout.diff)}))`,
+		`(allow file-read* ${subpaths([...layout.toolchains, layout.head, layout.base, layout.git, layout.notes, layout.tmp])} (literal ${sbpl(layout.diff)}))`,
 		`(allow file-write* ${subpaths([layout.notes, layout.tmp])} ${DEVICES})`,
 		`(allow file-ioctl ${DEVICES})`,
 		'(deny network*)'

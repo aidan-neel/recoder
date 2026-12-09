@@ -1,14 +1,17 @@
 import { findingKind, findingTier } from '@recoder/shared';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import type { CandidateFinding } from '../consolidate.js';
+import { OutOfTimeError, TimedOutError } from '../../../models/llm/errors.js';
 import type { ReviewInventory } from '../inventory.js';
 import { claimDice, claimTerms, lineAnchor, type ClaimTerms } from './findings.js';
+import { lensCovers, lensOwns, type NativeLensId } from './native-lenses.js';
 import type { NativeRepro } from './native-verification.js';
 import { withNativeOutputRetry } from './native-output.js';
 import {
 	applySkeptic,
 	parseSkeptic,
 	skepticPrompt,
+	type SkepticBrief,
 	type SkepticVerdict,
 	type VotedCandidate
 } from './native-skeptic.js';
@@ -23,9 +26,6 @@ const SAMPLE_CLAIM = 0.5;
 /** How far apart, in lines of one file, two passes' reports of one bug may sit. */
 const SAMPLE_LINES = 10;
 
-/** How many functional repros each pass may have rerun, so more passes can settle more of their claims. */
-const REPROS_PER_PASS = 3;
-
 /** One claim the passes raised: the candidate that speaks for it and every pass's report of it, one per vote. */
 export interface SampleCluster {
 	lead: CandidateFinding;
@@ -38,12 +38,46 @@ interface SamplePass {
 	repros: (NativeRepro | undefined)[];
 }
 
+/** A pass that answered, with its index among the passes asked. */
+interface SettledPass extends SamplePass {
+	index: number;
+}
+
+/** How an ensemble treats its passes; the default is identical passes on one model. */
+export interface EnsembleOptions {
+	/** How many functional repros each pass may have rerun, so more passes can settle more of their claims. */
+	reprosPerPass: number;
+	/**
+	 * Pass `index`'s lens, when a lens's single vote may be presumed true: its lens owns the claim's category and no
+	 * other answered pass covers it, so the claim is held to the consensus bar.
+	 */
+	lensOf?(index: number): NativeLensId | undefined;
+	/** The passes differ by lens or model: a failed pass is retried once, and the skeptic folds only close duplicates. */
+	diverse?: boolean;
+	skeptic?: SkepticBrief;
+	/**
+	 * Each pass after the first sees the earlier passes' candidates and looks only for new ones: the passes run in
+	 * order, and their claims are merged and repro-checked with no skeptic, since a later pass never votes on an earlier
+	 * one's claim.
+	 */
+	exclusion?: boolean;
+}
+
+const IDENTICAL_PASSES: EnsembleOptions = { reprosPerPass: 3 };
+
 /** The calls an ensemble makes; the native review wires the real ones and tests fake them. */
 export interface EnsembleCalls {
-	/** Runs pass `index` and records its candidates on the review. */
-	review(index: number): Promise<SamplePass>;
-	/** Reruns `repro` and records its verdict on `candidate`. */
-	repro(candidate: CandidateFinding, repro: NativeRepro): Promise<void>;
+	/**
+	 * Runs pass `index` and records its candidates on the review. Under `exclusion`, `earlier` holds the candidates of
+	 * every earlier pass, and is absent when one of them failed, so the pass runs as a plain one.
+	 */
+	review(index: number, earlier?: CandidateFinding[]): Promise<SamplePass>;
+	/** Hears that pass `index` failed for good, after any retry. */
+	failed?(index: number): void;
+	/** Whether the review has the time and a model call left to start one more pass: a retry, or a later exclusion pass. */
+	canRunPass?(): boolean;
+	/** Reruns `repro` and records its verdict on `candidate`, which `votes` passes raised. */
+	repro(candidate: CandidateFinding, repro: NativeRepro, votes: number): Promise<void>;
 	/** Asks the same model to refute the candidates in `prompt`. */
 	skeptic<T>(prompt: string, parse: (text: string) => T): Promise<T>;
 	/** A file's text on the head, or null when it cannot be read. */
@@ -121,18 +155,93 @@ export function mergeSamples(samples: CandidateFinding[][], inventory: ReviewInv
 	});
 }
 
-/** Runs every pass, keeping the ones that answered; only when none did does the review fail, with the first error. */
-async function settlePasses(count: number, calls: EnsembleCalls): Promise<SamplePass[]> {
-	const settled = await Promise.allSettled(Array.from({ length: count }, (_, index) => calls.review(index)));
-	const passes: SamplePass[] = [];
+/**
+ * Whether `error` means the pass ran out of time or was stopped: a rerun would spend the same time again and likely
+ * end the same way, so only a quick failure, such as a refusal or a malformed answer, is worth one more try.
+ */
+function outOfTime(error: unknown): boolean {
+	if (error instanceof TimedOutError || error instanceof OutOfTimeError) return true;
+	if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return true;
+
+	return /timed out|cancelled|aborted|deadline/i.test(errorText(error));
+}
+
+/**
+ * Runs pass `index`, and with `retry` runs it once more when it fails quickly and the review can still afford it. A
+ * pass that timed out or was stopped is never rerun.
+ */
+async function runPass(
+	index: number,
+	count: number,
+	retry: boolean,
+	calls: EnsembleCalls,
+	earlier?: CandidateFinding[]
+): Promise<SamplePass> {
+	try {
+		return await calls.review(index, earlier);
+	} catch (error) {
+		calls.signal.throwIfAborted();
+		if (!retry || outOfTime(error) || calls.canRunPass?.() === false) throw error;
+		calls.log(`Native pass ${index + 1} of ${count} failed, so it runs once more: ${errorText(error)}`);
+
+		return calls.review(index, earlier);
+	}
+}
+
+/**
+ * Runs the passes one after another, each told the candidates of every earlier pass, so the prompt it shares with
+ * them is already in the provider's cache. After a failed pass the rest run as plain passes. A later pass the review
+ * has no time or model call left for fails unstarted, so the earlier passes' repros still run.
+ */
+async function settleInOrder(count: number, calls: EnsembleCalls): Promise<PromiseSettledResult<SamplePass>[]> {
+	const settled: PromiseSettledResult<SamplePass>[] = [];
+	let earlier: CandidateFinding[] | undefined = [];
+
+	for (let index = 0; index < count; index++) {
+		if (index && calls.canRunPass?.() === false) {
+			settled.push({ status: 'rejected', reason: new Error('The review has no time or model call left to start it.') });
+			continue;
+		}
+
+		try {
+			const pass = await runPass(index, count, false, calls, earlier);
+
+			settled.push({ status: 'fulfilled', value: pass });
+			earlier = earlier && [...earlier, ...pass.candidates];
+		} catch (error) {
+			calls.signal.throwIfAborted();
+			settled.push({ status: 'rejected', reason: error });
+			earlier = undefined;
+		}
+	}
+
+	return settled;
+}
+
+/**
+ * Runs every pass, keeping the ones that answered; only when none did does the review fail, with the first error. With
+ * `retry`, a failed pass runs once more first, since a diverse pass's coverage is its own.
+ */
+async function settlePasses(
+	count: number,
+	retry: boolean,
+	calls: EnsembleCalls,
+	exclusion = false
+): Promise<SettledPass[]> {
+	const settled = exclusion
+		? await settleInOrder(count, calls)
+		: await Promise.allSettled(Array.from({ length: count }, (_, index) => runPass(index, count, retry, calls)));
+
+	const passes: SettledPass[] = [];
 
 	for (const [index, result] of settled.entries()) {
 		if (result.status === 'fulfilled') {
-			passes.push(result.value);
+			passes.push({ ...result.value, index });
 			continue;
 		}
 
 		calls.signal.throwIfAborted();
+		calls.failed?.(index);
 		if (count > 1) calls.log(`Native pass ${index + 1} of ${count} failed: ${errorText(result.reason)}`);
 	}
 
@@ -150,11 +259,17 @@ function errorText(error: unknown): string {
 
 /**
  * Reruns one repro per claim, the first a report outside the security category gave, for bugs a repro can settle, up
- * to the passes' allowance.
+ * to the passes' allowance. Under `exclusion` a later pass was shown the earlier claims, so a restatement is no second
+ * vote.
  */
-async function rerunRepros(clusters: SampleCluster[], passes: SamplePass[], calls: EnsembleCalls): Promise<void> {
+async function rerunRepros(
+	clusters: SampleCluster[],
+	passes: SamplePass[],
+	{ reprosPerPass, exclusion }: EnsembleOptions,
+	calls: EnsembleCalls
+): Promise<void> {
 	const repros = new Map(passes.flatMap(({ candidates, repros }) => candidates.map((c, i) => [c, repros[i]] as const)));
-	let remaining = REPROS_PER_PASS * passes.length;
+	let remaining = reprosPerPass * passes.length;
 
 	for (const { lead, members } of clusters) {
 		const repro = members
@@ -164,26 +279,56 @@ async function rerunRepros(clusters: SampleCluster[], passes: SamplePass[], call
 
 		if (!repro || !lead.valid || lead.category === 'security' || findingKind(lead.category) !== 'bug') continue;
 		if (!remaining--) break;
-		await calls.repro(lead, repro);
+		await calls.repro(lead, repro, exclusion ? 1 : members.length);
 	}
 }
 
 /**
+ * Whether a claim one pass raised is presumed true: the lens of a pass that raised it owns its category, and no other
+ * answered pass covers that category, whether by owning it too or by having no lens. A pass that also looked there and
+ * found nothing makes the single vote an ordinary one.
+ */
+function presumed(
+	raisers: number[],
+	category: string | undefined,
+	passes: SettledPass[],
+	lensOf: EnsembleOptions['lensOf']
+) {
+	if (!lensOf) return false;
+
+	return raisers.some(
+		(raiser) =>
+			lensOwns(lensOf(raiser), category) &&
+			passes.every(({ index }) => index === raiser || !lensCovers(lensOf(index), category))
+	);
+}
+
+/**
  * Asks the skeptic once about the merged bugs no repro proved, once more when its answer is malformed, and applies
- * what it may refute. A skeptic that fails leaves every candidate as it was, since its verdict can only take findings
+ * what it may refute. A claim is held to the consensus bar when 2 or more passes raised it, or when it is
+ * {@link presumed}. A skeptic that fails leaves every candidate as it was, since its verdict can only take findings
  * away.
  */
 async function askSkeptic(
 	clusters: SampleCluster[],
-	passes: number,
+	passes: SettledPass[],
 	inventory: ReviewInventory,
+	options: EnsembleOptions,
 	calls: EnsembleCalls
 ): Promise<void> {
+	const passOf = new Map(passes.flatMap(({ candidates, index }) => candidates.map((c) => [c, index] as const)));
+
+	const raisers = (members: CandidateFinding[]) => members.map((member) => passOf.get(member) ?? -1);
+
 	const pending: VotedCandidate[] = clusters
 		.filter(
 			({ lead }) => lead.valid && lead.verification?.status !== 'verified' && findingKind(lead.category) === 'bug'
 		)
-		.map(({ lead, members }) => ({ candidate: lead, votes: members.length }));
+		.map(({ lead, members }) => ({
+			candidate: lead,
+			votes: members.length,
+			...(presumed(raisers(members), lead.category, passes, options.lensOf) && { presumed: true })
+		}));
 
 	if (!pending.length) return;
 
@@ -191,7 +336,7 @@ async function askSkeptic(
 
 	try {
 		verdicts = await withNativeOutputRetry(
-			skepticPrompt(pending, passes),
+			skepticPrompt(pending, passes.length, options.skeptic),
 			(attempt, decode) => calls.skeptic(attempt, decode),
 			(text) => parseSkeptic(extractJsonValue(text))
 		);
@@ -202,7 +347,7 @@ async function askSkeptic(
 		return;
 	}
 
-	const evidence = { readHead: calls.readHead, inventory };
+	const evidence = { readHead: calls.readHead, inventory, closeDuplicates: options.diverse };
 
 	const log = await applySkeptic(pending, verdicts, evidence);
 
@@ -213,24 +358,30 @@ async function askSkeptic(
 		if (candidate.verification?.status === 'unverified' && candidate.verification.outcome === 'not-run')
 			candidate.verification = {
 				...candidate.verification,
-				reason: `Not verified: ${votes} of ${passes} independent native passes raised it, and a same-model skeptic kept it.`
+				reason: `Not verified: ${votes} of ${passes.length} independent native passes raised it, and a skeptic kept it.`
 			};
 	}
 }
 
 /**
  * Runs `count` independent native passes over one change, merges their candidates into claims with the passes'
- * votes, reruns one repro per claim, and has the same model refute what no repro proved. One pass is the plain
- * native review: its candidates, repros and verdicts stand as they are, with no merge and no skeptic.
+ * votes, reruns one repro per claim, and has a skeptic refute what no repro proved. One pass is the plain native
+ * review: its candidates, repros and verdicts stand as they are, with no merge and no skeptic. Under `exclusion` the
+ * passes run in order, each excluding the earlier ones' findings, and no skeptic runs.
  */
-export async function runEnsemble(count: number, inventory: ReviewInventory, calls: EnsembleCalls): Promise<void> {
-	const passes = await settlePasses(count, calls);
+export async function runEnsemble(
+	count: number,
+	inventory: ReviewInventory,
+	calls: EnsembleCalls,
+	options: EnsembleOptions = IDENTICAL_PASSES
+): Promise<void> {
+	const passes = await settlePasses(count, !!options.diverse, calls, options.exclusion);
 	const answered = passes.length;
 
 	if (count === 1) {
 		const clusters = passes[0].candidates.map((candidate) => ({ lead: candidate, members: [candidate] }));
 
-		await rerunRepros(clusters, passes, calls);
+		await rerunRepros(clusters, passes, options, calls);
 
 		return;
 	}
@@ -245,6 +396,6 @@ export async function runEnsemble(count: number, inventory: ReviewInventory, cal
 			`Native ensemble: ${lead.candidateId} raised by ${members.length} of ${answered} passes at ${lead.file}:${lead.line ?? 0} (${lead.title ?? lead.category})`
 		);
 
-	await rerunRepros(clusters, passes, calls);
-	await askSkeptic(clusters, answered, inventory, calls);
+	await rerunRepros(clusters, passes, options, calls);
+	if (!options.exclusion) await askSkeptic(clusters, passes, inventory, options, calls);
 }

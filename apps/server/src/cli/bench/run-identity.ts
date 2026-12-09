@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NO_SPEND_CAP } from '../../agents/benchmark-spend.js';
 import { agentById } from '../../agents/registry.js';
@@ -38,8 +38,37 @@ export function benchReviewOptions(config: BenchConfig, root: string, id: string
 	return options;
 }
 
-export function benchWorkerFlags(config: BenchConfig) {
+/** The native review levers a bench arm sets in its own environment, which its workers inherit. */
+const NATIVE_ARM_FLAGS = [
+	'RECODER_NATIVE_SAMPLES',
+	'RECODER_NATIVE_VENDOR_PROMPT',
+	'RECODER_NATIVE_DEEP',
+	'RECODER_NATIVE_BASE',
+	'RECODER_NATIVE_CMD_TIMEOUT_SEC',
+	'RECODER_NATIVE_PASS_TIMEOUT_SEC',
+	'RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS',
+	'RECODER_NATIVE_LENSES',
+	'RECODER_NATIVE_ENSEMBLE',
+	'RECODER_NATIVE_SKEPTIC_MODEL',
+	'RECODER_NATIVE_SKEPTIC_STRICT_VOTES'
+] as const;
+
+/**
+ * The flags every bench worker runs with: the fixed benchmark settings, and the native levers set for this arm, so a
+ * run's identity tells its arms apart. A blank lever is unset; `0` is kept, since it turns off a lever that is on by
+ * default.
+ */
+export function benchWorkerFlags(config: BenchConfig, environment: NodeJS.ProcessEnv = process.env) {
+	const arm = Object.fromEntries(
+		NATIVE_ARM_FLAGS.flatMap((name) => {
+			const value = environment[name]?.trim();
+
+			return value ? [[name, value]] : [];
+		})
+	);
+
 	return {
+		...arm,
 		RECODER_EVAL_BLIND: '1',
 		RECODER_EXEC: benchExecution(config.execution) ? 'on' : 'off',
 		RECODER_REVIEWER_TOOLS: 'none',
@@ -47,6 +76,16 @@ export function benchWorkerFlags(config: BenchConfig) {
 		RECODER_NATIVE_REVIEW_VARIANT: config.mode === 'native' ? 'compact' : config.mode,
 		RECODER_BENCHMARK_ALL_HARNESSES: '1'
 	};
+}
+
+/**
+ * The toolchain folder a native arm mounts at `/tools`, by name only: which type checkers a pass can run changes its
+ * results, while the folder's full path is the operator's own.
+ */
+export function benchToolchainFlag(environment: NodeJS.ProcessEnv = process.env): Record<string, string> {
+	const dir = environment.RECODER_NATIVE_TOOLCHAIN_DIR?.trim();
+
+	return dir ? { nativeToolchain: basename(dir) } : {};
 }
 
 function stage({ model, provider, reasoningEffort, runtime, contextWindow, vllm, baseUrl }: ModelConfig): StageModel {
@@ -143,7 +182,12 @@ export async function captureBenchIdentity(
 				harness: server.code,
 				server: {
 					...server,
-					flags: { ...serverFlags, ...benchWorkerFlags(config), benchmarkNetwork: String(!!config.network) }
+					flags: {
+						...serverFlags,
+						...benchWorkerFlags(config),
+						...benchToolchainFlag(),
+						benchmarkNetwork: String(!!config.network)
+					}
 				},
 				execution: {
 					mode: config.subset === 'full' ? 'full' : 'partial',

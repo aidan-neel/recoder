@@ -38,14 +38,28 @@ or a container without Bubblewrap.
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
 
-**RECODER_NATIVE_SAMPLES**: How many independent passes a whole-PR native review
-(`compact` or `full`) runs. `1` by default; a whole number from 1 to 3. With 2 or 3:
+A whole-PR native review (`compact` or `full`), Standard or Spark, runs two passes on the review model by default,
+one after the other, with no skeptic:
+
+- Pass 1 is one plain pass with the CLI's own system prompt, as `RECODER_NATIVE_VENDOR_PROMPT=1` gives.
+- Pass 2 sends the same prompt byte for byte, so the provider's prompt cache serves it, and then, last in the user
+  turn, pass 1's valid findings as already reported. It looks only for distinct bugs pass 1 missed. When pass 1 found
+  none, it re-checks every changed hunk instead; when pass 1 failed, it runs as a plain pass.
+- Their candidates merge as below, and their repros rerun. A later pass never votes on an earlier one's claim, so no
+  skeptic runs and `RECODER_NATIVE_SKEPTIC_MODEL` does not apply.
+- Only Claude Code and Codex can send pass 1's findings after the cached prompt. Another reviewer CLI runs one plain
+  pass.
+
+Setting `RECODER_NATIVE_SAMPLES`, `RECODER_NATIVE_LENSES` or `RECODER_NATIVE_ENSEMBLE` replaces the two passes.
+
+**RECODER_NATIVE_SAMPLES**: How many identical passes a whole-PR native review runs in place of the default two; a
+whole number from 1 to 6. `1` is one plain pass. With 2 or more passes, from samples, lenses or an ensemble:
 
 - The passes run at once, each in its own sandbox, and each costs one model call.
 - Candidates that two passes raise in one file within 10 lines, with claims that share at least half their terms, merge into one candidate. Its votes count the passes that raised it. Two reports from one pass never merge.
 - At most one functional repro runs per merged candidate, up to 3 per pass.
 - One more call on the same model checks the merged bugs no repro proved. This skeptic can only refute or merge.
-- It can drop a single-vote bug only by naming the check it fails: `not-in-diff` (the defect is in code the patch does not touch), `guarded` (with the guarding head lines quoted), or `not-concrete` (no wrong result, such as a missing test or style, or behavior the change clearly intends or that is harmless in context, with head lines quoted that show it). The server refuses a `not-in-diff` drop of a bug on a line the diff changes, a `guarded` drop without a head quote, a `not-concrete` drop without a head quote outside a test or docs file, and a drop that names no check. The skeptic has no base checkout, so "the old code did the same" is not a reason.
+- It can drop a single-vote bug only by naming the check it fails: `not-in-diff` (the defect is in code the patch does not touch), `guarded` (with the guarding head lines quoted), or `not-concrete` (no wrong result, such as a missing test or style, or behavior the change clearly intends or that is harmless in context, with head lines quoted that show it). The server refuses a `not-in-diff` drop of a bug on a line the diff changes, a `guarded` drop without a head quote, a `not-concrete` drop without a head quote outside a test or docs file, and a drop that names no check. The base tree never grounds a drop, so "the old code did the same" is not a reason.
 - A skeptic drop is hidden at its own `skeptic` drop stage, with its reason, among the unconfirmed findings. It is never `refuted`: the skeptic runs no code, so on a re-review its drop never marks an earlier finding fixed.
 - It can drop a bug that 2 or more passes raised only by quoting head lines that the server then finds in the file.
 - It may fold a restatement of one root cause into another. A claim that 2 or more passes raised folds only into one in its own file.
@@ -53,6 +67,56 @@ or a container without Bubblewrap.
 - A pass that fails is logged, and the review goes on with the others.
 
 Benchmark ledgers record the passes under stage `reviewer` and the skeptic under `verifier`.
+
+### Native review levers
+
+`DEEP` and `BASE` are on by default; set `RECODER_NATIVE_DEEP=0` or `RECODER_NATIVE_BASE=0` to turn one off. The
+other switches are off by default. `recoder bench` copies every lever that is set, `0` included, into every worker and
+into the run identity. A Spark review takes the same levers and passes; it only runs no code.
+
+- **RECODER_NATIVE_VENDOR_PROMPT=1**: Keeps the CLI's own system prompt. Claude Code gets the review through
+  `--append-system-prompt-file` and starts in `/notes`, and its standard input is a fixed line, so no `@path`
+  mention in the diff can attach a file. An exclusion pass adds the earlier findings after that line with every `@`
+  made a fullwidth `＠`. Codex gets the review as its user turn and no `model_instructions_file`.
+  `--safe-mode`, `--setting-sources ""`, the hooks switch and `project_doc_max_bytes=0` still keep the checkout's
+  `CLAUDE.md` and `AGENTS.md` out.
+- **RECODER_NATIVE_DEEP**: On by default; `0` turns it off. Asks the reviewer to check every changed hunk instead of inviting an empty answer, drops
+  the twelve-call guidance, allows up to six repro calls, and names the `/tools/bin` type checkers when a toolchain is
+  mounted. A shell command keeps 64 KiB of output (16 KiB without it), a repro rerun 16 KiB (4 KiB), and each pass
+  may have 6 repros rerun (3), and each reviewer command may run 90 seconds (20) unless `RECODER_NATIVE_CMD_TIMEOUT_SEC`
+  says otherwise. Under a benchmark ledger, each native call may run 900 seconds unless
+  `RECODER_NATIVE_PASS_TIMEOUT_SEC` or `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS` is set. A repro that would start after
+  the review's deadline is left unverified instead.
+- **RECODER_NATIVE_PASS_TIMEOUT_SEC**: How long one native pass or skeptic call may run under a benchmark ledger, in
+  seconds, a whole number from 60 to 900. It replaces `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS` (five minutes by default)
+  for those calls. Unset keeps that timeout, or gives 900 with `DEEP` when that timeout is unset too.
+- **RECODER_NATIVE_CMD_TIMEOUT_SEC**: How long one reviewer command or repro rerun may run, in seconds. `90` by
+  default (`20` with `DEEP=0`); a whole number from 5 to 180. The prompt states the same limit.
+- **RECODER_NATIVE_BASE**: On by default; `0` turns it off. Mounts the base tree read-only at `/base`, and at `/git` a fresh repository with two
+  commits, `base` and `HEAD`, built from the two trees alone. The real object store is never mounted, so no other ref
+  or commit is reachable.
+- **RECODER_NATIVE_LENSES**: A comma-separated subset of `logic`, `contracts` and `state`; unset or blank is none.
+  Runs one pass per lens on the review model, each with a brief that names its primary focus. It overrides
+  `RECODER_NATIVE_SAMPLES`.
+- **RECODER_NATIVE_ENSEMBLE**: Comma-separated passes as `model@effort#lens+vendor`, for example
+  `codex:gpt-6.2-sol@high#all+vendor,claude-code:claude-opus-5-5@high#logic`. The effort is optional and `#all` (or no
+  lens) gives no lens brief. `+vendor` keeps the CLI's own system prompt for that pass, as
+  `RECODER_NATIVE_VENDOR_PROMPT=1` does for every pass. Up to 6 passes, each on its own model and metered under it. It overrides
+  `RECODER_NATIVE_LENSES` and `RECODER_NATIVE_SAMPLES`. A model that cannot review natively fails the review.
+- **RECODER_NATIVE_SKEPTIC_MODEL**: The skeptic's model as `model@effort`, with an optional `+vendor`. Default: the
+  first pass's model.
+- **RECODER_NATIVE_SKEPTIC_STRICT_VOTES=1**: With lenses, the skeptic otherwise holds a single-vote claim to the
+  consensus bar when the pass whose lens owns its category raised it (`logic`: correctness and intent-mismatch;
+  `contracts`: api-contract and intent-mismatch; `state`: concurrency, data-persistence, error-handling and
+  security) and no other answered pass covers that category, by owning it too or by having no lens. This switch
+  holds only claims with 2 or more votes to that bar.
+
+With `DEEP` or `BASE`, the skeptic gets the same sandbox as the passes, including `/base` and `/git`, execution and
+the toolchain, and keeps 32 KiB of command output. It still only refutes, and the base never grounds a drop. When the
+passes differ by lens or model, a pass that failed quickly runs once more before the review goes on without it, when
+the review still has time and a model call for it. A pass that timed out or was stopped never runs again. In that case the
+skeptic folds a duplicate only when both claims sit in one file within 3 lines and share at least 40% of their claim
+terms; otherwise it keeps both.
 
 **RECODER_OPENCODE_NATIVE_TIMEOUT_MS**: Hard deadline in milliseconds for one OpenCode
 native review call, every turn included. Default 300000. A whole number from 10000 to
@@ -68,6 +132,10 @@ events with its tool, a redacted argument summary, exit code, output size and du
 
 Whole-PR native reviews can run bounded functional tests in a writable snapshot by default; the head stays read-only.
 Recoder reruns a supplied functional repro against separate clean head and base snapshots before marking it reproduced.
+A repro that passes on the head refutes its bug. One that fails the same way on the base refutes it too, unless the
+bug sits on a line the change added or 2 or more passes raised it; then it stays inconclusive and goes to the skeptic.
+A copy of the head made writable for these commands leaves out `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` at every
+depth.
 Commands run offline and use installed or vendored dependencies. Set `RECODER_EXEC=off` or pass `--no-exec` to skip execution.
 If needed, `RECODER_NATIVE_TOOLCHAIN_DIR` points to a trusted toolchain-only directory mounted read-only as `/tools` with `/tools/bin` on PATH.
 

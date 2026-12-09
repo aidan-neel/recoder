@@ -17,7 +17,7 @@ export const REVIEW_CANCELLED = 'Review cancelled.';
 
 /**
  * Where a candidate left the review: a validation check, a person's earlier dismissal, a verifier's refutation or
- * intent cover, or a same-model skeptic that read the head but ran nothing, so its drop never shows a finding fixed.
+ * intent cover, or a skeptic that read the head but ran nothing, so its drop never shows a finding fixed.
  */
 export const DROP_STAGES = [
 	'location',

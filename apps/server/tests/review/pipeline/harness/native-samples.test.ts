@@ -1,6 +1,8 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
+import { timedOutError } from '../../../../src/models/llm/errors';
 import type { CandidateFinding } from '../../../../src/review/pipeline/consolidate';
 import { mergeSamples, runEnsemble, type EnsembleCalls } from '../../../../src/review/pipeline/harness/native-samples';
+import type { NativeLensId } from '../../../../src/review/pipeline/harness/native-lenses';
 import type { SkepticVerdict } from '../../../../src/review/pipeline/harness/native-skeptic';
 import type { NativeRepro } from '../../../../src/review/pipeline/harness/native-verification';
 import { buildInventory } from '../../../../src/review/pipeline/inventory';
@@ -267,4 +269,98 @@ test('a review cancelled while the skeptic reads the head fails instead of finis
 	};
 
 	await expect(runEnsemble(2, inventory, fake.calls)).rejects.toThrow();
+});
+
+const DROP: SkepticVerdict[] = [{ id: 'a1', verdict: 'drop', ground: 'not-in-diff', reason: 'untouched code' }];
+
+/** Runs two passes where only the first raises `lone`, with `lenses` as the passes' lenses; returns the skeptic prompt. */
+async function singleVote(lone: CandidateFinding, lenses: (NativeLensId | undefined)[]) {
+	const fake = harness([[lone], []], DROP);
+
+	await runEnsemble(2, inventory, fake.calls, {
+		reprosPerPass: 3,
+		lensOf: (index) => lenses[index],
+		skeptic: { lenses: true }
+	});
+
+	return fake.skeptics[0];
+}
+
+test('a single vote from the only pass whose lens covers its category needs a refuting quote to fall', async () => {
+	const owned = candidate('a1', 10);
+
+	expect(await singleVote(owned, ['logic', 'state'])).toContain('"votes":"1/2","presumed":true');
+	expect(owned.valid).toBe(true);
+
+	const plain = candidate('a1', 10);
+
+	await runEnsemble(2, inventory, harness([[plain], []], DROP).calls);
+
+	expect(plain.valid).toBe(false);
+});
+
+describe('a single vote faces the skeptic when another answered pass also covered its category', () => {
+	test.each([
+		['a pass with no lens', 'correctness', [undefined]],
+		['a lens that owns the category too', 'intent-mismatch', ['contracts']]
+	] as const)('such as %s', async (_case, category, others) => {
+		const lone = { ...candidate('a1', 10), category };
+
+		expect(await singleVote(lone, ['logic', ...others])).toContain('"votes":"1/2","presumed":false');
+		expect(lone.valid).toBe(false);
+	});
+});
+
+/** A diverse two-pass ensemble whose first pass fails once with `error`; returns the passes run and failed. */
+async function failOnce(error: Error, canRetry = true) {
+	const fake = harness([[candidate('a1', 10)], [candidate('b1', 40, MISSING_ESCAPE)]]);
+	const review = fake.calls.review;
+	const failed: number[] = [];
+	let first = true;
+
+	fake.calls.failed = (index) => failed.push(index);
+	fake.calls.canRunPass = () => canRetry;
+
+	fake.calls.review = async (index) => {
+		if (index === 0 && first) {
+			first = false;
+			throw error;
+		}
+
+		return review(index);
+	};
+
+	await runEnsemble(2, inventory, fake.calls, { reprosPerPass: 3, diverse: true });
+
+	return { reviews: fake.reviews, failed, logs: fake.logs, skeptics: fake.skeptics };
+}
+
+test('a diverse pass that failed quickly runs once more and its claims count', async () => {
+	const rerun = await failOnce(new Error('cyber filter'));
+
+	expect(rerun).toMatchObject({ reviews: [1, 0], failed: [] });
+	expect(rerun.logs[0]).toBe('Native pass 1 of 2 failed, so it runs once more: cyber filter');
+	expect(rerun.skeptics[0]).toContain('"id":"a1"');
+});
+
+test('a diverse pass that timed out or was cancelled is never run again', async () => {
+	expect(await failOnce(timedOutError(300_000))).toMatchObject({ reviews: [1], failed: [0] });
+	expect(await failOnce(new Error('Model request cancelled'))).toMatchObject({ reviews: [1], failed: [0] });
+});
+
+test('a diverse pass that failed quickly is not run again once the review has no time or calls left', async () => {
+	expect(await failOnce(new Error('cyber filter'), false)).toMatchObject({ reviews: [1], failed: [0] });
+});
+
+test('a repro rerun hears how many passes raised its claim', async () => {
+	const fake = harness([[candidate('a1', 10)], [candidate('b1', 10)]], [], { a1: REPRO });
+	const votes: number[] = [];
+
+	fake.calls.repro = async (_lead, _repro, count) => {
+		votes.push(count);
+	};
+
+	await runEnsemble(2, inventory, fake.calls);
+
+	expect(votes).toEqual([2]);
 });
