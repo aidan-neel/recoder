@@ -7,6 +7,7 @@ import { CHROME_VIEWPORT } from '@/lib/appearance/viewport';
 
 import { MotionRoot } from '~/components/shell/motion-root';
 import { SiteSidebar } from '~/components/shell/site-sidebar';
+import { BENCHMARKS_NAV } from '~/lib/benchmarks/sections';
 import { DOC_NAV } from '~/lib/docs';
 import { SITE_URL } from '~/lib/site';
 
@@ -35,7 +36,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 			<body>
 				<MotionRoot>
 					<div className="site-shell">
-						<SiteSidebar pages={DOC_NAV} />
+						<SiteSidebar pages={[...DOC_NAV, BENCHMARKS_NAV]} />
 						<Card className="site-card">
 							<main className="site-main">{children}</main>
 						</Card>
