@@ -16,12 +16,14 @@ import { openSection } from '~/lib/open-section';
 import { useCurrentSection } from '~/lib/use-current-section';
 
 interface DocBarProps {
+	/** Where the page sits, before its title in the crumbs. */
+	crumb?: string;
 	title: string;
 	sections: NavPage['sections'];
 	/** The page as Markdown, for Copy page. */
 	markdown: string;
-	/** Where the page's source is edited. */
-	editUrl: string;
+	/** Where the page's source is edited, for Edit on GitHub; a page without one has no edit link. */
+	editUrl?: string;
 }
 
 /**
@@ -61,16 +63,16 @@ function SectionMenu({ title, sections }: Pick<DocBarProps, 'title' | 'sections'
 }
 
 /**
- * The bar at the top of a docs page, which stays in view as the page
- * scrolls: where the page is (Docs › its title), Copy page, which copies the
- * page as Markdown, and Edit on GitHub. On narrow screens the crumbs give way
+ * The bar at the top of a docs page or the benchmarks, which stays in view
+ * as the page scrolls: where the page is (Docs › its title), Copy page, which
+ * copies the page as Markdown, and Edit on GitHub when the page has a source to edit. On narrow screens the crumbs give way
  * to the section menu and the actions to one copy icon.
  */
-export function DocBar({ title, sections, markdown, editUrl }: DocBarProps) {
+export function DocBar({ crumb = 'Docs', title, sections, markdown, editUrl }: DocBarProps) {
 	return (
 		<div className="doc-bar">
 			<nav className="doc-bar-crumbs" aria-label="Breadcrumb">
-				<span>Docs</span>
+				<span>{crumb}</span>
 				<Icon name="chevron_right" className="doc-bar-chevron" />
 				<span className="doc-bar-current" aria-current="page">
 					{title}
@@ -84,12 +86,14 @@ export function DocBar({ title, sections, markdown, editUrl }: DocBarProps) {
 			<div className="doc-bar-actions">
 				<CopyButton value={markdown} label="Copy page" className="doc-bar-wide" />
 				<CopyButton value={markdown} iconOnly label="Copy page" className="doc-bar-narrow" />
-				<Button asChild variant="ghost" className="doc-bar-wide">
-					<a href={editUrl} target="_blank" rel="noopener noreferrer">
-						Edit on GitHub
-						<Icon name="arrow_outward" />
-					</a>
-				</Button>
+				{editUrl ? (
+					<Button asChild variant="ghost" className="doc-bar-wide">
+						<a href={editUrl} target="_blank" rel="noopener noreferrer">
+							Edit on GitHub
+							<Icon name="arrow_outward" />
+						</a>
+					</Button>
+				) : null}
 			</div>
 		</div>
 	);

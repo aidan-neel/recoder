@@ -154,7 +154,7 @@ function SidebarFoot() {
 
 /**
  * The site's sidebar, on the chrome beside the page's card: the wordmark
- * and the search, Home and the docs pages (each folding its sections, the open
+ * and the search, Home, the docs pages and the benchmarks (each folding its sections, the open
  * one unfolded), and GitHub and the theme at the foot. On narrow screens it
  * is a head row and a row of pages that scrolls sideways; the sections then
  * open from the page bar.
