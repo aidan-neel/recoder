@@ -1,100 +1,180 @@
 'use client';
 
-import { Button, SegmentedControl } from '@recoder/ui';
-import { useState } from 'react';
+import { Button, Icon, SegmentedControl, swapMotion, useMotionVariants, useWidth } from '@recoder/ui';
+import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react';
+import { useEffect, useState } from 'react';
 
-import { HELD_OUT, MODELS, type Effort, type ModelId } from '~/lib/benchmarks/data';
-import { resultsAt, showsHarness, type HarnessFilter } from '~/lib/benchmarks/metrics';
+import {
+	frontierCaption,
+	frontierOf,
+	X_AXES,
+	xAxisById,
+	Y_AXES,
+	yAxisById,
+	type XAxisId,
+	type YAxisId
+} from '~/lib/benchmarks/axes';
+import { VENDORS, type VendorId } from '~/lib/benchmarks/data';
+import { bestOn, MODELS, modelById } from '~/lib/benchmarks/metrics';
 
-import { EffortControl } from './effort-control';
+import { ComparePanel } from './compare-panel';
 import { Figure } from './figure';
-import { FrontierPlot } from './frontier-plot';
+import { useFocus, useLingeringFocus } from './focus-context';
+import { FrontierList, Inspector } from './inspector';
+import { FrontierPlot, MORPH_MS } from './frontier-plot';
+import { VendorMark } from './vendor-mark';
 
-const HARNESS_OPTIONS = [
-	{ value: 'both', label: 'Both' },
-	{ value: 'recoder', label: 'Recoder' },
-	{ value: 'raw', label: 'Raw harness' }
-];
+/** Under this width the rail moves under the plot and the plot gets shorter. */
+const NARROW = 620;
 
-/** The marks the plot uses, named under the legend. */
-function MarkKey() {
+/**
+ * The axes the points have landed on. A new pair starts a move; the labels,
+ * the line and the arc come back once it lands, and a second switch mid-move
+ * restarts the wait from there.
+ */
+function useLanding(key: string): boolean {
+	const reduced = useReducedMotionConfig();
+	const [landed, setLanded] = useState(key);
+
+	useEffect(() => {
+		if (landed === key) return;
+
+		const timer = setTimeout(() => setLanded(key), reduced ? 0 : MORPH_MS);
+
+		return () => clearTimeout(timer);
+	}, [key, landed, reduced]);
+
+	return !reduced && landed !== key;
+}
+
+function VendorChips({ hidden, toggle }: { hidden: ReadonlySet<VendorId>; toggle: (id: VendorId) => void }) {
 	return (
-		<span className="bench-key" aria-hidden>
-			<span className="bench-key-item">
-				<span className="bench-mark" data-harness="raw" />
-				Raw harness
-			</span>
-			<span className="bench-key-item">
-				<span className="bench-mark" data-harness="recoder" />
-				Recoder
-			</span>
-			<span className="bench-key-item">
-				<span className="bench-mark" data-harness="recoder" data-partial />
-				Partial run
-			</span>
-		</span>
+		<div className="bench-chips" role="group" aria-label="Show vendors">
+			{VENDORS.map((vendor) => (
+				<Button
+					key={vendor.id}
+					variant="quiet"
+					className="bench-chip"
+					aria-pressed={!hidden.has(vendor.id)}
+					onClick={() => toggle(vendor.id)}
+				>
+					<VendorMark vendor={vendor} hollow={hidden.has(vendor.id)} />
+					{vendor.name}
+					<span className="bench-chip-count">{MODELS.filter((model) => model.vendor === vendor.id).length}</span>
+				</Button>
+			))}
+		</div>
 	);
 }
 
-/**
- * Figure 1: the frontier, with the effort and the harnesses to show above
- * it and a legend under it whose models hide or show their points and bring
- * them forward on hover.
- */
+/** Figure 1: the frontier, with axis toggles, vendor chips, the plot and a rail that never covers a mark. */
 export function FrontierFigure() {
-	const [effort, setEffort] = useState<Effort>('xhigh');
-	const [harness, setHarness] = useState<HarnessFilter>('both');
-	const [hidden, setHidden] = useState<ReadonlySet<ModelId>>(new Set());
-	const [highlight, setHighlight] = useState<ModelId | null>(null);
-	const all = resultsAt(effort);
-	const shown = all.filter((result) => showsHarness(harness, result.harness) && !hidden.has(result.model));
-	const models = MODELS.filter((model) => all.some((result) => result.model === model.id));
+	const [xId, setXId] = useState<XAxisId>('usd');
+	const [yId, setYId] = useState<YAxisId>('bugs');
+	const [hidden, setHidden] = useState<ReadonlySet<VendorId>>(new Set());
+	const [ref, width] = useWidth<HTMLDivElement>();
+	const { selection, focusId, compare, stopCompare } = useFocus();
+	const railId = useLingeringFocus();
+	const swap = useMotionVariants(swapMotion);
+	const x = xAxisById(xId);
+	const y = yAxisById(yId);
+	const moving = useLanding(`${xId}:${yId}`);
+	const shown = MODELS.filter((model) => !hidden.has(model.vendor));
+	const visible = new Set(shown.map((model) => model.id));
+	const frontier = frontierOf(shown, x, y);
+	const narrow = width > 0 && width < NARROW;
+	const comparing = selection.mode === 'compare';
 
-	/** Hides a model's points, or shows them again. */
-	function toggle(model: ModelId): void {
-		setHidden((before) => {
-			const next = new Set(before);
+	function toggle(id: VendorId) {
+		setHidden((current) => {
+			const next = new Set(current);
 
-			if (next.has(model)) next.delete(model);
-			else next.add(model);
+			if (!next.delete(id)) next.add(id);
 
-			return next;
+			return next.size === VENDORS.length ? current : next;
 		});
 	}
 
+	function rail() {
+		if (selection.mode === 'compare') {
+			return {
+				key: 'compare',
+				body: <ComparePanel a={modelById(selection.a)} b={selection.b ? modelById(selection.b) : null} />
+			};
+		}
+
+		if (railId) {
+			return { key: 'inspect', body: <Inspector model={modelById(railId)} shown={shown} x={x} y={y} /> };
+		}
+
+		return { key: 'list', body: <FrontierList frontier={frontier} x={x} y={y} /> };
+	}
+
+	const { key, body } = rail();
+
 	return (
-		<Figure
-			number={1}
-			caption={`Each line joins a model's raw harness (ring) to Recoder (dot) on the same ${HELD_OUT.prs} held-out PRs at one reasoning effort. Price is the reviewer's list-price token cost per PR. Hover a point for its figures; click a model to hide it.`}
-		>
-			<div className="bench-controls">
-				<EffortControl value={effort} onValueChange={setEffort} />
-				<SegmentedControl
-					aria-label="Harnesses shown"
-					value={harness}
-					onValueChange={(value) => setHarness(value as HarnessFilter)}
-					options={HARNESS_OPTIONS}
-				/>
-			</div>
-			<FrontierPlot results={shown} scale={all} highlight={highlight} onHighlight={setHighlight} />
-			<div className="bench-legend">
-				<div className="bench-legend-models">
-					{models.map((model) => (
-						<Button
-							key={model.id}
-							variant="ghost"
-							className="bench-legend-item"
-							aria-pressed={!hidden.has(model.id)}
-							onClick={() => toggle(model.id)}
-							onPointerEnter={() => setHighlight(model.id)}
-							onPointerLeave={() => setHighlight(null)}
-						>
-							<span className="bench-swatch" style={{ background: model.color }} aria-hidden />
-							{model.name}
-						</Button>
-					))}
+		<Figure number={1} caption={frontierCaption(x, y, frontier.length)}>
+			<div
+				className="bench-frontier"
+				onKeyDown={(event) => {
+					if (event.key === 'Escape' && comparing) stopCompare();
+				}}
+			>
+				<div className="bench-controls">
+					<SegmentedControl
+						aria-label="Y axis"
+						value={yId}
+						onValueChange={(value) => setYId(value as YAxisId)}
+						options={Y_AXES.map((axis) => ({ value: axis.id, label: axis.label }))}
+					/>
+					<span className="bench-controls-against">against</span>
+					<SegmentedControl
+						aria-label="X axis"
+						value={xId}
+						onValueChange={(value) => setXId(value as XAxisId)}
+						options={X_AXES.map((axis) => ({ value: axis.id, label: axis.label }))}
+					/>
+					<Button
+						variant={comparing ? 'secondary' : 'ghost'}
+						className="bench-compare-toggle"
+						aria-pressed={comparing}
+						onClick={() => (comparing ? stopCompare() : compare(focusId ?? bestOn('bugs').id))}
+					>
+						<Icon name="compare_arrows" />
+						Compare
+					</Button>
 				</div>
-				<MarkKey />
+				<VendorChips hidden={hidden} toggle={toggle} />
+				<div className="bench-frontier-body" data-narrow={narrow || undefined}>
+					<div ref={ref} className="bench-plot-box">
+						{width > 0 && (
+							<FrontierPlot
+								width={width}
+								height={narrow ? 340 : 440}
+								x={x}
+								y={y}
+								models={MODELS}
+								visible={visible}
+								frontier={frontier}
+								moving={moving}
+							/>
+						)}
+					</div>
+					<aside className="bench-rail" aria-label="Details">
+						<AnimatePresence mode="popLayout" initial={false}>
+							<motion.div
+								key={key}
+								className="bench-rail-pane"
+								variants={swap}
+								initial="initial"
+								animate="animate"
+								exit="exit"
+							>
+								{body}
+							</motion.div>
+						</AnimatePresence>
+					</aside>
+				</div>
 			</div>
 		</Figure>
 	);

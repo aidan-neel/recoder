@@ -139,6 +139,18 @@
 	/* A quiet "still working" note waits this long, so a fast answer never shows it. */
 	--late-delay: 400ms;
 	--dur-spinner: 0.9s;
+	/* Points and lines that travel from one place to another: they leave together and land together. */
+	--dur-morph: 460ms;
+	--dur-draw: 520ms;
+	--ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+
+	/* Data: one fixed categorical slot per model vendor, never cycled, and the cap on a sequential shade so cell text keeps 4.5:1. */
+	--v-openai: #199e70;
+	--v-anthropic: #d95926;
+	--v-google: #3987e5;
+	--v-deepseek: #c98500;
+	--v-meta: #d55181;
+	--seq-ceiling: 50%;
 
 	/* Type */
 	--font-ui: 'Inter', system-ui, sans-serif;
@@ -239,6 +251,13 @@
 	--primary-ring-tint: 86%;
 	--primary-drop: 0 1px 2px rgb(0 0 0 / 0.1);
 	--scrim: rgba(0, 0, 0, 0.4);
+
+	--v-openai: #0f9a6c;
+	--v-anthropic: #d9561f;
+	--v-google: #2a78d6;
+	--v-deepseek: #b57a00;
+	--v-meta: #d0467e;
+	--seq-ceiling: 46%;
 }
 
 /* Tailwind utilities for the tokens: bg-canvas, text-fg-faint, ring-line-card… */

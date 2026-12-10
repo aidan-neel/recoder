@@ -23,11 +23,16 @@ export function Figure({ number, caption, children }: FigureProps) {
 
 interface SectionProps {
 	section: (typeof BENCHMARK_SECTIONS)[number];
-	children: ReactNode;
+	/** Text that sits in the gutter grid beside the title, above the wide figure. */
+	lede?: ReactNode;
+	children?: ReactNode;
 }
 
-/** A numbered section: its number (its place on the page) and title in the gutter, linking to itself, and its body beside them. */
-export function BenchSection({ section, children }: SectionProps) {
+/**
+ * A numbered section: its number and title in the gutter, linking to itself,
+ * an optional lede beside them, and the figure across the column's full width.
+ */
+export function BenchSection({ section, lede, children }: SectionProps) {
 	const { id, title } = section;
 	const number = BENCHMARK_SECTIONS.indexOf(section) + 1;
 
@@ -43,7 +48,8 @@ export function BenchSection({ section, children }: SectionProps) {
 					</a>
 				</h2>
 			</header>
-			<div className="bench-body">{children}</div>
+			<div className="bench-lede">{lede}</div>
+			{children && <div className="bench-wide">{children}</div>}
 		</section>
 	);
 }

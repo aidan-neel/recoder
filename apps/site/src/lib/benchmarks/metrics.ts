@@ -1,172 +1,137 @@
-import { formatShare } from '@recoder/ui';
+import { JUDGE_MODEL, RUN, RUNS, VENDORS, type ModelId, type ModelRun, type Vendor, type VendorId } from './data';
 
-import {
-	ARMS,
-	HARNESS_NAME,
-	MODELS,
-	SOL_PARTIAL,
-	type Arm,
-	type Effort,
-	type Harness,
-	type Model,
-	type ModelId,
-	type PartialRun
-} from './data';
-
-/** An arm as a figure draws it: its model, its rates, and whether it scored only part of the PRs. */
-export interface Result extends Arm {
-	key: string;
-	modelInfo: Model;
-	bugsPerPr: number;
-	falseShare: number;
-	partial: boolean;
+/** A model's run with the rates the figures draw, worked out from its counts. */
+export interface Model extends ModelRun {
+	vendorInfo: Vendor;
+	/** Confirmed bugs per PR. */
+	bugs: number;
+	/** Labeled bugs found, as a share of all labeled bugs. */
+	recall: number;
+	/** The share of published findings the judge ruled false. */
+	fp: number;
+	/** Clean control PRs with a false finding, out of `RUN.controls`. */
+	controlFps: number;
+	/** Whether this model is also the judge. */
+	judges: boolean;
 }
 
-type Scored = Pick<Arm, 'scored' | 'confirmed' | 'published' | 'falseFindings'>;
+function vendorById(id: VendorId): Vendor {
+	const vendor = VENDORS.find((entry) => entry.id === id);
 
-/** Confirmed bugs per scored PR. */
-export function bugsPerPr(arm: Scored): number {
-	return arm.confirmed / arm.scored;
+	if (!vendor) throw new Error(`No vendor "${id}" in VENDORS; add it to lib/benchmarks/data.ts.`);
+
+	return vendor;
 }
 
-/** The share of published findings the judge ruled false. */
-function falseShare(arm: Scored): number {
-	return arm.published === 0 ? 0 : arm.falseFindings / arm.published;
+function toModel(run: ModelRun): Model {
+	return {
+		...run,
+		vendorInfo: vendorById(run.vendor),
+		bugs: run.confirmed / RUN.prs,
+		recall: run.labeled / RUN.labeledBugs,
+		fp: run.published === 0 ? 0 : run.falseFindings / run.published,
+		controlFps: run.controlFpsByLanguage.reduce((sum, count) => sum + count, 0),
+		judges: run.id === JUDGE_MODEL
+	};
 }
+
+export const MODELS: readonly Model[] = RUNS.map(toModel);
 
 export function modelById(id: ModelId): Model {
 	const model = MODELS.find((entry) => entry.id === id);
 
-	if (!model) throw new Error(`No model "${id}" in MODELS; add it to lib/benchmarks/data.ts.`);
+	if (!model) throw new Error(`No model "${id}" in RUNS; add it to lib/benchmarks/data.ts.`);
 
 	return model;
-}
-
-function toResult(arm: Arm, partial: boolean): Result {
-	return {
-		...arm,
-		key: `${arm.model}-${arm.harness}-${arm.effort}${partial ? '-partial' : ''}`,
-		modelInfo: modelById(arm.model),
-		bugsPerPr: bugsPerPr(arm),
-		falseShare: falseShare(arm),
-		partial
-	};
-}
-
-/** Every arm run at `effort`, in model order, the partial run last when there is one. */
-export function resultsAt(effort: Effort, partials: readonly PartialRun[] = [SOL_PARTIAL]): Result[] {
-	const full = ARMS.filter((arm) => arm.effort === effort).map((arm) => toResult(arm, false));
-	const cut = partials.filter((run) => run.arm.effort === effort).map((run) => toResult(run.arm, true));
-
-	return [...full, ...cut];
-}
-
-/** The full arm for one model, harness and effort. */
-export function resultFor(model: ModelId, harness: Harness, effort: Effort): Result {
-	const result = resultsAt(effort, []).find((entry) => entry.model === model && entry.harness === harness);
-
-	if (!result) throw new Error(`No ${harness} ${model} arm at ${effort} in ARMS; add it to lib/benchmarks/data.ts.`);
-
-	return result;
-}
-
-/** One model's raw harness against Recoder on the same PRs. */
-export interface Lift {
-	key: string;
-	model: Model;
-	effort: Effort;
-	scored: number;
-	raw: Scored & { clusters: number };
-	recoder: Scored & { clusters: number };
-}
-
-/** Raw against Recoder for every model and effort with both arms, then the partial runs against raw on their PRs. */
-export function lifts(partials: readonly PartialRun[] = [SOL_PARTIAL]): Lift[] {
-	const paired = ARMS.filter((arm) => arm.harness === 'recoder').flatMap((recoder) => {
-		const raw = ARMS.find(
-			(arm) => arm.harness === 'raw' && arm.model === recoder.model && arm.effort === recoder.effort
-		);
-
-		if (!raw) return [];
-
-		return [
-			{
-				key: `${recoder.model}-${recoder.effort}`,
-				model: modelById(recoder.model),
-				effort: recoder.effort,
-				scored: recoder.scored,
-				raw,
-				recoder
-			}
-		];
-	});
-
-	const cut = partials.map((run) => ({
-		key: `${run.arm.model}-${run.arm.effort}-partial`,
-		model: modelById(run.arm.model),
-		effort: run.arm.effort,
-		scored: run.arm.scored,
-		raw: run.rawSamePrs,
-		recoder: run.arm
-	}));
-
-	return [...paired, ...cut];
-}
-
-/** The change from `before` to `after` as a signed share of `before`: +19%. */
-export function formatChange(before: number, after: number): string {
-	if (before === 0) return '—';
-
-	const change = Math.round(((after - before) / before) * 100);
-
-	return `${change > 0 ? '+' : ''}${change}%`;
 }
 
 export function formatBugs(value: number): string {
 	return value.toFixed(2);
 }
 
+export function formatShare(value: number): string {
+	return `${(value * 100).toFixed(1)}%`;
+}
+
+/** Cents get three places so the cheapest reviews still differ: $0.012, $0.41. */
 export function formatUsd(value: number): string {
-	return `$${value.toFixed(2)}`;
+	return value < 0.1 ? `$${value.toFixed(3)}` : `$${value.toFixed(2)}`;
 }
 
-export function formatFalse(arm: Scored): string {
-	return formatShare(falseShare(arm));
+/** Wall time as minutes and seconds: 6m 48s. */
+export function formatTime(seconds: number): string {
+	const whole = Math.round(seconds);
+
+	return `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, '0')}s`;
 }
 
-/** The name the table and the tips give an arm: the model, then the harness. */
-export function armLabel(result: Pick<Result, 'modelInfo' | 'harness'>): string {
-	return `${result.modelInfo.name} · ${HARNESS_NAME[result.harness]}`;
+export function formatTokens(kTokens: number): string {
+	return `${Math.round(kTokens)}k`;
 }
 
-export type SortKey = 'model' | 'bugsPerPr' | 'clusters' | 'labeled' | 'falseShare' | 'reviewerUsd';
-
-export type SortDirection = 'asc' | 'desc';
-
-/** What a sort compares for each column; the model column keeps the model order, raw before Recoder. */
-function sortValue(result: Result, key: SortKey): number {
-	if (key === 'model') return MODELS.indexOf(result.modelInfo) * 2 + (result.harness === 'recoder' ? 1 : 0);
-	if (key === 'labeled') return result.labeled / result.labeledTotal;
-
-	return result[key];
+/** A ratio of two positive values, one place under 10 and none above: 1.7×, 12×. */
+export function formatRatio(ratio: number): string {
+	return `${ratio >= 10 ? ratio.toFixed(0) : ratio.toFixed(1)}×`;
 }
 
-/** The rows ordered by one column. Ties keep the model order, and the partial run always sits last. */
-export function sortResults(results: readonly Result[], key: SortKey, direction: SortDirection): Result[] {
-	const sign = direction === 'asc' ? 1 : -1;
+export type MetricKey = 'bugs' | 'clusters' | 'labeled' | 'fp' | 'controlFps' | 'meanSeconds' | 'usd' | 'kTokens';
 
-	return [...results].sort((a, b) => {
-		if (a.partial !== b.partial) return a.partial ? 1 : -1;
-
-		const difference = (sortValue(a, key) - sortValue(b, key)) * sign;
-
-		return difference || sortValue(a, 'model') - sortValue(b, 'model');
-	});
+/** One number every model has, how to write it, and which way is better. */
+export interface Metric {
+	key: MetricKey;
+	label: string;
+	better: 'higher' | 'lower';
+	/** What winning on it is called: "more", "fewer", "faster", "cheaper", "leaner". */
+	word: string;
+	format: (value: number) => string;
+	/** How a difference between two models reads: "0.42", "3", "2.1 pts". */
+	delta: (value: number) => string;
 }
 
-/** Which arms a figure shows. */
-export type HarnessFilter = 'both' | Harness;
+/** The eight numbers the inspector, the compare rail and the table share, in that order. */
+export const METRICS: readonly Metric[] = [
+	{ key: 'bugs', label: 'Bugs/PR', better: 'higher', word: 'more', format: formatBugs, delta: formatBugs },
+	{ key: 'clusters', label: '±4 clusters', better: 'higher', word: 'more', format: String, delta: String },
+	{
+		key: 'labeled',
+		label: 'Labeled recall',
+		better: 'higher',
+		word: 'more',
+		format: (value) => `${value}/${RUN.labeledBugs}`,
+		delta: String
+	},
+	{
+		key: 'fp',
+		label: 'False positives',
+		better: 'lower',
+		word: 'fewer',
+		format: formatShare,
+		delta: (value) => `${(value * 100).toFixed(1)} pts`
+	},
+	{
+		key: 'controlFps',
+		label: 'Control FPs',
+		better: 'lower',
+		word: 'fewer',
+		format: (value) => `${value}/${RUN.controls}`,
+		delta: String
+	},
+	{ key: 'meanSeconds', label: 'Time/PR', better: 'lower', word: 'faster', format: formatTime, delta: formatTime },
+	{ key: 'usd', label: 'Price/PR', better: 'lower', word: 'cheaper', format: formatUsd, delta: formatUsd },
+	{ key: 'kTokens', label: 'Tokens/PR', better: 'lower', word: 'leaner', format: formatTokens, delta: formatTokens }
+];
 
-export function showsHarness(filter: HarnessFilter, harness: Harness): boolean {
-	return filter === 'both' || filter === harness;
+export function metricByKey(key: MetricKey): Metric {
+	const metric = METRICS.find((entry) => entry.key === key);
+
+	if (!metric) throw new Error(`No metric "${key}" in METRICS.`);
+
+	return metric;
+}
+
+/** The model that does best on one metric, the first in model order on a tie. */
+export function bestOn(key: MetricKey): Model {
+	const sign = metricByKey(key).better === 'higher' ? -1 : 1;
+
+	return [...MODELS].sort((a, b) => sign * (a[key] - b[key]))[0];
 }

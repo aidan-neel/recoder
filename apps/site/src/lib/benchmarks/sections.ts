@@ -1,12 +1,11 @@
 import type { NavPage } from '~/lib/docs';
 
-/** The benchmarks page's sections in page order; the ids are the anchors the nav and the search link to. */
 export const BENCHMARK_SECTIONS = [
-	{ id: 'frontier', title: 'Frontier' },
-	{ id: 'results', title: 'Results' },
-	{ id: 'lift', title: 'Raw vs Recoder' },
-	{ id: 'methodology', title: 'Methodology' },
-	{ id: 'limitations', title: 'Limitations' }
+	{ id: 'frontier', title: 'The frontier' },
+	{ id: 'leaderboard', title: 'Leaderboard' },
+	{ id: 'signals', title: 'Signal matrix' },
+	{ id: 'dataset', title: 'Dataset' },
+	{ id: 'method', title: 'Method and limits' }
 ] as const;
 
 export const BENCHMARKS_NAV: NavPage = {

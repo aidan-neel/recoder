@@ -1,40 +1,44 @@
-import { HARNESS_NAME, HELD_OUT } from './data';
-import { formatBugs, formatFalse, formatUsd, resultsAt } from './metrics';
-import { INTRO, LIMITATIONS, METHODOLOGY } from './prose';
+import { RUN } from './data';
+import { formatBugs, formatShare, formatTime, formatTokens, formatUsd, MODELS } from './metrics';
+import { INTRO, LIMITS, METHOD, MOCK_NOTE } from './prose';
 
-/** One effort's arms as a Markdown table. */
-function resultsTable(effort: 'xhigh' | 'high'): string {
-	const rows = resultsAt(effort).map((result) =>
-		[
-			result.modelInfo.name,
-			HARNESS_NAME[result.harness] + (result.partial ? ` (${result.scored} of ${HELD_OUT.prs} PRs)` : ''),
-			formatBugs(result.bugsPerPr),
-			result.clusters,
-			`${result.labeled}/${result.labeledTotal}`,
-			formatFalse(result),
-			formatUsd(result.reviewerUsd)
-		].join(' | ')
-	);
+function leaderboardTable(): string {
+	const rows = [...MODELS]
+		.sort((a, b) => b.bugs - a.bugs)
+		.map((model) =>
+			[
+				model.judges ? `${model.name} (judge)` : model.name,
+				formatBugs(model.bugs),
+				model.clusters,
+				`${model.labeled}/${RUN.labeledBugs}`,
+				formatShare(model.fp),
+				`${model.controlFps}/${RUN.controls}`,
+				formatTime(model.meanSeconds),
+				formatUsd(model.usd),
+				formatTokens(model.kTokens)
+			].join(' | ')
+		);
 
 	return [
-		'| Model | Harness | Bugs per PR | ±4 clusters | Labeled | False positives | Price per PR |',
-		'| --- | --- | --: | --: | --: | --: | --: |',
+		'| Model | Bugs/PR | ±4 clusters | Labeled | False positives | Control FPs | Time/PR | Price/PR | Tokens/PR |',
+		'| --- | --: | --: | --: | --: | --: | --: | --: | --: |',
 		...rows.map((row) => `| ${row} |`)
 	].join('\n');
 }
 
-/** The page as one Markdown document, for Copy page: the intro, both results tables, the method and the limits. */
+/** The page as one Markdown document, for Copy page. */
 export function benchmarksMarkdown(): string {
 	return [
-		'# Benchmarks',
+		`# ${RUN.name}`,
 		INTRO,
-		'## Results at xhigh',
-		resultsTable('xhigh'),
-		'## Results at high',
-		resultsTable('high'),
-		'## Methodology',
-		METHODOLOGY,
-		'## Limitations',
-		LIMITATIONS
-	].join('\n\n');
+		MOCK_NOTE,
+		'## Leaderboard',
+		leaderboardTable(),
+		'## Method',
+		METHOD,
+		'## Limits',
+		LIMITS
+	]
+		.filter(Boolean)
+		.join('\n\n');
 }

@@ -1,181 +1,236 @@
 /**
- * Recoder's held-out benchmark, December 2026. Every count here is copied
- * from the run summaries and each run's `report.json`; the rates the page
- * shows (bugs per PR, false positives) are worked out from these counts in
- * `metrics.ts`, so a figure can never disagree with the counts under it.
+ * RecoderReview v1.1: eleven models review the same 60 held-out pull requests
+ * through Recoder's two-pass default at reasoning effort high, and one judge
+ * scores every published finding. The dataset facts below are the real 60-PR
+ * set. The per-model counts in `RUNS` are design mock data at the real
+ * scales until the verified results replace them; `DATA_STATUS` marks which,
+ * and the page shows a mock pill for as long as it says `mock`. Every rate on
+ * the page is worked out from these counts in `metrics.ts`.
  */
 
-export type ModelId = 'sonnet' | 'opus' | 'terra' | 'sol';
+/** Whether `RUNS` holds placeholder counts or the verified results. */
+export const DATA_STATUS = 'mock' as const;
 
-export type Effort = 'xhigh' | 'high';
+type LanguageId = 'ts' | 'python' | 'go' | 'rust';
 
-export type Harness = 'raw' | 'recoder';
-
-export interface Model {
-	id: ModelId;
+/** One language's share of the dataset: its bug PRs, its clean controls, and how many repositories they come from. */
+export interface Language {
+	id: LanguageId;
 	name: string;
-	/** A chart token, so the color follows the theme. */
-	color: string;
+	bugPrs: number;
+	controls: number;
+	repos: number;
 }
 
-/** One reviewer configuration run once over the held-out PRs and scored by the judge. */
-export interface Arm {
-	model: ModelId;
-	harness: Harness;
-	effort: Effort;
-	/** The Recoder commit the arm ran at, or the commit whose captured prompts the raw CLI was given. */
-	commit: string;
-	/** PRs scored, out of `HELD_OUT.prs`. */
-	scored: number;
-	/** Findings the judge confirmed as real bugs: the labeled bugs found plus new ones it verified. */
+/** The run every number on the page comes from. */
+export const RUN = {
+	name: 'RecoderReview v1.1',
+	date: 'December 2026',
+	prs: 60,
+	bugPrs: 48,
+	controls: 12,
+	labeledBugs: 48,
+	repos: 36,
+	effort: 'high',
+	harness: 'Recoder two-pass default',
+	judge: 'Gemini 4 Neon',
+	judgeEffort: 'high'
+} as const;
+
+/** The 60 PRs by language, in page order; each language holds 12 bug PRs and 3 clean controls. */
+export const LANGUAGES: readonly Language[] = [
+	{ id: 'ts', name: 'TypeScript', bugPrs: 12, controls: 3, repos: 8 },
+	{ id: 'python', name: 'Python', bugPrs: 12, controls: 3, repos: 9 },
+	{ id: 'go', name: 'Go', bugPrs: 12, controls: 3, repos: 10 },
+	{ id: 'rust', name: 'Rust', bugPrs: 12, controls: 3, repos: 9 }
+];
+
+/** Where the 60 PRs come from. */
+export const SOURCES = [
+	{ name: 'RecoderReview v1 held-out PRs', bugPrs: 18, controls: 4 },
+	{ name: 'SZZ bug introductions, checked by hand', bugPrs: 30, controls: 0 },
+	{ name: 'Clean controls', bugPrs: 0, controls: 8 }
+] as const;
+
+export type VendorId = 'openai' | 'anthropic' | 'google' | 'deepseek' | 'meta';
+
+export type Shape = 'circle' | 'square' | 'diamond' | 'triangle' | 'hexagon';
+
+/** A model family: its name, its fixed color token and its mark, so identity never rests on hue alone. */
+export interface Vendor {
+	id: VendorId;
+	name: string;
+	color: string;
+	shape: Shape;
+}
+
+/** In the validated palette order: neighbors in this list stay apart for color-blind readers in both themes. */
+export const VENDORS: readonly Vendor[] = [
+	{ id: 'openai', name: 'OpenAI', color: 'var(--v-openai)', shape: 'circle' },
+	{ id: 'anthropic', name: 'Anthropic', color: 'var(--v-anthropic)', shape: 'square' },
+	{ id: 'google', name: 'Google', color: 'var(--v-google)', shape: 'diamond' },
+	{ id: 'deepseek', name: 'DeepSeek', color: 'var(--v-deepseek)', shape: 'triangle' },
+	{ id: 'meta', name: 'Meta', color: 'var(--v-meta)', shape: 'hexagon' }
+];
+
+export type ModelId =
+	'sol' | 'astra' | 'terra' | 'opus' | 'sonnet' | 'haiku' | 'flash' | 'ember' | 'neon' | 'hydrogen' | 'carbon';
+
+/** Per language, in `LANGUAGES` order. */
+type ByLanguage = readonly [ts: number, python: number, go: number, rust: number];
+
+/** One model's run over all 60 PRs. */
+export interface ModelRun {
+	id: ModelId;
+	name: string;
+	/** The name a sentence uses once the family is clear: "Sol", "Neon". */
+	short: string;
+	vendor: VendorId;
+	/** Findings the judge confirmed as real bugs: labeled bugs found plus new ones it verified. */
 	confirmed: number;
 	/** Confirmed findings after merging those in one file within 4 lines of each other. */
 	clusters: number;
-	/** Labeled bugs found. */
+	/** Labeled bugs found, out of `RUN.labeledBugs`. */
 	labeled: number;
-	/** Labeled bugs in the PRs this arm scored. */
-	labeledTotal: number;
 	/** Findings the reviewer published. */
 	published: number;
 	/** Published findings the judge ruled false. */
 	falseFindings: number;
-	/** Findings on the clean control PRs the judge ruled false. */
-	controlFalsePositives: number;
+	/** Mean and median wall time per PR, in seconds. */
+	meanSeconds: number;
+	p50Seconds: number;
 	/** The reviewer's list-price token cost per PR, in US dollars. */
-	reviewerUsd: number;
-	/** The reviewer and the judge together, per PR. */
-	totalUsd: number;
+	usd: number;
+	/** Tokens per PR, in thousands. */
+	kTokens: number;
+	/** Labeled bugs found in each language, out of its `bugPrs`. */
+	labeledByLanguage: ByLanguage;
+	/** Clean control PRs with a false finding in each language, out of its `controls`. */
+	controlFpsByLanguage: ByLanguage;
 }
 
-/** A run cut short: how far it got and the raw harness on the same PRs, for a fair comparison. */
-export interface PartialRun {
-	arm: Arm;
-	reason: string;
-	rawSamePrs: Pick<Arm, 'scored' | 'confirmed' | 'clusters' | 'published' | 'falseFindings' | 'controlFalsePositives'>;
-}
-
-export const MODELS: readonly Model[] = [
-	{ id: 'sonnet', name: 'Claude Sonnet 5.5', color: 'var(--chart-2)' },
-	{ id: 'opus', name: 'Claude Opus 5.5', color: 'var(--chart-5)' },
-	{ id: 'terra', name: 'GPT-6.1 Terra', color: 'var(--chart-3)' },
-	{ id: 'sol', name: 'GPT-6.2 Sol', color: 'var(--chart-1)' }
+type Row = [
+	id: ModelId,
+	name: string,
+	short: string,
+	vendor: VendorId,
+	counts: [confirmed: number, clusters: number, labeled: number, published: number, falseFindings: number],
+	cost: [meanSeconds: number, p50Seconds: number, usd: number, kTokens: number],
+	labeledByLanguage: ByLanguage,
+	controlFpsByLanguage: ByLanguage
 ];
 
-export const EFFORTS: readonly Effort[] = ['xhigh', 'high'];
-
-export const HARNESS_NAME: Record<Harness, string> = { raw: 'Raw harness', recoder: 'Recoder' };
-
-/** The split every result on the page is scored on. */
-export const HELD_OUT = {
-	prs: 22,
-	bugPrs: 18,
-	controls: 4,
-	labeledBugs: 18,
-	curated: 57,
-	curatedRepos: 21,
-	devPrs: 22,
-	judge: 'GPT-6.1 Terra, high effort',
-	date: 'December 2026'
-} as const;
-
-/** The held-out PRs' case ids in `real-pr-curated`, for `bench run --only`. */
-export const HELD_OUT_CASES = [
-	'case-004',
-	'case-008',
-	'case-013',
-	'case-016',
-	'case-018',
-	'case-020',
-	'case-021',
-	'case-022',
-	'case-024',
-	'case-025',
-	'case-026',
-	'case-037',
-	'case-038',
-	'case-039',
-	'case-040',
-	'case-041',
-	'case-042',
-	'case-043',
-	'case-049',
-	'case-050',
-	'case-054',
-	'case-057'
-] as const;
-
-/** The held-out PRs by language: bug PRs and clean controls, and the repositories they come from. */
-export const LANGUAGES = [
-	{ name: 'TypeScript', bugPrs: 8, controls: 0, repos: ['kysely-org/kysely', 'sindresorhus/ky'] },
-	{ name: 'Python', bugPrs: 5, controls: 2, repos: ['psf/black', 'pallets/click', 'psf/requests'] },
-	{ name: 'Go', bugPrs: 4, controls: 1, repos: ['go-resty/resty', 'go-chi/chi'] },
-	{ name: 'Rust', bugPrs: 1, controls: 1, repos: ['tokio-rs/bytes'] }
-] as const;
-
-const RAW_CAPTURES = '1bac3aa1';
-
-/** The two-pass default (PR #281). Sonnet and Opus ran it at a5df9293 behind its flag, with byte-identical prompts. */
-const TWO_PASS = 'cf31d518';
-
-const NATIVE_HIGH = 'cba86bcd';
-
-/** An arm's counts, in the column order of the table below. */
-type Counts = readonly [
-	confirmed: number,
-	clusters: number,
-	labeled: number,
-	published: number,
-	falseFindings: number,
-	controlFalsePositives: number,
-	reviewerUsd: number,
-	totalUsd: number
+/** Design mock data at the real scales. Phase 4 replaces these rows with the verified 60-PR counts. */
+const ROWS: readonly Row[] = [
+	['sol', 'GPT-6.2 Sol', 'Sol', 'openai', [162, 104, 29, 181, 12], [408, 312, 0.41, 612], [9, 7, 7, 6], [1, 0, 1, 0]],
+	[
+		'astra',
+		'GPT-6.2 Astra',
+		'Astra',
+		'openai',
+		[131, 92, 26, 142, 7],
+		[220, 175, 0.19, 388],
+		[7, 5, 7, 7],
+		[0, 0, 1, 0]
+	],
+	[
+		'terra',
+		'GPT-6.1 Terra',
+		'Terra',
+		'openai',
+		[104, 86, 25, 118, 4],
+		[245, 200, 0.1, 455],
+		[7, 7, 6, 5],
+		[0, 0, 0, 0]
+	],
+	[
+		'opus',
+		'Claude Opus 5.5',
+		'Opus',
+		'anthropic',
+		[74, 63, 21, 86, 3],
+		[330, 281, 0.54, 298],
+		[6, 5, 4, 6],
+		[0, 0, 0, 0]
+	],
+	[
+		'sonnet',
+		'Claude Sonnet 5.5',
+		'Sonnet',
+		'anthropic',
+		[97, 80, 23, 113, 3],
+		[232, 185, 0.37, 341],
+		[6, 6, 5, 6],
+		[0, 0, 0, 0]
+	],
+	[
+		'haiku',
+		'Claude Haiku 5.5',
+		'Haiku',
+		'anthropic',
+		[61, 52, 16, 79, 9],
+		[108, 91, 0.07, 236],
+		[4, 5, 4, 3],
+		[1, 0, 1, 0]
+	],
+	[
+		'flash',
+		'DeepSeek V4.1 Flash',
+		'Flash',
+		'deepseek',
+		[83, 69, 19, 104, 10],
+		[146, 118, 0.021, 402],
+		[3, 6, 6, 4],
+		[1, 1, 1, 0]
+	],
+	['ember', 'Muse Ember 1.1', 'Ember', 'meta', [70, 60, 17, 92, 11], [96, 72, 0.012, 287], [6, 4, 3, 4], [1, 1, 1, 0]],
+	['neon', 'Gemini 4 Neon', 'Neon', 'google', [118, 90, 26, 131, 6], [298, 242, 0.28, 521], [6, 5, 8, 7], [0, 0, 1, 0]],
+	[
+		'hydrogen',
+		'Gemini 4 Hydrogen',
+		'Hydrogen',
+		'google',
+		[92, 77, 22, 108, 7],
+		[170, 134, 0.09, 377],
+		[4, 5, 7, 6],
+		[0, 0, 1, 0]
+	],
+	[
+		'carbon',
+		'Gemini 4 Carbon',
+		'Carbon',
+		'google',
+		[66, 57, 15, 88, 12],
+		[82, 64, 0.018, 214],
+		[3, 4, 5, 3],
+		[1, 1, 1, 1]
+	]
 ];
 
-/** One full held-out arm: all 22 PRs scored, all 18 labeled bugs in play. */
-function arm(model: ModelId, harness: Harness, effort: Effort, commit: string, counts: Counts): Arm {
-	const [confirmed, clusters, labeled, published, falseFindings, controlFalsePositives, reviewerUsd, totalUsd] = counts;
+export const RUNS: readonly ModelRun[] = ROWS.map(
+	([id, name, short, vendor, counts, cost, labeledByLanguage, controlFpsByLanguage]) => {
+		const [confirmed, clusters, labeled, published, falseFindings] = counts;
+		const [meanSeconds, p50Seconds, usd, kTokens] = cost;
 
-	return {
-		model,
-		harness,
-		effort,
-		commit,
-		scored: HELD_OUT.prs,
-		labeledTotal: HELD_OUT.labeledBugs,
-		confirmed,
-		clusters,
-		labeled,
-		published,
-		falseFindings,
-		controlFalsePositives,
-		reviewerUsd,
-		totalUsd
-	};
-}
+		return {
+			id,
+			name,
+			short,
+			vendor,
+			confirmed,
+			clusters,
+			labeled,
+			published,
+			falseFindings,
+			meanSeconds,
+			p50Seconds,
+			usd,
+			kTokens,
+			labeledByLanguage,
+			controlFpsByLanguage
+		};
+	}
+);
 
-export const ARMS: readonly Arm[] = [
-	arm('sonnet', 'raw', 'xhigh', RAW_CAPTURES, [32, 27, 8, 34, 1, 0, 0.2518, 0.2565]),
-	arm('sonnet', 'recoder', 'xhigh', TWO_PASS, [38, 30, 8, 40, 1, 0, 0.3069, 0.313]),
-	arm('opus', 'raw', 'xhigh', RAW_CAPTURES, [27, 23, 8, 30, 1, 0, 0.4557, 0.4614]),
-	arm('opus', 'recoder', 'xhigh', TWO_PASS, [31, 24, 9, 36, 1, 0, 0.6506, 0.6565]),
-	arm('terra', 'raw', 'xhigh', RAW_CAPTURES, [33, 26, 8, 36, 3, 0, 0.0539, 0.0589]),
-	arm('terra', 'recoder', 'xhigh', TWO_PASS, [49, 33, 9, 52, 2, 0, 0.112, 0.1193]),
-	arm('sol', 'raw', 'xhigh', RAW_CAPTURES, [63, 40, 10, 73, 5, 0, 0.2572, 0.2653]),
-	arm('sonnet', 'raw', 'high', RAW_CAPTURES, [29, 25, 8, 31, 1, 0, 0.158, 0.1623]),
-	arm('sonnet', 'recoder', 'high', NATIVE_HIGH, [35, 29, 8, 43, 1, 0, 0.3678, 0.3735]),
-	arm('opus', 'raw', 'high', RAW_CAPTURES, [20, 19, 7, 22, 1, 0, 0.2511, 0.255]),
-	arm('opus', 'recoder', 'high', NATIVE_HIGH, [23, 22, 7, 29, 1, 0, 0.5199, 0.5245]),
-	arm('terra', 'raw', 'high', RAW_CAPTURES, [31, 25, 9, 34, 3, 0, 0.0365, 0.0411]),
-	arm('terra', 'recoder', 'high', NATIVE_HIGH, [37, 33, 10, 46, 1, 0, 0.0992, 0.1052])
-];
-
-/** GPT-6.2 Sol on Recoder's two-pass default at xhigh: the Codex account's usage window ran out after 7 PRs. */
-export const SOL_PARTIAL: PartialRun = {
-	arm: {
-		...arm('sol', 'recoder', 'xhigh', TWO_PASS, [24, 13, 3, 30, 5, 1, 0.4237, 0.434]),
-		scored: 7,
-		labeledTotal: 5
-	},
-	reason: 'The Codex usage window ran out after 7 of 22 PRs; the other 15 were not resumed.',
-	rawSamePrs: { scored: 7, confirmed: 16, clusters: 10, published: 20, falseFindings: 3, controlFalsePositives: 0 }
-};
+/** The model that is also the judge, so its own row carries the self-judging caveat. */
+export const JUDGE_MODEL: ModelId = 'neon';

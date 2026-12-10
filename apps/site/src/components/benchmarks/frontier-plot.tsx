@@ -1,245 +1,298 @@
 'use client';
 
-import { ChartTip, useWidth, type ChartTipRow } from '@recoder/ui';
-import { useState } from 'react';
+import { AnimatePresence, motion, useReducedMotionConfig, type Transition } from 'motion/react';
+import { pointAt, share, type Frame, type XAxis, type YAxis } from '~/lib/benchmarks/axes';
+import { bridgeNote, bridgeShape, noteWidth } from '~/lib/benchmarks/bridge';
+import type { ModelId } from '~/lib/benchmarks/data';
+import { labelWidth, placeLabels } from '~/lib/benchmarks/labels';
+import { metricByKey, type Model } from '~/lib/benchmarks/metrics';
+import { shapePath } from '~/lib/benchmarks/shapes';
 
-import { HARNESS_NAME, HELD_OUT, SOL_PARTIAL, type ModelId } from '~/lib/benchmarks/data';
-import {
-	axesFor,
-	bugsY,
-	frameOf,
-	labelWidth,
-	placeLabels,
-	priceX,
-	TIP_HEIGHT,
-	TIP_TALL,
-	tipPosition,
-	type Axes,
-	type Frame
-} from '~/lib/benchmarks/frontier-layout';
-import { armLabel, bugsPerPr, formatBugs, formatFalse, formatUsd, type Result } from '~/lib/benchmarks/metrics';
+import { useFocus, usePick } from './focus-context';
 
-/** A drawn point: its result and where it sits. */
-interface Point {
-	result: Result;
-	x: number;
-	y: number;
+/** Every point leaves together and lands together on the `--ease-move` curve over `--dur-morph`. */
+export const MORPH_MS = 460;
+
+const MOVE: Transition = { duration: MORPH_MS / 1000, ease: [0.65, 0, 0.35, 1] };
+const DRAW: Transition = { duration: 0.52, ease: [0.23, 1, 0.32, 1] };
+const ARC: Transition = { duration: 0.42, ease: [0.65, 0, 0.35, 1] };
+const SETTLE: Transition = { duration: 0.17, ease: [0.23, 1, 0.32, 1] };
+const FADE: Transition = { duration: 0.15, ease: [0.23, 1, 0.32, 1] };
+const STILL: Transition = { duration: 0 };
+const MARK_RADIUS = 6;
+
+interface PlotProps {
+	width: number;
+	height: number;
+	x: XAxis;
+	y: YAxis;
+	models: readonly Model[];
+	visible: ReadonlySet<ModelId>;
+	frontier: readonly Model[];
+	/** True while the points travel to new axes: labels, the line and the arc wait until they land. */
+	moving: boolean;
 }
 
-const NARROW = 560;
-
-/** The figures a point's tip lists under its heading. */
-function tipRows(result: Result): ChartTipRow[] {
-	const rows: ChartTipRow[] = [
-		{ id: 'clusters', label: '±4-line clusters', value: String(result.clusters) },
-		{ id: 'labeled', label: 'Labeled bugs found', value: `${result.labeled} of ${result.labeledTotal}` },
-		{ id: 'false', label: 'False positives', value: formatFalse(result) },
-		{ id: 'price', label: 'Price per PR', value: formatUsd(result.reviewerUsd) },
-		{ id: 'total', label: 'With the judge', value: formatUsd(result.totalUsd) },
-		{ id: 'controls', label: 'Control false positives', value: String(result.controlFalsePositives) }
-	];
-
-	if (!result.partial) return rows;
-
-	return [
-		{ id: 'scored', label: 'PRs scored', value: `${result.scored} of ${HELD_OUT.prs}` },
-		{ id: 'same', label: 'Raw on the same PRs', value: formatBugs(bugsPerPr(SOL_PARTIAL.rawSamePrs)) },
-		...rows
-	];
+function frameFor(width: number, height: number): Frame {
+	return { left: 52, right: width - 16, top: 30, bottom: height - 44 };
 }
 
-function Grid({ frame, axes }: { frame: Frame; axes: Axes }) {
+function Grid({ frame, x, y }: { frame: Frame; x: XAxis; y: YAxis }) {
+	const reduced = useReducedMotionConfig();
+	const fade = reduced ? STILL : { duration: 0.23, ease: [0.23, 1, 0.32, 1] as const };
+	const across = frame.right - frame.left;
+	const down = frame.bottom - frame.top;
+
 	return (
 		<g aria-hidden>
-			{axes.bugTicks.map((tick) => (
-				<g key={`y${tick}`}>
-					<line
-						data-part={tick === 0 ? 'baseline' : 'grid'}
-						x1={frame.left}
-						x2={frame.right}
-						y1={bugsY(frame, axes, tick)}
-						y2={bugsY(frame, axes, tick)}
-					/>
-					<text
-						data-part="tick"
-						x={frame.left - 10}
-						y={bugsY(frame, axes, tick)}
-						textAnchor="end"
-						dominantBaseline="central"
-					>
-						{tick === 0 ? '0' : tick.toFixed(1)}
-					</text>
-				</g>
-			))}
-			{axes.priceTicks.map((tick) => (
-				<g key={`x${tick}`}>
-					<line
-						data-part="grid"
-						x1={priceX(frame, axes, tick)}
-						x2={priceX(frame, axes, tick)}
-						y1={frame.top}
-						y2={frame.bottom}
-					/>
-					<text data-part="tick" x={priceX(frame, axes, tick)} y={frame.bottom + 18} textAnchor="middle">
-						{formatUsd(tick)}
-					</text>
-				</g>
-			))}
-			<text data-part="axis-title" x={frame.left - 30} y={frame.top - 16}>
-				Bugs per PR
-			</text>
-			<text data-part="axis-title" x={frame.right} y={frame.bottom + 44} textAnchor="end">
-				Price per PR · Cheaper →
-			</text>
-		</g>
-	);
-}
-
-interface FrontierPlotProps {
-	/** The points drawn. */
-	results: readonly Result[];
-	/** The points the axes fit, shown or not, so hiding a model or a harness never rescales the plot. */
-	scale: readonly Result[];
-	highlight: ModelId | null;
-	onHighlight: (model: ModelId | null) => void;
-}
-
-/**
- * The frontier: bugs per PR up the side and price per PR across, cheaper to
- * the right. Each model's raw harness is a ring and Recoder a filled dot,
- * joined by a line; a partial run is a dashed ring. Hovering or focusing a
- * point brings its model forward and shows its figures.
- */
-export function FrontierPlot({ results, scale, highlight, onHighlight }: FrontierPlotProps) {
-	const [ref, width] = useWidth<HTMLDivElement>();
-	const [active, setActive] = useState<string | null>(null);
-	const height = width > 0 && width < NARROW ? 340 : 420;
-	const frame = frameOf(width, height);
-	const axes = axesFor(scale.map((result) => ({ price: result.reviewerUsd, bugs: result.bugsPerPr })));
-
-	const points: Point[] = results.map((result) => ({
-		result,
-		x: priceX(frame, axes, result.reviewerUsd),
-		y: bugsY(frame, axes, result.bugsPerPr)
-	}));
-
-	const pairs = points.flatMap((point) => {
-		const raw = points.find(
-			(other) => other.result.model === point.result.model && other.result.harness === 'raw' && !other.result.partial
-		);
-
-		return point.result.harness === 'recoder' && !point.result.partial && raw ? [{ from: raw, to: point }] : [];
-	});
-
-	const paired = new Set(pairs.map(({ from }) => from.result.key));
-	const leads = points.filter((point) => !paired.has(point.result.key));
-
-	const labelText = (result: Result) =>
-		result.partial ? `${result.modelInfo.name} · ${result.scored} PRs` : result.modelInfo.name;
-
-	const labels = placeLabels(
-		leads.map((point) => ({
-			id: point.result.key,
-			x: point.x,
-			y: point.y,
-			width: labelWidth(labelText(point.result)),
-			height: 20
-		})),
-		frame
-	);
-
-	const shown = points.find((point) => point.result.key === active) ?? null;
-	const tip = shown ? tipPosition(shown, { width, height }, shown.result.partial ? TIP_TALL : TIP_HEIGHT) : null;
-	const dim = (model: ModelId) => (highlight !== null && highlight !== model) || undefined;
-
-	/** Brings a point's model forward and opens its tip, or clears both. */
-	function focus(point: Point | null): void {
-		setActive(point?.result.key ?? null);
-		onHighlight(point?.result.model ?? null);
-	}
-
-	return (
-		<div ref={ref} className="bench-frontier">
-			{width > 0 ? (
-				<svg width={width} height={height} role="group" aria-label="Bugs per PR against price per PR">
-					<Grid frame={frame} axes={axes} />
-					{pairs.map(({ from, to }) => (
-						<line
-							key={`${to.result.key}-pair`}
-							data-part="pair"
-							data-dim={dim(to.result.model)}
-							x1={from.x}
-							y1={from.y}
-							x2={to.x}
-							y2={to.y}
-							style={{ stroke: to.result.modelInfo.color }}
-						/>
-					))}
-					{points.map((point) => (
-						<g
-							key={point.result.key}
-							data-part="point"
-							data-dim={dim(point.result.model)}
-							data-harness={point.result.harness}
-							data-partial={point.result.partial || undefined}
-							data-active={point.result.key === active || undefined}
-							tabIndex={0}
-							role="img"
-							aria-label={`${armLabel(point.result)}: ${formatBugs(point.result.bugsPerPr)} bugs per PR at ${formatUsd(point.result.reviewerUsd)} per PR`}
-							onPointerEnter={() => focus(point)}
-							onPointerLeave={() => focus(null)}
-							onFocus={() => focus(point)}
-							onBlur={() => focus(null)}
-							style={{ color: point.result.modelInfo.color }}
-						>
-							<circle data-part="hit" cx={point.x} cy={point.y} r={14} />
-							<circle data-part="dot" cx={point.x} cy={point.y} r={point.result.harness === 'raw' ? 4.5 : 5.5} />
-						</g>
-					))}
-					{labels.map((box) => {
-						const point = leads.find((lead) => lead.result.key === box.id);
-
-						if (!point) return null;
+			<AnimatePresence initial={false}>
+				<motion.g key={y.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
+					{y.ticks.map((tick) => {
+						const at = frame.bottom - share(y, tick) * down;
 
 						return (
-							<g
-								key={box.id}
-								data-part="label"
-								data-dim={dim(point.result.model)}
-								aria-hidden
-								style={{ color: point.result.modelInfo.color }}
-							>
-								<rect
-									x={box.x - box.width / 2}
-									y={box.y - box.height / 2}
-									width={box.width}
-									height={box.height}
-									rx={5}
-								/>
-								<text x={box.x} y={box.y} textAnchor="middle" dominantBaseline="central">
-									{labelText(point.result)}
+							<g key={tick}>
+								<line data-part="grid" x1={frame.left} x2={frame.right} y1={at} y2={at} />
+								<text data-part="tick" x={frame.left - 10} y={at} textAnchor="end" dominantBaseline="central">
+									{y.tick(tick)}
 								</text>
 							</g>
 						);
 					})}
-				</svg>
-			) : (
-				<div className="bench-frontier-placeholder" />
-			)}
-			{shown && tip ? (
-				<div data-ui="chart-tooltip" style={{ transform: `translate(${tip.left}px, ${tip.top}px)` }}>
-					<ChartTip
-						heading={armLabel(shown.result)}
-						value={`${formatBugs(shown.result.bugsPerPr)} / PR`}
-						rows={tipRows(shown.result)}
+					<text data-part="axis" x={frame.left - 10} y={frame.top - 16} textAnchor="start">
+						{y.title} ↑
+					</text>
+				</motion.g>
+				<motion.g key={x.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
+					{x.ticks.map((tick) => {
+						const at = frame.right - share(x, tick) * across;
+
+						return (
+							<g key={tick}>
+								<line data-part="grid" x1={at} x2={at} y1={frame.top} y2={frame.bottom} />
+								<text data-part="tick" x={at} y={frame.bottom + 18} textAnchor="middle">
+									{x.tick(tick)}
+								</text>
+							</g>
+						);
+					})}
+					<text data-part="axis" x={frame.right} y={frame.bottom + 38} textAnchor="end">
+						{x.title}, {x.word} →
+					</text>
+				</motion.g>
+			</AnimatePresence>
+			<line data-part="baseline" x1={frame.left} x2={frame.right} y1={frame.bottom} y2={frame.bottom} />
+		</g>
+	);
+}
+
+type Positions = ReadonlyMap<ModelId, { x: number; y: number }>;
+
+function FrontierLine({
+	frontier,
+	positions,
+	hot
+}: {
+	frontier: readonly Model[];
+	positions: Positions;
+	hot: boolean;
+}) {
+	const reduced = useReducedMotionConfig();
+
+	const d = frontier
+		.map((model, index) => {
+			const point = positions.get(model.id);
+
+			return point ? `${index === 0 ? 'M' : 'L'}${point.x},${point.y}` : '';
+		})
+		.join('');
+
+	return (
+		<motion.path
+			data-part="frontier"
+			data-hot={hot || undefined}
+			d={d}
+			initial={{ pathLength: 0, opacity: 1 }}
+			animate={{ pathLength: 1, opacity: 1 }}
+			exit={{ opacity: 0, transition: reduced ? STILL : FADE }}
+			transition={reduced ? STILL : DRAW}
+		/>
+	);
+}
+
+function Bridge({
+	a,
+	b,
+	x,
+	y,
+	frame,
+	positions
+}: {
+	a: Model;
+	b: Model;
+	x: XAxis;
+	y: YAxis;
+	frame: Frame;
+	positions: Positions;
+}) {
+	const reduced = useReducedMotionConfig();
+	const from = positions.get(a.id);
+	const to = positions.get(b.id);
+
+	if (!from || !to) return null;
+
+	const note = bridgeNote(a, b, x, y);
+	const shape = bridgeShape(from, to, frame, note);
+	const after = reduced ? STILL : { ...FADE, delay: ARC.duration };
+	const width = noteWidth(note);
+
+	return (
+		<motion.g data-part="bridge" initial={{ opacity: 1 }} exit={{ opacity: 0, transition: reduced ? STILL : FADE }}>
+			<motion.path
+				data-part="bridge-arc"
+				d={shape.d}
+				initial={{ pathLength: 0 }}
+				animate={{ pathLength: 1 }}
+				transition={reduced ? STILL : ARC}
+			/>
+			<motion.g initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={after}>
+				<path
+					data-part="bridge-head"
+					d="M0,0L-7,-3.5L-7,3.5Z"
+					transform={`translate(${shape.head.x},${shape.head.y}) rotate(${shape.head.angle})`}
+				/>
+				<g transform={`translate(${shape.note.x},${shape.note.y})`}>
+					<rect data-part="bridge-pill" x={-width / 2} y={-11} width={width} height={22} rx={6} />
+					<text data-part="bridge-text" textAnchor="middle" dominantBaseline="central">
+						{note}
+					</text>
+				</g>
+			</motion.g>
+		</motion.g>
+	);
+}
+
+/** The frontier chart: grid, frontier line, one mark per model, labels that never collide, and the compare arc. */
+export function FrontierPlot({ width, height, x, y, models, visible, frontier, moving }: PlotProps) {
+	const reduced = useReducedMotionConfig();
+	const { focusId, selection, hover } = useFocus();
+	const pick = usePick();
+	const frame = frameFor(width, height);
+	const positions: Positions = new Map(models.map((model) => [model.id, pointAt(frame, x, y, model)]));
+	const onFrontier = new Set(frontier.map((model) => model.id));
+	const pair = selection.mode === 'compare' ? [selection.a, selection.b] : [];
+	const lit = (id: ModelId) => (selection.mode === 'compare' ? pair.includes(id) || focusId === id : focusId === id);
+	const dimming = selection.mode === 'compare' || focusId !== null;
+	const shown = models.filter((model) => visible.has(model.id));
+
+	const ordered = [...shown].sort(
+		(first, second) =>
+			Number(onFrontier.has(second.id)) - Number(onFrontier.has(first.id)) || second[y.key] - first[y.key]
+	);
+
+	const labels = placeLabels(
+		ordered.map((model) => {
+			const point = positions.get(model.id) ?? { x: 0, y: 0 };
+
+			return { id: model.id, x: point.x, y: point.y, width: labelWidth(model.short) };
+		}),
+		frame,
+		MARK_RADIUS + 2,
+		frontier.map((model) => positions.get(model.id) ?? { x: 0, y: 0 })
+	);
+
+	const byId = new Map(models.map((model) => [model.id, model]));
+	const a = selection.mode === 'compare' ? byId.get(selection.a) : undefined;
+	const b = selection.mode === 'compare' && selection.b ? byId.get(selection.b) : undefined;
+	const bridged = a && b && visible.has(a.id) && visible.has(b.id) && !moving;
+
+	return (
+		<svg
+			className="bench-plot"
+			width={width}
+			height={height}
+			role="group"
+			aria-label={`${metricByKey(y.key).label} against ${x.label}`}
+			data-moving={moving || undefined}
+		>
+			<Grid frame={frame} x={x} y={y} />
+			<AnimatePresence>
+				{!moving && (
+					<FrontierLine
+						key={`${x.id}:${y.id}:${frontier.map((model) => model.id).join()}`}
+						frontier={frontier}
+						positions={positions}
+						hot={focusId !== null && onFrontier.has(focusId)}
 					/>
-				</div>
-			) : null}
-			<span className="sr-only" aria-live="polite">
-				{shown
-					? `${shown.result.modelInfo.name}, ${HARNESS_NAME[shown.result.harness]}: ${formatBugs(shown.result.bugsPerPr)} bugs per PR`
-					: ''}
-			</span>
-		</div>
+				)}
+			</AnimatePresence>
+			<AnimatePresence>
+				{bridged && <Bridge key={`${a.id}:${b.id}`} a={a} b={b} x={x} y={y} frame={frame} positions={positions} />}
+			</AnimatePresence>
+			{models.map((model) => {
+				const point = positions.get(model.id) ?? { x: 0, y: 0 };
+				const hidden = !visible.has(model.id);
+
+				return (
+					<motion.g
+						key={model.id}
+						className="bench-point"
+						data-hollow={!onFrontier.has(model.id) || undefined}
+						data-dim={(dimming && !lit(model.id)) || undefined}
+						data-lit={lit(model.id) || undefined}
+						data-hidden={hidden || undefined}
+						style={{ color: model.vendorInfo.color }}
+						initial={false}
+						animate={{ x: point.x, y: point.y }}
+						transition={reduced ? STILL : MOVE}
+						tabIndex={hidden ? -1 : 0}
+						role="button"
+						aria-label={`${model.name}: ${metricByKey(y.key).format(model[y.key])} ${y.label}, ${metricByKey(x.key).format(model[x.key])} ${x.label}`}
+						aria-pressed={lit(model.id)}
+						onPointerEnter={() => hover(model.id)}
+						onPointerLeave={() => hover(null)}
+						onFocus={() => hover(model.id)}
+						onBlur={() => hover(null)}
+						onClick={(event) => pick(event, model.id)}
+						onKeyDown={(event) => {
+							if (event.key !== 'Enter' && event.key !== ' ') return;
+
+							event.preventDefault();
+							pick(event, model.id);
+						}}
+					>
+						<circle data-part="hit" r={14} />
+						<circle data-part="ring" r={11} />
+						<path data-part="mark" d={shapePath(model.vendorInfo.shape, MARK_RADIUS)} />
+					</motion.g>
+				);
+			})}
+			<motion.g
+				aria-hidden
+				data-part="labels"
+				initial={false}
+				animate={{ opacity: moving ? 0 : 1 }}
+				transition={reduced || moving ? STILL : SETTLE}
+			>
+				{labels.map((label) => {
+					const model = byId.get(label.id as ModelId);
+
+					if (!model) return null;
+
+					return (
+						<text
+							key={label.id}
+							data-part="label"
+							data-dim={(dimming && !lit(model.id)) || undefined}
+							x={label.x}
+							y={label.y}
+							dominantBaseline="central"
+						>
+							{model.short}
+						</text>
+					);
+				})}
+			</motion.g>
+		</svg>
 	);
 }
