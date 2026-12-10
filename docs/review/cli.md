@@ -105,7 +105,7 @@ For automation, set the reviewer and judge to installed CLI model IDs:
 
 ```sh
 recoder -p bench run --dataset real-pr-curated --only case-001 \
-  --mode native --reviewer codex:gpt-6.1-terra --judge claude-code:sonnet \
+  --mode native --reviewer codex:gpt-6.1-terra --judge devin:gemini-4-neon-high \
   --concurrency 1 --budget-cap 50 --yes
 recoder bench run --resume /path/to/run-directory --yes
 ```

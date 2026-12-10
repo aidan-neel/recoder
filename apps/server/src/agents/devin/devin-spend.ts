@@ -6,14 +6,21 @@ import { readExport, tokenUsage } from './devin-output';
 
 type Env = Record<string, string | undefined>;
 
+/** The catalog id of each Devin model family whose non-priority effort variants all share its price. */
+const CATALOG_FAMILIES: Record<string, string> = {
+	'gpt-6-1-terra': 'gpt-6.1-terra',
+	'gpt-6-2-astra': 'gpt-6.2-astra',
+	'claude-haiku-5-5': 'claude-haiku-5.5',
+	'gemini-4-neon': 'gemini-4-neon',
+	'gemini-4-hydrogen': 'gemini-4-hydrogen',
+	'gemini-4-carbon': 'gemini-4-carbon'
+};
+
 /** These non-priority Devin variants share the catalog price of their base model. */
 export function devinCatalogModel(model: string): string {
-	const match = /^(gpt-6-1-terra|claude-haiku-5-5)-(?:low|medium|high|xhigh|max)$/.exec(model);
+	const family = /^(.+)-(?:low|medium|high|xhigh|max)$/.exec(model)?.[1];
 
-	if (match?.[1] === 'gpt-6-1-terra') return 'gpt-6.1-terra';
-	if (match?.[1] === 'claude-haiku-5-5') return 'claude-haiku-5.5';
-
-	return model;
+	return (family && CATALOG_FAMILIES[family]) ?? model;
 }
 
 function exportUsage(file: string) {
