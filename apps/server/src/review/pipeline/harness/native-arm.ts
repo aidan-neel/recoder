@@ -95,17 +95,12 @@ function specModel({ model, effort, vendorPrompt }: NativePassSpec): NativeModel
 	return { ...nativeModel(configForModel(model, effort)), ...(vendorPrompt && { vendorPrompt }) };
 }
 
-/** The adapters whose native review sends a `followUp` after a cached prompt, which an exclusion pass needs. */
-const FOLLOW_UP_AGENTS = new Set(['claude-code', 'codex']);
-
 /**
  * The default passes: two plain passes on the review model with the CLI's own system prompt, the raw harness's setup,
- * the second excluding the first's findings. A reviewer CLI that cannot send the exclusion after the cached prompt
- * runs one plain pass.
+ * the second excluding the first's findings. Every native reviewer sends the exclusion after the prompt the passes
+ * share, so the provider's prompt cache serves that prefix.
  */
 function exclusionPasses(review: NativeModel): NativePass[] {
-	if (!FOLLOW_UP_AGENTS.has(review.agent?.id ?? '')) return [review];
-
 	const first: NativePass = { ...review, vendorPrompt: true };
 
 	return [first, { ...first, excludesEarlier: true }];

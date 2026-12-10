@@ -1,5 +1,6 @@
 import type { TokenUsage } from '@recoder/shared';
 import { trackTokenCall, withTokenStage } from '../../models/metrics';
+import { withFollowUp } from '../../review/pipeline/harness/native-exclusion';
 import { openNativeCommandSession } from '../../review/pipeline/harness/native-sandbox';
 import { BenchmarkSpend } from '../benchmark-spend';
 import type { AgentRun, AgentRunOptions, NativeReviewCall } from '../contract';
@@ -18,12 +19,6 @@ export async function nativeOpenCodeReview<T>(
 	redact: string[] = [],
 	selfHosted = false
 ): Promise<T> {
-	const limits = nativeReviewLimits(env, (call.deadlineAt ?? Infinity) - Date.now());
-	const allowExec = call.execution === true && env.RECODER_EXEC !== 'off';
-	const sandbox = await openNativeCommandSession({ ...call, execution: allowExec });
-	const catalog = nativeReviewTools(allowExec);
-	const done = new AbortController();
-	let loop: NativeToolLoop | undefined;
 	let usage: TokenUsage | null = null;
 
 	const meter = new BenchmarkSpend(
@@ -37,10 +32,20 @@ export async function nativeOpenCodeReview<T>(
 		selfHosted
 	);
 
+	const passMs = call.timeoutSec ? call.timeoutSec * 1000 : undefined;
+	const remainingMs = Math.min((call.deadlineAt ?? Infinity) - Date.now(), meter.attemptLimitMs(passMs));
+	const limits = nativeReviewLimits(env, remainingMs, passMs);
+	const prompt = withFollowUp(call);
+	const allowExec = call.execution === true && env.RECODER_EXEC !== 'off';
+	const sandbox = await openNativeCommandSession({ ...call, execution: allowExec });
+	const catalog = nativeReviewTools(allowExec);
+	const done = new AbortController();
+	let loop: NativeToolLoop | undefined;
+
 	const metric = withTokenStage(call.stage ?? 'reviewer', () => trackTokenCall(call.model, 'opencode'));
 
 	try {
-		await retainReviewerPrompt(call.prompt, env, 'opencode');
+		await retainReviewerPrompt(prompt, env, 'opencode');
 
 		const result = await meter.attempt(
 			call.signal,
@@ -76,7 +81,7 @@ export async function nativeOpenCodeReview<T>(
 				);
 
 				try {
-					const reply = await reviewTurns(agent, call.prompt, tools, limits, Date.now);
+					const reply = await reviewTurns(agent, prompt, tools, limits, Date.now);
 
 					call.onLog?.(`OpenCode native review: ${tools.summary()}.`);
 
@@ -89,7 +94,8 @@ export async function nativeOpenCodeReview<T>(
 					await agent.close();
 				}
 			},
-			() => false
+			() => false,
+			passMs
 		);
 
 		metric.complete();

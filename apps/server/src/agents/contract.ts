@@ -114,7 +114,7 @@ export interface NativeReviewCall {
 	timeoutSec?: number;
 	/**
 	 * Text sent last, after `prompt`, at the end of the user turn: everything before it stays byte-identical to a call
-	 * without it, so the provider's prompt cache serves that prefix. Only Claude Code and Codex reviews take it.
+	 * without it, so the provider's prompt cache serves that prefix. Every native review takes it.
 	 */
 	followUp?: string;
 }

@@ -1,3 +1,4 @@
+import type { NativeReviewCall } from '../../../agents/contract.js';
 import type { CandidateFinding } from '../consolidate.js';
 
 const REPORTED = `Findings already reported by an earlier pass of this review:`;
@@ -37,4 +38,12 @@ export function exclusionTrailer(earlier: CandidateFinding[]): string {
 	if (!reported.length) return RECHECK;
 
 	return [REPORTED, ...reported.map(reportedLine), '', NEW_ONLY].join('\n');
+}
+
+/**
+ * The user turn of a native review that sends its prompt as one: the prompt, then the call's follow-up last, so the
+ * prompt stays a byte-identical prefix of the pass without it.
+ */
+export function withFollowUp({ prompt, followUp }: Pick<NativeReviewCall, 'prompt' | 'followUp'>): string {
+	return followUp ? `${prompt}\n\n${followUp}` : prompt;
 }

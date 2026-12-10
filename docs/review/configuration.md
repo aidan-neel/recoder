@@ -47,8 +47,9 @@ one after the other, with no skeptic:
   none, it re-checks every changed hunk instead; when pass 1 failed, it runs as a plain pass.
 - Their candidates merge as below, and their repros rerun. A later pass never votes on an earlier one's claim, so no
   skeptic runs and `RECODER_NATIVE_SKEPTIC_MODEL` does not apply.
-- Only Claude Code and Codex can send pass 1's findings after the cached prompt. Another reviewer CLI runs one plain
-  pass.
+- Every native reviewer sends pass 1's findings after the cached prompt: Claude Code and Codex on standard input,
+  OpenCode (vLLM included) and Devin at the end of their one user prompt. OpenCode and Devin have no system prompt
+  of their own to keep, so the vendor-prompt switch changes nothing for them.
 
 Setting `RECODER_NATIVE_SAMPLES`, `RECODER_NATIVE_LENSES` or `RECODER_NATIVE_ENSEMBLE` replaces the two passes.
 
@@ -119,14 +120,17 @@ skeptic folds a duplicate only when both claims sit in one file within 3 lines a
 terms; otherwise it keeps both.
 
 **RECODER_OPENCODE_NATIVE_TIMEOUT_MS**: Hard deadline in milliseconds for one OpenCode
-native review call, every turn included. Default 300000. A whole number from 10000 to
-3600000; any other value fails the review with the reason. It never runs past the
-review's own deadline. After 70% of it, the model
-stops exploring and gets one turn without tools to send its findings from what it read.
+native review call, every turn included. Unset, a call keeps to the pass timeout (900 s under
+`DEEP`, see `RECODER_NATIVE_PASS_TIMEOUT_SEC`), else to the review's own deadline, and only
+with neither to 300000. A whole number from 10000 to 3600000; any other value fails the
+review with the reason. It never runs past the review's own deadline or a benchmark
+attempt's timeout. After 70% of it, the model stops exploring and gets one turn without
+tools to send its findings from what it read.
 Read by `nativeReviewLimits` in `apps/server/src/agents/opencode/opencode-native-tools.ts`.
 
 **RECODER_OPENCODE_NATIVE_TOOL_BUDGET**: Tool calls an OpenCode native review may make
-before that turn without tools. Default 24. A whole number from 1 to 500. Calls a model
+before that turn without tools. Unset or `0`, tool calls are not capped and only the
+deadline above ends exploring. Otherwise a whole number of calls. Calls a model
 sends in one batch run one at a time, in order. Each call is logged to the review's
 events with its tool, a redacted argument summary, exit code, output size and duration.
 
