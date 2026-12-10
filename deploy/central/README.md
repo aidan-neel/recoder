@@ -89,12 +89,12 @@ A public hostname works only for a domain whose DNS is on Cloudflare. If `recode
 Then check it from anywhere:
 
 ```sh
-curl -fsSI https://central.recoder.dev/healthz
+curl -fsSI https://api.recoder.dev/healthz
 ```
 
 ## Run on k3s
 
-The package creates the `recoder-central` namespace, a 20 GiB `local-path` volume for archives, nginx as a non-root user with a read-only root filesystem, a policy that blocks all outbound traffic, a Service, and a Traefik Ingress for `central.recoder.dev`. The volume is `ReadWriteOnce`, so the Deployment runs one replica and uses the `Recreate` strategy.
+The package creates the `recoder-central` namespace, a 20 GiB `local-path` volume for archives, nginx as a non-root user with a read-only root filesystem, a policy that blocks all outbound traffic, a Service, and a Traefik Ingress for `api.recoder.dev`. The volume is `ReadWriteOnce`, so the Deployment runs one replica and uses the `Recreate` strategy.
 
 ```sh
 kubectl kustomize deploy/central/k3s   # read the output first
@@ -114,4 +114,4 @@ kubectl -n recoder-central delete pod loader
 
 This works on a single-node cluster, where both pods share the node that holds the volume.
 
-k3s exposes Traefik on the host's port 80 by default. When the cluster runs on the same host as `cloudflared`, change the tunnel's public hostname URL to `127.0.0.1:80`, so the Ingress receives the request. The Ingress matches on the `central.recoder.dev` host header, so if it answers 404, set the hostname's **HTTP Host Header** option to `central.recoder.dev`. Check `curl -fsSI https://central.recoder.dev/healthz`, then stop the host install with `sudo systemctl disable --now nginx`. This step has not been tried on a live cluster yet.
+k3s exposes Traefik on the host's port 80 by default. When the cluster runs on the same host as `cloudflared`, change the tunnel's public hostname URL to `127.0.0.1:80`, so the Ingress receives the request. The Ingress matches on the `api.recoder.dev` host header, so if it answers 404, set the hostname's **HTTP Host Header** option to `api.recoder.dev`. Check `curl -fsSI https://api.recoder.dev/healthz`, then stop the host install with `sudo systemctl disable --now nginx`. This step has not been tried on a live cluster yet.
