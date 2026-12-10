@@ -2,6 +2,7 @@ import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { trackTokenCall, withTokenStage } from '../../models/metrics';
 import type { PriceLookup } from '../../models/model-prices';
+import { withFollowUp } from '../../review/pipeline/harness/native-exclusion';
 import { openNativeSandbox } from '../../review/pipeline/harness/native-sandbox';
 import { CLI_OUTPUT_CAP_BYTES, streamCli } from '../cli-stream';
 import type { NativeReviewCall } from '../contract';
@@ -92,7 +93,10 @@ export function openDevinNativeSandbox(binary: string, env: Env, call: NativeRev
 	});
 }
 
-/** One invocation and one session. No Recoder MCP lease, follow-up turn, or worker. */
+/**
+ * One invocation and one session. No Recoder MCP lease, follow-up turn, or worker: the call's follow-up goes last in the
+ * prompt file, after the prompt.
+ */
 export async function nativeDevinReview<T>(
 	env: Env,
 	call: NativeReviewCall,
@@ -103,13 +107,14 @@ export async function nativeDevinReview<T>(
 
 	if (!binary) throw new Error('Native review requires the installed Devin CLI.');
 
-	const sandbox = await openDevinNativeSandbox(binary, env, call);
+	const prompt = withFollowUp(call);
+	const sandbox = await openDevinNativeSandbox(binary, env, { ...call, prompt });
 
 	const spend = new DevinSpend(env, call.model, sandbox.exportFile, call.stage ?? 'reviewer', loadPrices);
 	const metric = withTokenStage(call.stage ?? 'reviewer', () => trackTokenCall(call.model, 'devin'));
 
 	try {
-		await retainReviewerPrompt(call.prompt, env, 'devin');
+		await retainReviewerPrompt(prompt, env, 'devin');
 
 		const result = await spend.attempt(
 			call.signal,

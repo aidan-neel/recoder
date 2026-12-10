@@ -7,34 +7,39 @@ import { nativeReviewCommand } from './opencode-review-tools';
 export interface NativeReviewLimits {
 	/** The hard deadline for the whole review, every turn included. */
 	deadlineMs: number;
-	/** Tool calls the exploring turn may make before the wrap-up turn. */
+	/** Tool calls the exploring turn may make before the wrap-up turn; `Infinity` leaves exploring to the clock. */
 	toolBudget: number;
-	/** When the exploring turn gives way to the wrap-up turn, if the tool budget has not ended it first. */
+	/** When the exploring turn gives way to the wrap-up turn, if a tool budget has not ended it first. */
 	softMs: number;
 }
 
 /** The share of the deadline the exploring turn may take; the rest is for the wrap-up turn. */
 const SOFT_SHARE = 0.7;
 
-/** An unset or empty variable takes `fallback`; anything else must be a whole number from `min` to `max`. */
-const whole = (min: number, max: number, fallback: number) =>
+/** The deadline of a review that has no timeout, pass timeout or review deadline to keep to. */
+const FALLBACK_TIMEOUT_MS = 300_000;
+
+/** An unset or empty variable stays unset; anything else must be a whole number from `min` to `max`. */
+const whole = (min: number, max: number) =>
 	z.preprocess(
-		(value) => (value === undefined || value === '' ? fallback : Number(value)),
-		z.number().int().min(min).max(max)
+		(value) => (value === undefined || value === '' ? undefined : Number(value)),
+		z.number().int().min(min).max(max).optional()
 	);
 
 const limitsSchema = z.object({
-	RECODER_OPENCODE_NATIVE_TIMEOUT_MS: whole(10_000, 3_600_000, 300_000),
-	RECODER_OPENCODE_NATIVE_TOOL_BUDGET: whole(1, 500, 24)
+	RECODER_OPENCODE_NATIVE_TIMEOUT_MS: whole(10_000, 3_600_000),
+	RECODER_OPENCODE_NATIVE_TOOL_BUDGET: whole(0, Number.MAX_SAFE_INTEGER)
 });
 
 /**
- * The limits `env` sets, with the deadline cut to `remainingMs` when the review itself ends sooner, so the wrap-up
- * turn still runs before the review is stopped.
+ * The limits `env` sets. The deadline is `RECODER_OPENCODE_NATIVE_TIMEOUT_MS`, else the pass's own `passMs`, else the
+ * time the review has left, and never past `remainingMs`, so the wrap-up turn still runs before the review is stopped.
+ * Tool calls are uncapped unless `RECODER_OPENCODE_NATIVE_TOOL_BUDGET` sets a positive cap.
  */
 export function nativeReviewLimits(
 	env: Record<string, string | undefined>,
-	remainingMs = Infinity
+	remainingMs = Infinity,
+	passMs?: number
 ): NativeReviewLimits {
 	const parsed = limitsSchema.safeParse(env);
 
@@ -42,16 +47,17 @@ export function nativeReviewLimits(
 		const names = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.')))].join(' and ');
 
 		throw new Error(
-			`${names} is not valid. Set RECODER_OPENCODE_NATIVE_TIMEOUT_MS to whole milliseconds from 10000 to 3600000 and RECODER_OPENCODE_NATIVE_TOOL_BUDGET to a whole number from 1 to 500, or unset them for 300000 and 24.`
+			`${names} is not valid. Set RECODER_OPENCODE_NATIVE_TIMEOUT_MS to whole milliseconds from 10000 to 3600000 and RECODER_OPENCODE_NATIVE_TOOL_BUDGET to a whole number of tool calls (0 for no cap), or unset them to keep to the review's deadline with no tool-call cap.`
 		);
 	}
 
 	const { RECODER_OPENCODE_NATIVE_TIMEOUT_MS: timeoutMs, RECODER_OPENCODE_NATIVE_TOOL_BUDGET: toolBudget } =
 		parsed.data;
 
-	const deadlineMs = Math.max(1, Math.min(timeoutMs, remainingMs));
+	const wanted = Math.min(timeoutMs ?? passMs ?? remainingMs, remainingMs);
+	const deadlineMs = Math.max(1, Number.isFinite(wanted) ? wanted : FALLBACK_TIMEOUT_MS);
 
-	return { deadlineMs, toolBudget, softMs: Math.round(deadlineMs * SOFT_SHARE) };
+	return { deadlineMs, toolBudget: toolBudget || Infinity, softMs: Math.round(deadlineMs * SOFT_SHARE) };
 }
 
 /** Calls the trace names one by one; later calls still count toward the budget and the summary. */
@@ -76,8 +82,8 @@ const kilobytes = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`;
 
 /**
  * The tools of one OpenCode native review. The sandbox runs one command at a time, so calls a model batches run
- * in the order they came. The exploring turn may make `budget` calls; the next one, or `stop`, ends exploring, and
- * every later call answers that the model must now send its result.
+ * in the order they came. The exploring turn may make `budget` calls, as many as it likes when that is `Infinity`;
+ * the next one, or `stop`, ends exploring, and every later call answers that the model must now send its result.
  */
 export class NativeToolLoop {
 	private calls = 0;
@@ -157,7 +163,9 @@ export class NativeToolLoop {
 		const shown = redacted(JSON.stringify(args) ?? '', this.options.secrets).replace(/\s+/g, ' ');
 		const cut = shown.length > ARGUMENT_CHARS ? `${shown.slice(0, ARGUMENT_CHARS)}…` : shown;
 
-		this.options.log(`OpenCode tool ${index}/${this.options.budget}: ${name} ${cut} → ${outcome}`);
+		const of = Number.isFinite(this.options.budget) ? `/${this.options.budget}` : '';
+
+		this.options.log(`OpenCode tool ${index}${of}: ${name} ${cut} → ${outcome}`);
 
 		if (index === TRACE_CALLS) this.options.log('OpenCode tool trace: later calls are counted but not listed.');
 	}

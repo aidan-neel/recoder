@@ -23,9 +23,9 @@ function loopWith(budget: number, secrets: string[] = []) {
 			})
 	});
 
-	/** Lets every queued command run and finish, one after another. */
-	const release = async () => {
-		for (let round = 0; round < 50; round++) {
+	/** Lets every queued command run and finish, one after another, over `rounds` microtask turns. */
+	const release = async (rounds = 50) => {
+		for (let round = 0; round < rounds; round++) {
 			pending.shift()?.();
 			await Promise.resolve();
 		}
@@ -93,6 +93,18 @@ describe('native tool loop', () => {
 		expect(loop.summary()).toContain('2 tool calls');
 	});
 
+	test('runs every call without a budget, past the old cap of 24, and numbers trace lines without a total', async () => {
+		const { loop, commands, lines, release } = loopWith(Infinity);
+		const results = Array.from({ length: 30 }, () => loop.run('list', { path: '/head' }));
+
+		await release(1_000);
+
+		expect((await Promise.all(results)).every(({ isError }) => !isError)).toBe(true);
+		expect(commands).toHaveLength(30);
+		expect(loop.summary()).toStartWith('30 tool calls');
+		expect(lines.at(-1)).toStartWith('OpenCode tool 30: list ');
+	});
+
 	test('refuses every call once stopped by the clock', async () => {
 		const { loop, commands } = loopWith(10);
 
@@ -120,26 +132,53 @@ describe('native tool loop', () => {
 });
 
 describe('native review limits', () => {
-	test('default to a 300 s deadline, 24 tool calls and a soft stop at 70% of the deadline', () => {
-		expect(nativeReviewLimits({})).toEqual({ deadlineMs: 300_000, toolBudget: 24, softMs: 210_000 });
+	test('leave tool calls uncapped and keep to the time the review has left, with a soft stop at 70% of it', () => {
+		expect(nativeReviewLimits({}, 600_000)).toEqual({ deadlineMs: 600_000, toolBudget: Infinity, softMs: 420_000 });
 	});
 
-	test('take the deadline and the tool budget from the environment', () => {
-		const limits = nativeReviewLimits({
-			RECODER_OPENCODE_NATIVE_TIMEOUT_MS: '600000',
-			RECODER_OPENCODE_NATIVE_TOOL_BUDGET: '40'
+	test('keep to the pass timeout when it ends before the review does', () => {
+		expect(nativeReviewLimits({}, 1_200_000, 900_000)).toEqual({
+			deadlineMs: 900_000,
+			toolBudget: Infinity,
+			softMs: 630_000
 		});
+	});
+
+	test('fall back to a 300 s deadline only when nothing else bounds the review', () => {
+		expect(nativeReviewLimits({})).toEqual({ deadlineMs: 300_000, toolBudget: Infinity, softMs: 210_000 });
+	});
+
+	test('take the deadline and the tool budget from the environment over the pass timeout', () => {
+		const limits = nativeReviewLimits(
+			{ RECODER_OPENCODE_NATIVE_TIMEOUT_MS: '600000', RECODER_OPENCODE_NATIVE_TOOL_BUDGET: '40' },
+			Infinity,
+			900_000
+		);
 
 		expect(limits).toEqual({ deadlineMs: 600_000, toolBudget: 40, softMs: 420_000 });
 	});
 
-	test('shorten the deadline and the soft stop to the time the review has left', () => {
-		expect(nativeReviewLimits({}, 100_000)).toEqual({ deadlineMs: 100_000, toolBudget: 24, softMs: 70_000 });
+	test('read a tool budget of 0 as no cap', () => {
+		expect(nativeReviewLimits({ RECODER_OPENCODE_NATIVE_TOOL_BUDGET: '0' }).toolBudget).toBe(Infinity);
+	});
+
+	test('shorten a configured deadline and the soft stop to the time the review has left', () => {
+		expect(nativeReviewLimits({ RECODER_OPENCODE_NATIVE_TIMEOUT_MS: '600000' }, 100_000)).toEqual({
+			deadlineMs: 100_000,
+			toolBudget: Infinity,
+			softMs: 70_000
+		});
 	});
 
 	test.each(['abc', '5', '1.5'])('reject a deadline of %p and name the variable to fix', (value) => {
 		expect(() => nativeReviewLimits({ RECODER_OPENCODE_NATIVE_TIMEOUT_MS: value })).toThrow(
 			/^RECODER_OPENCODE_NATIVE_TIMEOUT_MS is not valid/
+		);
+	});
+
+	test.each(['-1', '2.5'])('reject a tool budget of %p and name the variable to fix', (value) => {
+		expect(() => nativeReviewLimits({ RECODER_OPENCODE_NATIVE_TOOL_BUDGET: value })).toThrow(
+			/^RECODER_OPENCODE_NATIVE_TOOL_BUDGET is not valid/
 		);
 	});
 });

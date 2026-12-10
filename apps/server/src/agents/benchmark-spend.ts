@@ -132,6 +132,23 @@ export class BenchmarkSpend {
 	) {}
 
 	/**
+	 * How long {@link attempt} lets one invocation run, in milliseconds: `timeoutMs` when given, else
+	 * `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS` (five minutes by default). Unbounded outside a benchmark, which meters nothing.
+	 */
+	attemptLimitMs(timeoutMs?: number): number {
+		if (!benchmarkLedger(this.env).path) return Infinity;
+
+		const limitMs = Number(
+			timeoutMs ?? this.env.RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS ?? this.env.RECODER_DEVIN_ATTEMPT_TIMEOUT_MS ?? 300_000
+		);
+
+		if (!Number.isSafeInteger(limitMs) || limitMs <= 0 || limitMs > 2_147_483_647)
+			throw new Error('Invalid benchmark attempt timeout in milliseconds.');
+
+		return limitMs;
+	}
+
+	/**
 	 * Runs one metered invocation, stopped after `timeoutMs` when given, else after `RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS`
 	 * (five minutes by default). An invocation stopped by that timer fails with a timed-out model error, so callers can
 	 * tell it from a cancelled review.
@@ -160,12 +177,7 @@ export class BenchmarkSpend {
 		if (!unpriced && (!Number.isFinite(minimum) || minimum <= 0 || minimum > capUsd))
 			throw new Error(`Benchmark spend reservation must be positive and no greater than $${capUsd}.`);
 
-		const limitMs = Number(
-			timeoutMs ?? this.env.RECODER_BENCHMARK_ATTEMPT_TIMEOUT_MS ?? this.env.RECODER_DEVIN_ATTEMPT_TIMEOUT_MS ?? 300_000
-		);
-
-		if (!Number.isSafeInteger(limitMs) || limitMs <= 0 || limitMs > 2_147_483_647)
-			throw new Error('Invalid benchmark attempt timeout in milliseconds.');
+		const limitMs = this.attemptLimitMs(timeoutMs);
 
 		if (!price && this.harness === 'devin') throw new Error(`No catalog price for benchmark model ${this.model}.`);
 
