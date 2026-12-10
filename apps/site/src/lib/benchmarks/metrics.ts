@@ -58,6 +58,13 @@ export function formatUsd(value: number): string {
 	return value < 0.1 ? `$${value.toFixed(3)}` : `$${value.toFixed(2)}`;
 }
 
+/** A price in a column of prices: two-place prices end in a figure space, so every decimal point lines up with the three-place ones. */
+export function formatUsdColumn(value: number): string {
+	const text = formatUsd(value);
+
+	return value < 0.1 ? text : `${text}\u2007`;
+}
+
 /** Wall time as minutes and seconds: 6m 48s. */
 export function formatTime(seconds: number): string {
 	const whole = Math.round(seconds);

@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 
-import { frontierOf, pointAt, X_AXES, Y_AXES } from '~/lib/benchmarks/axes';
+import { frontierOf, pointAt } from '~/lib/benchmarks/axes';
 import { labelWidth, placeLabels, type PlacedLabel } from '~/lib/benchmarks/labels';
 import { MODELS } from '~/lib/benchmarks/metrics';
+
+import { frameAt, plotCases } from './plot-cases';
 
 const LINE = 14;
 
@@ -33,12 +35,10 @@ const SIZES = [
 	{ width: 520, height: 340 }
 ];
 
-const CASES = SIZES.flatMap((size) =>
-	X_AXES.flatMap((x) => Y_AXES.map((y) => [`${y.id} against ${x.id} at ${size.width}px`, { ...size, x, y }] as const))
-);
+const CASES = plotCases(SIZES);
 
 test.each(CASES)('labels on %s never cover each other, a mark or the frontier line', (_, { width, height, x, y }) => {
-	const frame = { left: 52, right: width - 16, top: 30, bottom: height - 44 };
+	const frame = frameAt({ width, height });
 
 	const inputs = MODELS.map((model) => ({
 		id: model.id,

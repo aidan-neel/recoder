@@ -1,4 +1,5 @@
-import type { Frame } from './axes';
+import { pointAt, type Frame, type XAxis, type YAxis } from './axes';
+import type { Model } from './metrics';
 
 /** A mark to label: where it sits and how wide its name runs. */
 export interface LabelInput {
@@ -15,7 +16,8 @@ export interface PlacedLabel {
 	y: number;
 }
 
-interface Box {
+/** An axis-aligned box in plot px. */
+export interface Box {
 	left: number;
 	right: number;
 	top: number;
@@ -43,11 +45,13 @@ const SPOTS: readonly ((input: LabelInput) => { x: number; y: number })[] = [
 	({ x, y, width }) => ({ x: x - width / 2, y: y + LINE + 4 })
 ];
 
-function boxOf(x: number, y: number, width: number): Box {
+/** The box a label's text takes, from its left edge and vertical middle. */
+export function boxOf(x: number, y: number, width: number): Box {
 	return { left: x - 2, right: x + width + 2, top: y - LINE / 2, bottom: y + LINE / 2 };
 }
 
-function overlap(a: Box, b: Box): number {
+/** The area two boxes share, 0 when they only touch. */
+export function overlap(a: Box, b: Box): number {
 	const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
 	const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
 
@@ -57,6 +61,11 @@ function overlap(a: Box, b: Box): number {
 interface Point {
 	x: number;
 	y: number;
+}
+
+/** The square a mark of `radius` covers around its center. */
+export function markBox({ x, y }: Point, radius: number): Box {
+	return { left: x - radius, right: x + radius, top: y - radius, bottom: y + radius };
 }
 
 /** How long a stretch of the segment runs inside the box, clipped the Liang–Barsky way. */
@@ -113,12 +122,7 @@ export function placeLabels(
 	markRadius: number,
 	path: readonly Point[] = []
 ): PlacedLabel[] {
-	const marks = inputs.map(({ x, y }) => ({
-		left: x - markRadius,
-		right: x + markRadius,
-		top: y - markRadius,
-		bottom: y + markRadius
-	}));
+	const marks = inputs.map((input) => markBox(input, markRadius));
 
 	const taken: Box[] = [];
 
@@ -140,4 +144,39 @@ export function placeLabels(
 
 		return { id: input.id, x: best.x, y: best.y };
 	});
+}
+
+/** A label placed on the plot, with the width its text runs. */
+export type PlotLabel = PlacedLabel & { width: number };
+
+/**
+ * The plot's labels for the shown models: marks on the frontier pick first,
+ * then the rest from the top down, so the marks that matter most get their
+ * best spot, and none sits on the frontier line.
+ */
+export function plotLabels(
+	shown: readonly Model[],
+	frontier: readonly Model[],
+	frame: Frame,
+	x: XAxis,
+	y: YAxis,
+	markRadius: number
+): PlotLabel[] {
+	const onFrontier = new Set(frontier.map((model) => model.id));
+
+	const ordered = [...shown].sort(
+		(first, second) =>
+			Number(onFrontier.has(second.id)) - Number(onFrontier.has(first.id)) || second[y.key] - first[y.key]
+	);
+
+	const inputs = ordered.map((model) => ({
+		id: model.id,
+		...pointAt(frame, x, y, model),
+		width: labelWidth(model.short)
+	}));
+
+	const path = frontier.map((model) => pointAt(frame, x, y, model));
+	const placed = placeLabels(inputs, frame, markRadius, path);
+
+	return placed.map((label, index) => ({ ...label, width: inputs[index].width }));
 }

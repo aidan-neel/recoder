@@ -9,6 +9,7 @@ import {
 	formatTime,
 	formatTokens,
 	formatUsd,
+	formatUsdColumn,
 	MODELS,
 	type Model
 } from '~/lib/benchmarks/metrics';
@@ -123,7 +124,7 @@ export function LeaderboardRow({ model, rank }: { model: Model; rank: number }) 
 						<span>{formatTime(model.meanSeconds)}</span>
 						<span className="bench-dim">p50 {formatTime(model.p50Seconds)}</span>
 					</span>
-					<span role="cell">{formatUsd(model.usd)}</span>
+					<span role="cell">{formatUsdColumn(model.usd)}</span>
 					<span role="cell">{formatTokens(model.kTokens)}</span>
 					<span role="cell" className="bench-chevron">
 						<Icon name="expand_more" />

@@ -22,6 +22,7 @@ import { Figure } from './figure';
 import { useFocus, useLingeringFocus } from './focus-context';
 import { FrontierList, Inspector } from './inspector';
 import { FrontierPlot, MORPH_MS } from './frontier-plot';
+import { PlotTable } from './plot-table';
 import { VendorMark } from './vendor-mark';
 
 /** Under this width the rail moves under the plot and the plot gets shorter. */
@@ -67,6 +68,20 @@ function VendorChips({ hidden, toggle }: { hidden: ReadonlySet<VendorId>; toggle
 	);
 }
 
+/** What the plot says when every vendor chip is off, with the one click that brings them back. */
+function NoVendors({ reset }: { reset: () => void }) {
+	return (
+		<div className="bench-plot-empty" role="status">
+			<Icon name="visibility_off" />
+			<p>Every vendor is hidden.</p>
+			<Button variant="secondary" onClick={reset}>
+				<Icon name="replay" />
+				Show all vendors
+			</Button>
+		</div>
+	);
+}
+
 /** Figure 1: the frontier, with axis toggles, vendor chips, the plot and a rail that never covers a mark. */
 export function FrontierFigure() {
 	const [xId, setXId] = useState<XAxisId>('usd');
@@ -91,7 +106,7 @@ export function FrontierFigure() {
 
 			if (!next.delete(id)) next.add(id);
 
-			return next.size === VENDORS.length ? current : next;
+			return next;
 		});
 	}
 
@@ -114,12 +129,7 @@ export function FrontierFigure() {
 
 	return (
 		<Figure number={1} caption={frontierCaption(x, y, frontier.length)}>
-			<div
-				className="bench-frontier"
-				onKeyDown={(event) => {
-					if (event.key === 'Escape' && comparing) stopCompare();
-				}}
-			>
+			<div className="bench-frontier">
 				<div className="bench-controls">
 					<SegmentedControl
 						aria-label="Y axis"
@@ -159,6 +169,8 @@ export function FrontierFigure() {
 								moving={moving}
 							/>
 						)}
+						{shown.length === 0 && <NoVendors reset={() => setHidden(new Set())} />}
+						<PlotTable shown={shown} frontier={frontier} x={x} y={y} />
 					</div>
 					<aside className="bench-rail" aria-label="Details">
 						<AnimatePresence mode="popLayout" initial={false}>

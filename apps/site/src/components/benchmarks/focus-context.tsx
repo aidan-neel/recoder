@@ -37,6 +37,13 @@ function chosen(selection: Selection, id: ModelId): Selection {
 	return { ...selection, b: id };
 }
 
+/** Escape steps back one level: out of compare to A pinned, then to nothing pinned. */
+function escaped(selection: Selection): Selection {
+	if (selection.mode === 'compare') return { mode: 'inspect', pinned: selection.a };
+
+	return selection.pinned ? { mode: 'inspect', pinned: null } : selection;
+}
+
 function compared(selection: Selection, id: ModelId): Selection {
 	if (selection.mode === 'inspect') return { mode: 'compare', a: id, b: null };
 	if (id === selection.a) return { mode: 'inspect', pinned: id };
@@ -49,6 +56,16 @@ export function FocusProvider({ children }: { children: ReactNode }) {
 	const [hovered, setHovered] = useState<ModelId | null>(null);
 	const [selection, setSelection] = useState<Selection>({ mode: 'inspect', pinned: null });
 
+	useEffect(() => {
+		function onKey(event: KeyboardEvent) {
+			if (event.key === 'Escape' && !event.defaultPrevented) setSelection(escaped);
+		}
+
+		document.addEventListener('keydown', onKey);
+
+		return () => document.removeEventListener('keydown', onKey);
+	}, []);
+
 	const value = useMemo<FocusState>(
 		() => ({
 			hovered,
@@ -57,8 +74,7 @@ export function FocusProvider({ children }: { children: ReactNode }) {
 			hover: setHovered,
 			choose: (id) => setSelection((current) => chosen(current, id)),
 			compare: (id) => setSelection((current) => compared(current, id)),
-			stopCompare: () =>
-				setSelection((current) => (current.mode === 'compare' ? { mode: 'inspect', pinned: current.a } : current))
+			stopCompare: () => setSelection((current) => (current.mode === 'compare' ? escaped(current) : current))
 		}),
 		[hovered, selection]
 	);

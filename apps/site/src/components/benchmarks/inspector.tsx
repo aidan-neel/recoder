@@ -4,7 +4,14 @@ import { Icon, Pill, RowButton } from '@recoder/ui';
 
 import { beatenBy, type XAxis, type YAxis } from '~/lib/benchmarks/axes';
 import { RUN } from '~/lib/benchmarks/data';
-import { formatTime, metricByKey, METRICS, type Model } from '~/lib/benchmarks/metrics';
+import {
+	formatTime,
+	formatUsdColumn,
+	metricByKey,
+	METRICS,
+	type MetricKey,
+	type Model
+} from '~/lib/benchmarks/metrics';
 
 import { useFocus, useHoverProps } from './focus-context';
 import { VendorMark } from './vendor-mark';
@@ -60,19 +67,22 @@ export function Inspector({ model, shown, x, y }: AxesProps & { model: Model; sh
 function FrontierRow({ model, x, y }: AxesProps & { model: Model }) {
 	const { choose } = useFocus();
 	const hoverProps = useHoverProps(model.id);
+	const cell = (key: MetricKey) => (key === 'usd' ? formatUsdColumn(model.usd) : metricByKey(key).format(model[key]));
 
 	return (
 		<RowButton className="bench-rail-item" onClick={() => choose(model.id)} {...hoverProps}>
 			<VendorMark vendor={model.vendorInfo} />
 			<span className="bench-rail-item-name">{model.short}</span>
-			<span className="bench-rail-item-value">{metricByKey(y.key).format(model[y.key])}</span>
-			<span className="bench-rail-item-value">{metricByKey(x.key).format(model[x.key])}</span>
+			<span className="bench-rail-item-value">{cell(y.key)}</span>
+			<span className="bench-rail-item-value">{cell(x.key)}</span>
 		</RowButton>
 	);
 }
 
 /** The rail at rest: the models on the frontier, the one that finds most first, and how to explore. */
 export function FrontierList({ frontier, x, y }: AxesProps & { frontier: readonly Model[] }) {
+	if (!frontier.length) return <p className="bench-rail-hint">Turn a vendor back on to see its frontier.</p>;
+
 	return (
 		<div className="bench-frontier-list">
 			<div className="bench-rail-label">On the {x.noun} frontier</div>

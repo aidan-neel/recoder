@@ -1,13 +1,17 @@
 'use client';
 
 import { AnimatePresence, motion, useReducedMotionConfig, type Transition } from 'motion/react';
-import { pointAt, share, type Frame, type XAxis, type YAxis } from '~/lib/benchmarks/axes';
-import { bridgeNote, bridgeShape, noteWidth } from '~/lib/benchmarks/bridge';
+import { useRef, useState, type KeyboardEvent } from 'react';
+
+import { pointAt, pointLabel, share, type Frame, type XAxis, type YAxis } from '~/lib/benchmarks/axes';
+import { bridgeNote, bridgeShape } from '~/lib/benchmarks/bridge';
 import type { ModelId } from '~/lib/benchmarks/data';
-import { labelWidth, placeLabels } from '~/lib/benchmarks/labels';
+import { boxOf, markBox, plotLabels } from '~/lib/benchmarks/labels';
 import { metricByKey, type Model } from '~/lib/benchmarks/metrics';
+import { nextMark } from '~/lib/benchmarks/navigate';
 import { shapePath } from '~/lib/benchmarks/shapes';
 
+import { BridgeArc } from './bridge-arc';
 import { useFocus, usePick } from './focus-context';
 
 /** Every point leaves together and lands together on the `--ease-move` curve over `--dur-morph`. */
@@ -15,11 +19,13 @@ export const MORPH_MS = 460;
 
 const MOVE: Transition = { duration: MORPH_MS / 1000, ease: [0.65, 0, 0.35, 1] };
 const DRAW: Transition = { duration: 0.52, ease: [0.23, 1, 0.32, 1] };
-const ARC: Transition = { duration: 0.42, ease: [0.65, 0, 0.35, 1] };
 const SETTLE: Transition = { duration: 0.17, ease: [0.23, 1, 0.32, 1] };
 const FADE: Transition = { duration: 0.15, ease: [0.23, 1, 0.32, 1] };
 const STILL: Transition = { duration: 0 };
 const MARK_RADIUS = 6;
+
+/** The room a mark takes when labels and the compare note are placed: the mark and a 2px gap. */
+const MARK_ROOM = MARK_RADIUS + 2;
 
 interface PlotProps {
 	width: number;
@@ -120,58 +126,6 @@ function FrontierLine({
 	);
 }
 
-function Bridge({
-	a,
-	b,
-	x,
-	y,
-	frame,
-	positions
-}: {
-	a: Model;
-	b: Model;
-	x: XAxis;
-	y: YAxis;
-	frame: Frame;
-	positions: Positions;
-}) {
-	const reduced = useReducedMotionConfig();
-	const from = positions.get(a.id);
-	const to = positions.get(b.id);
-
-	if (!from || !to) return null;
-
-	const note = bridgeNote(a, b, x, y);
-	const shape = bridgeShape(from, to, frame, note);
-	const after = reduced ? STILL : { ...FADE, delay: ARC.duration };
-	const width = noteWidth(note);
-
-	return (
-		<motion.g data-part="bridge" initial={{ opacity: 1 }} exit={{ opacity: 0, transition: reduced ? STILL : FADE }}>
-			<motion.path
-				data-part="bridge-arc"
-				d={shape.d}
-				initial={{ pathLength: 0 }}
-				animate={{ pathLength: 1 }}
-				transition={reduced ? STILL : ARC}
-			/>
-			<motion.g initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={after}>
-				<path
-					data-part="bridge-head"
-					d="M0,0L-7,-3.5L-7,3.5Z"
-					transform={`translate(${shape.head.x},${shape.head.y}) rotate(${shape.head.angle})`}
-				/>
-				<g transform={`translate(${shape.note.x},${shape.note.y})`}>
-					<rect data-part="bridge-pill" x={-width / 2} y={-11} width={width} height={22} rx={6} />
-					<text data-part="bridge-text" textAnchor="middle" dominantBaseline="central">
-						{note}
-					</text>
-				</g>
-			</motion.g>
-		</motion.g>
-	);
-}
-
 /** The frontier chart: grid, frontier line, one mark per model, labels that never collide, and the compare arc. */
 export function FrontierPlot({ width, height, x, y, models, visible, frontier, moving }: PlotProps) {
 	const reduced = useReducedMotionConfig();
@@ -184,30 +138,50 @@ export function FrontierPlot({ width, height, x, y, models, visible, frontier, m
 	const lit = (id: ModelId) => (selection.mode === 'compare' ? pair.includes(id) || focusId === id : focusId === id);
 	const dimming = selection.mode === 'compare' || focusId !== null;
 	const shown = models.filter((model) => visible.has(model.id));
-
-	const ordered = [...shown].sort(
-		(first, second) =>
-			Number(onFrontier.has(second.id)) - Number(onFrontier.has(first.id)) || second[y.key] - first[y.key]
-	);
-
-	const labels = placeLabels(
-		ordered.map((model) => {
-			const point = positions.get(model.id) ?? { x: 0, y: 0 };
-
-			return { id: model.id, x: point.x, y: point.y, width: labelWidth(model.short) };
-		}),
-		frame,
-		MARK_RADIUS + 2,
-		frontier.map((model) => positions.get(model.id) ?? { x: 0, y: 0 })
-	);
-
+	const labels = plotLabels(shown, frontier, frame, x, y, MARK_ROOM);
 	const byId = new Map(models.map((model) => [model.id, model]));
 	const a = selection.mode === 'compare' ? byId.get(selection.a) : undefined;
 	const b = selection.mode === 'compare' && selection.b ? byId.get(selection.b) : undefined;
 	const bridged = a && b && visible.has(a.id) && visible.has(b.id) && !moving;
+	const svg = useRef<SVGSVGElement>(null);
+	const [stop, setStop] = useState<ModelId | null>(null);
+	const tabStop = stop && visible.has(stop) ? stop : (frontier.at(-1)?.id ?? shown[0]?.id);
+
+	function bridge(from: Model, to: Model) {
+		const start = positions.get(from.id);
+		const end = positions.get(to.id);
+
+		if (!start || !end) return null;
+
+		const obstacles = [
+			...labels.map((label) => boxOf(label.x, label.y, label.width)),
+			...shown.map((model) => markBox(positions.get(model.id) ?? { x: 0, y: 0 }, MARK_ROOM))
+		];
+
+		const note = bridgeNote(from, to, x, y);
+
+		return <BridgeArc key="bridge" shape={bridgeShape(start, end, frame, note, obstacles)} note={note} />;
+	}
+
+	/** Arrow keys walk the shown marks: left and right along the frontier line, up and down by height on screen. */
+	function onArrow(event: KeyboardEvent, id: ModelId) {
+		const next = nextMark(
+			event.key,
+			id,
+			shown,
+			positions,
+			frontier.map((model) => model.id)
+		);
+
+		if (!next) return;
+
+		event.preventDefault();
+		svg.current?.querySelector<SVGGElement>(`[data-id="${next}"]`)?.focus();
+	}
 
 	return (
 		<svg
+			ref={svg}
 			className="bench-plot"
 			width={width}
 			height={height}
@@ -226,9 +200,7 @@ export function FrontierPlot({ width, height, x, y, models, visible, frontier, m
 					/>
 				)}
 			</AnimatePresence>
-			<AnimatePresence>
-				{bridged && <Bridge key={`${a.id}:${b.id}`} a={a} b={b} x={x} y={y} frame={frame} positions={positions} />}
-			</AnimatePresence>
+			<AnimatePresence>{bridged && bridge(a, b)}</AnimatePresence>
 			{models.map((model) => {
 				const point = positions.get(model.id) ?? { x: 0, y: 0 };
 				const hidden = !visible.has(model.id);
@@ -236,6 +208,7 @@ export function FrontierPlot({ width, height, x, y, models, visible, frontier, m
 				return (
 					<motion.g
 						key={model.id}
+						data-id={model.id}
 						className="bench-point"
 						data-hollow={!onFrontier.has(model.id) || undefined}
 						data-dim={(dimming && !lit(model.id)) || undefined}
@@ -245,16 +218,22 @@ export function FrontierPlot({ width, height, x, y, models, visible, frontier, m
 						initial={false}
 						animate={{ x: point.x, y: point.y }}
 						transition={reduced ? STILL : MOVE}
-						tabIndex={hidden ? -1 : 0}
+						tabIndex={!hidden && model.id === tabStop ? 0 : -1}
 						role="button"
-						aria-label={`${model.name}: ${metricByKey(y.key).format(model[y.key])} ${y.label}, ${metricByKey(x.key).format(model[x.key])} ${x.label}`}
+						aria-label={pointLabel(model, x, y, onFrontier.has(model.id))}
 						aria-pressed={lit(model.id)}
+						aria-hidden={hidden || undefined}
 						onPointerEnter={() => hover(model.id)}
 						onPointerLeave={() => hover(null)}
-						onFocus={() => hover(model.id)}
+						onFocus={() => {
+							setStop(model.id);
+							hover(model.id);
+						}}
 						onBlur={() => hover(null)}
 						onClick={(event) => pick(event, model.id)}
 						onKeyDown={(event) => {
+							onArrow(event, model.id);
+
 							if (event.key !== 'Enter' && event.key !== ' ') return;
 
 							event.preventDefault();

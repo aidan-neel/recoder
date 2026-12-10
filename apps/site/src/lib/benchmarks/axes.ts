@@ -15,6 +15,8 @@ export interface Axis {
 	domain: readonly [number, number];
 	ticks: readonly number[];
 	tick: (value: number) => string;
+	/** What a value on it is said with, after the number: "bugs per PR", "per PR". */
+	unit: string;
 }
 
 /** An x axis also says which way is better, since less of every cost reads to the right. */
@@ -94,7 +96,8 @@ export const X_AXES: readonly XAxis[] = [
 		noun: 'price',
 		log: true,
 		...logAxis(valuesOf('usd')),
-		tick: usdTick
+		tick: usdTick,
+		unit: 'per PR'
 	},
 	{
 		id: 'time',
@@ -105,7 +108,8 @@ export const X_AXES: readonly XAxis[] = [
 		noun: 'time',
 		log: false,
 		...linearAxis(valuesOf('meanSeconds'), 6, [60, 120, 300, 600]),
-		tick: minutesTick
+		tick: minutesTick,
+		unit: 'per PR'
 	},
 	{
 		id: 'tokens',
@@ -116,7 +120,8 @@ export const X_AXES: readonly XAxis[] = [
 		noun: 'token',
 		log: false,
 		...linearAxis(valuesOf('kTokens'), 5),
-		tick: (value) => `${value}k`
+		tick: (value) => `${value}k`,
+		unit: 'tokens per PR'
 	}
 ];
 
@@ -128,7 +133,8 @@ export const Y_AXES: readonly YAxis[] = [
 		title: 'Confirmed bugs per PR',
 		log: false,
 		...linearAxis(valuesOf('bugs'), 5),
-		tick: (value) => value.toFixed(1)
+		tick: (value) => value.toFixed(1),
+		unit: 'bugs per PR'
 	},
 	{
 		id: 'clusters',
@@ -137,7 +143,8 @@ export const Y_AXES: readonly YAxis[] = [
 		title: '±4-line clusters',
 		log: false,
 		...linearAxis(valuesOf('clusters'), 5),
-		tick: String
+		tick: String,
+		unit: 'clusters within four lines'
 	}
 ];
 
@@ -209,5 +216,18 @@ export function frontierCaption(x: XAxis, y: YAxis, frontierSize: number): strin
 	const scale = x.log ? ' (log scale)' : '';
 	const word = x.word[0].toUpperCase() + x.word.slice(1);
 
-	return `${y.title} against ${x.title[0].toLowerCase()}${x.title.slice(1)}${scale}. ${word} is to the right. The line joins the ${frontierSize} models nothing beats on both; hollow marks sit behind it. ${metricByKey(y.key).label} and ${x.label} at effort high.`;
+	const lines = ['Every vendor is hidden, so there is no line.', 'One model stands alone; nothing beats it on both.'];
+
+	const line =
+		lines[frontierSize] ??
+		`The line joins the ${frontierSize} models nothing beats on both; hollow marks sit behind it.`;
+
+	return `${y.title} against ${x.title[0].toLowerCase()}${x.title.slice(1)}${scale}. ${word} is to the right. ${line} ${metricByKey(y.key).label} and ${x.label} at effort high.`;
+}
+
+/** What a screen reader says for a mark: "GPT-6.2 Sol, 2.70 bugs per PR, $0.41 per PR, on the price frontier". */
+export function pointLabel(model: Model, x: XAxis, y: YAxis, onFrontier: boolean): string {
+	const said = (axis: Axis) => `${metricByKey(axis.key).format(model[axis.key])} ${axis.unit}`;
+
+	return `${model.name}, ${said(y)}, ${said(x)}, ${onFrontier ? 'on' : 'behind'} the ${x.noun} frontier`;
 }

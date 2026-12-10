@@ -1,5 +1,5 @@
 import { RUN } from './data';
-import { formatBugs, formatShare, formatTime, formatTokens, formatUsd, MODELS, type Model } from './metrics';
+import { formatBugs, formatShare, formatTime, formatTokens, formatUsdColumn, MODELS, type Model } from './metrics';
 
 /** One column of the signal matrix: what it scores, how its cell reads, and whether it leads the row. */
 export interface Signal {
@@ -31,7 +31,7 @@ export const SIGNALS: readonly Signal[] = [
 		show: (m) => `${RUN.controls - m.controlFps}/${RUN.controls}`,
 		lead: false
 	},
-	{ id: 'price', label: 'Price', score: (m) => -m.usd, show: (m) => formatUsd(m.usd), lead: false },
+	{ id: 'price', label: 'Price', score: (m) => -m.usd, show: (m) => formatUsdColumn(m.usd), lead: false },
 	{ id: 'tokens', label: 'Tokens', score: (m) => -m.kTokens, show: (m) => formatTokens(m.kTokens), lead: false }
 ];
 

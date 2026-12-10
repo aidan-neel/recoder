@@ -159,12 +159,15 @@
 	align-items: flex-start;
 	gap: 2px;
 	padding: 14px 16px 12px;
-	border-radius: var(--radius-control);
+	border-radius: var(--radius-row);
 	text-align: left;
 	transition: background-color var(--dur-highlight) var(--ease-hover);
 }
 .bench-key + .bench-key {
 	box-shadow: -1px 0 0 var(--line-subtle);
+}
+.bench-keys > .bench-key:focus-visible {
+	box-shadow: var(--focus-ring);
 }
 .bench-key:hover,
 .bench-key[data-hot] {
@@ -252,8 +255,28 @@
 	grid-template-columns: minmax(0, 1fr);
 }
 .bench-plot-box {
+	position: relative;
 	min-width: 0;
 	min-height: 340px;
+}
+.bench-plot-empty {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	color: var(--text-muted);
+	font-size: 13px;
+}
+.bench-plot-empty > svg {
+	width: 20px;
+	height: 20px;
+	color: var(--text-faint);
+}
+.bench-plot-empty p {
+	margin: 0;
 }
 .bench-plot {
 	display: block;
@@ -319,7 +342,7 @@
 }
 .bench-point:focus-visible [data-part='ring'] {
 	opacity: 1;
-	stroke: var(--line-focus);
+	stroke: var(--focus-color);
 	stroke-width: 2;
 }
 .bench-point[data-dim] {
@@ -467,7 +490,7 @@
 	min-height: 30px;
 	align-items: center;
 	padding: 0 8px;
-	border-radius: var(--radius-control);
+	border-radius: var(--radius-row);
 	gap: 8px;
 	grid-template-columns: 12px minmax(0, 1fr) auto 52px;
 	transition: background-color var(--dur-highlight) var(--ease-hover);
@@ -489,7 +512,7 @@
 }
 .bench-rail-hint {
 	margin: 0;
-	color: var(--text-faint);
+	color: var(--text-muted);
 	font-size: 12px;
 	line-height: 18px;
 	text-wrap: pretty;
@@ -657,7 +680,9 @@
 	align-items: center;
 	justify-content: flex-end;
 	gap: 2px;
-	padding: 4px 0;
+	margin: 0 -6px;
+	padding: 4px 6px;
+	border-radius: var(--radius-control);
 	color: inherit;
 	white-space: nowrap;
 }
@@ -997,6 +1022,16 @@
 	.bench-drawer {
 		grid-template-columns: minmax(0, 1fr);
 		padding-left: 12px;
+	}
+	.bench-strip-for {
+		flex-wrap: wrap;
+		white-space: nowrap;
+	}
+	.bench-strip-for .bench-dim {
+		white-space: normal;
+	}
+	.bench-strip-group {
+		flex-basis: 100%;
 	}
 }
 
