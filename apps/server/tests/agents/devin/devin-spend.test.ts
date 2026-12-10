@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DevinSpend } from '../../../src/agents/devin/devin-spend';
+import { withBenchmarkJudge } from '../../../src/agents/benchmark-spend';
+import { devinCatalogModel, DevinSpend } from '../../../src/agents/devin/devin-spend';
+import { priceLookupFrom } from '../../../src/models/model-prices';
 import { benchReservation } from '../../../src/cli/bench/run-cases';
 
 let root: string;
@@ -195,4 +197,60 @@ test('a native Haiku High call uses the Haiku family catalog price', async () =>
 	const rows = (await Bun.file(ledger).text()).trim().split('\n');
 
 	expect(JSON.parse(rows[1]!).catalogUsd).toBeCloseTo(0.6);
+});
+
+const catalog = priceLookupFrom({
+	google: {
+		models: {
+			'gemini-4-neon': { cost: { input: 3, output: 15, cache_read: 0.15 } },
+			'gemini-4-hydrogen': { cost: { input: 1.5, output: 7.5, cache_read: 0.075 } },
+			'gemini-4-carbon': { cost: { input: 4, output: 20, cache_read: 0.2 } }
+		}
+	},
+	openai: {
+		models: {
+			'gpt-6.1-terra': { cost: { input: 1, output: 5, cache_read: 0.05 } },
+			'gpt-6.2-astra': { cost: { input: 8, output: 40, cache_read: 0.4 } }
+		}
+	}
+});
+
+test.each([
+	['gemini-4-neon-high', 3],
+	['gemini-4-hydrogen-low', 1.5],
+	['gemini-4-carbon-medium', 4],
+	['gpt-6-1-terra-xhigh', 1],
+	['gpt-6-2-astra-max', 8]
+])('Devin %s is priced at its family catalog entry', (model, input) => {
+	expect(catalog(devinCatalogModel(model))?.input).toBe(input);
+});
+
+test('a Devin priority variant is not priced at its cheaper family entry', () => {
+	expect(catalog(devinCatalogModel('gpt-6-2-astra-high-priority'))).toBeNull();
+});
+
+test('a Devin call made as the benchmark judge records the judge stage and its tokens', async () => {
+	const ledger = join(root, 'ledger.jsonl');
+	const exported = join(root, 'export');
+	const env = { RECODER_BENCHMARK_LEDGER_PATH: ledger, RECODER_BENCHMARK_LEDGER_RUN: 'judge-run' };
+
+	const spend = withBenchmarkJudge(
+		() => new DevinSpend(env, 'gemini-4-neon-high', exported, undefined, async () => catalog)
+	);
+
+	const usage = {
+		session_id: 'judge-session',
+		final_metrics: { total_prompt_tokens: 1_000_000, total_cached_tokens: 0, total_completion_tokens: 100_000 }
+	};
+
+	await spend.attempt(signal, async () => (await Bun.write(exported, JSON.stringify(usage)), 0), failed);
+
+	const [start, finish] = (await Bun.file(ledger).text())
+		.trim()
+		.split('\n')
+		.map((row) => JSON.parse(row));
+
+	expect(start).toMatchObject({ stage: 'judge', model: 'gemini-4-neon-high', catalogModel: 'gemini-4-neon' });
+	expect(finish).toMatchObject({ outcome: 'ok', tokens: { inputTokens: 1_000_000, outputTokens: 100_000 } });
+	expect(finish.catalogUsd).toBeCloseTo(4.5);
 });

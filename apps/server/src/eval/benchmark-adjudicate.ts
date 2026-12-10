@@ -12,8 +12,11 @@ import { contentHash, taskIdOf } from './identity';
 import { readRealPrManifest } from './real-pr-manifest';
 import { readLabels } from './task-set';
 
-const USAGE = 'Usage: eval:adjudicate --dataset <dir> --sources <source-clones> --out <dir> <report.json> [...]';
-const MODEL = 'devin:gpt-6-1-terra-high';
+const USAGE =
+	'Usage: eval:adjudicate --dataset <dir> --sources <source-clones> --out <dir> [--judge <model id>] <report.json> [...]';
+
+/** The judge for adjudication when `--judge` names none. */
+const DEFAULT_ADJUDICATION_JUDGE = 'devin:gemini-4-neon-high';
 
 export function applyVerdict(labeled: LabeledRun, index: number, verdict: AdjudicationVerdict): void {
 	if (verdict.label === 'true-bug') {
@@ -51,10 +54,15 @@ function pendingFindings(reports: BenchmarkReport[], task: string, labels: Retur
 async function main(): Promise<void> {
 	const { values, positionals } = parseArgs({
 		allowPositionals: true,
-		options: { dataset: { type: 'string' }, sources: { type: 'string' }, out: { type: 'string' } }
+		options: {
+			dataset: { type: 'string' },
+			sources: { type: 'string' },
+			out: { type: 'string' },
+			judge: { type: 'string', default: DEFAULT_ADJUDICATION_JUDGE }
+		}
 	});
 
-	const { dataset, sources, out } = values;
+	const { dataset, sources, out, judge } = values;
 
 	if (!dataset || !sources || !out || !positionals.length) throw new Error(USAGE);
 
@@ -63,7 +71,7 @@ async function main(): Promise<void> {
 	if (new Set(names).size !== names.length) throw new Error('Input reports must have distinct file names.');
 
 	const reports = positionals.map((path) => readReport(resolve(path)));
-	const judged = judgeModel(MODEL, undefined);
+	const judged = judgeModel(judge, undefined);
 	const labels = readLabels(dataset);
 	const human = readAdjudications(adjudicationPath(dataset));
 	const manifest = await readRealPrManifest(join(dataset, 'manifest.json'));

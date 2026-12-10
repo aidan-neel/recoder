@@ -238,7 +238,8 @@ bun run --filter @recoder/server eval:adjudicate -- \
   --out /private/adjudicated /private/current.json /private/native.json
 ```
 
-The Terra-high judge sees bounded base and head excerpts, the reviewed diff,
+The judge defaults to Gemini 4 Neon at high effort (`devin:gemini-4-neon-high`);
+`--judge <model id>` picks another. The judge sees bounded base and head excerpts, the reviewed diff,
 private labels and the private fix diff. The reviewers do not see these
 verdicts or fix data. Output reports are new files; the command does not edit
 the source reports or the dataset's human adjudications. It saves judge
