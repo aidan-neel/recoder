@@ -404,7 +404,7 @@ export async function openSeatbeltSandbox(
 
 		return {
 			root,
-			cwd: options.cwd === 'notes' ? layout.notes : layout.head,
+			cwd: options.cwd === 'notes' ? layout.notes : options.cwd === 'home' ? layout.home : layout.head,
 			args: seatbeltAgentArgs(layout),
 			env: {
 				HOME: layout.home,
