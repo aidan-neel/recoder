@@ -3,7 +3,7 @@
 import { ChartTip, useWidth, type ChartTipRow } from '@recoder/ui';
 import { useState } from 'react';
 
-import { HARNESS_NAME, HELD_OUT, SOL_PARTIAL, type ModelId } from '~/lib/benchmarks/data';
+import { HARNESS_NAME, HELD_OUT, JUDGE_NAME, SOL_PARTIAL, type ModelId } from '~/lib/benchmarks/data';
 import {
 	axesFor,
 	bugsY,
@@ -36,7 +36,8 @@ function tipRows(result: Result): ChartTipRow[] {
 		{ id: 'false', label: 'False positives', value: formatFalse(result) },
 		{ id: 'price', label: 'Price per PR', value: formatUsd(result.reviewerUsd) },
 		{ id: 'total', label: 'With the judge', value: formatUsd(result.totalUsd) },
-		{ id: 'controls', label: 'Control false positives', value: String(result.controlFalsePositives) }
+		{ id: 'controls', label: 'Control false positives', value: String(result.controlFalsePositives) },
+		{ id: 'judge', label: 'Judge', value: JUDGE_NAME[result.judge] }
 	];
 
 	if (!result.partial) return rows;
@@ -145,7 +146,8 @@ export function FrontierPlot({ results, scale, highlight, onHighlight }: Frontie
 			width: labelWidth(labelText(point.result)),
 			height: 20
 		})),
-		frame
+		frame,
+		points
 	);
 
 	const shown = points.find((point) => point.result.key === active) ?? null;

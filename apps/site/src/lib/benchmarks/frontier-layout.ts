@@ -61,9 +61,12 @@ export interface LabelBox {
 }
 
 /** How far a label's center sits above or below its point. */
-const LABEL_OFFSET = 16;
+const LABEL_OFFSET = 19;
 
 const LABEL_GAP = 4;
+
+/** Clearance around each plotted dot so no label pill covers a mark. */
+const DOT_PAD = 7;
 
 function overlaps(a: LabelBox, b: LabelBox): boolean {
 	return (
@@ -72,16 +75,36 @@ function overlaps(a: LabelBox, b: LabelBox): boolean {
 	);
 }
 
+function coversDot(box: LabelBox, dot: { x: number; y: number }): boolean {
+	return Math.abs(box.x - dot.x) < box.width / 2 + DOT_PAD && Math.abs(box.y - dot.y) < box.height / 2 + DOT_PAD;
+}
+
 function clamp(value: number, low: number, high: number): number {
 	return Math.min(high, Math.max(low, value));
 }
 
+function clampedBox(anchor: LabelBox, x: number, y: number, frame: Frame): LabelBox {
+	const halfWidth = anchor.width / 2;
+	const halfHeight = anchor.height / 2;
+
+	return {
+		...anchor,
+		x: clamp(x, frame.left + halfWidth, frame.right - halfWidth),
+		y: clamp(y, frame.top - LABEL_OFFSET + halfHeight, frame.bottom - halfHeight)
+	};
+}
+
 /**
- * Places each label over its point, kept inside the plot. A label with no
- * room above goes under its point, and one that would cover a label placed
- * before it, highest point first, drops below that label.
+ * Places each label near its point, kept inside the plot. Each label prefers
+ * sitting above its point (or underneath when near the top), then tries
+ * right, left, below and diagonal offsets so it avoids both earlier labels
+ * and every plotted dot.
  */
-export function placeLabels(anchors: readonly LabelBox[], frame: Frame): LabelBox[] {
+export function placeLabels(
+	anchors: readonly LabelBox[],
+	frame: Frame,
+	dots: readonly { x: number; y: number }[] = anchors
+): LabelBox[] {
 	const placed: LabelBox[] = [];
 	const highestFirst = [...anchors].sort((a, b) => a.y - b.y);
 
@@ -89,12 +112,38 @@ export function placeLabels(anchors: readonly LabelBox[], frame: Frame): LabelBo
 		const halfWidth = anchor.width / 2;
 		const above = anchor.y - LABEL_OFFSET;
 		const fitsAbove = above - anchor.height / 2 >= frame.top - LABEL_OFFSET;
+		const sideShift = halfWidth + DOT_PAD + 5;
 
-		const box: LabelBox = {
-			...anchor,
-			x: clamp(anchor.x, frame.left + halfWidth, frame.right - halfWidth),
-			y: fitsAbove ? above : anchor.y + LABEL_OFFSET
-		};
+		const candidates = (
+			fitsAbove
+				? [
+						[anchor.x, above],
+						[anchor.x + sideShift, anchor.y],
+						[anchor.x - sideShift, anchor.y],
+						[anchor.x, anchor.y + LABEL_OFFSET],
+						[anchor.x + sideShift, above],
+						[anchor.x - sideShift, above],
+						[anchor.x + sideShift, anchor.y + LABEL_OFFSET],
+						[anchor.x - sideShift, anchor.y + LABEL_OFFSET]
+					]
+				: [
+						[anchor.x, anchor.y + LABEL_OFFSET],
+						[anchor.x + sideShift, anchor.y],
+						[anchor.x - sideShift, anchor.y]
+					]
+		).map(([x, y]) => clampedBox(anchor, x, y, frame));
+
+		const clean = candidates.find(
+			(candidate) =>
+				!placed.some((other) => overlaps(candidate, other)) && !dots.some((dot) => coversDot(candidate, dot))
+		);
+
+		if (clean) {
+			placed.push(clean);
+			continue;
+		}
+
+		const box = candidates[0];
 
 		for (const other of placed) {
 			if (overlaps(box, other)) box.y = other.y + (other.height + box.height) / 2 + LABEL_GAP;
@@ -117,9 +166,9 @@ export function labelWidth(text: string): number {
 const TIP_WIDTH = 304;
 
 /** The tip's height with its usual rows, and with the two a partial run adds. */
-export const TIP_HEIGHT = 168;
+export const TIP_HEIGHT = 190;
 
-export const TIP_TALL = 210;
+export const TIP_TALL = 232;
 
 const TIP_GAP = 16;
 

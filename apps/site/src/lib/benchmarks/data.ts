@@ -5,11 +5,13 @@
  * `metrics.ts`, so a figure can never disagree with the counts under it.
  */
 
-export type ModelId = 'sonnet' | 'opus' | 'terra' | 'sol';
+export type ModelId = 'opus-5-6' | 'sonnet' | 'opus' | 'astra-6-3' | 'astra-6-2' | 'terra' | 'sol' | 'helium';
 
-export type Effort = 'xhigh' | 'high';
+export type Effort = 'high' | 'xhigh';
 
 export type Harness = 'raw' | 'recoder';
+
+export type JudgeId = 'terra' | 'neon';
 
 export interface Model {
 	id: ModelId;
@@ -18,13 +20,15 @@ export interface Model {
 	color: string;
 }
 
-/** One reviewer configuration run once over the held-out PRs and scored by the judge. */
+/** One reviewer configuration run once over the held-out PRs and scored by one judge. */
 export interface Arm {
 	model: ModelId;
 	harness: Harness;
 	effort: Effort;
 	/** The Recoder commit the arm ran at, or the commit whose captured prompts the raw CLI was given. */
 	commit: string;
+	/** The judge that scored this arm's published findings. */
+	judge: JudgeId;
 	/** PRs scored, out of `HELD_OUT.prs`. */
 	scored: number;
 	/** Findings the judge confirmed as real bugs: the labeled bugs found plus new ones it verified. */
@@ -55,15 +59,29 @@ export interface PartialRun {
 }
 
 export const MODELS: readonly Model[] = [
+	{ id: 'opus-5-6', name: 'Claude Opus 5.6', color: 'var(--chart-4)' },
 	{ id: 'sonnet', name: 'Claude Sonnet 5.5', color: 'var(--chart-2)' },
 	{ id: 'opus', name: 'Claude Opus 5.5', color: 'var(--chart-5)' },
+	{ id: 'astra-6-3', name: 'GPT-6.3 Astra', color: 'var(--chart-8)' },
+	{ id: 'astra-6-2', name: 'GPT-6.2 Astra', color: 'var(--chart-7)' },
 	{ id: 'terra', name: 'GPT-6.1 Terra', color: 'var(--chart-3)' },
-	{ id: 'sol', name: 'GPT-6.2 Sol', color: 'var(--chart-1)' }
+	{ id: 'sol', name: 'GPT-6.2 Sol', color: 'var(--chart-1)' },
+	{ id: 'helium', name: 'Gemini 4 Helium', color: 'var(--chart-6)' }
 ];
 
-export const EFFORTS: readonly Effort[] = ['xhigh', 'high'];
+export const EFFORTS: readonly Effort[] = ['high', 'xhigh'];
 
 export const HARNESS_NAME: Record<Harness, string> = { raw: 'Raw harness', recoder: 'Recoder' };
+
+export const JUDGE_NAME: Record<JudgeId, string> = {
+	terra: 'GPT-6.1 Terra (high)',
+	neon: 'Gemini 4 Neon (high)'
+};
+
+export const JUDGE_SHORT: Record<JudgeId, string> = {
+	terra: 'Terra judge',
+	neon: 'Neon judge'
+};
 
 /** The split every result on the page is scored on. */
 export const HELD_OUT = {
@@ -74,7 +92,7 @@ export const HELD_OUT = {
 	curated: 57,
 	curatedRepos: 21,
 	devPrs: 22,
-	judge: 'GPT-6.1 Terra, high effort',
+	judges: 'GPT-6.1 Terra & Gemini 4 Neon (high)',
 	date: 'December 2026'
 } as const;
 
@@ -114,8 +132,11 @@ export const LANGUAGES = [
 
 const RAW_CAPTURES = '1bac3aa1';
 
-/** The two-pass default (PR #281). Sonnet and Opus ran it at a5df9293 behind its flag, with byte-identical prompts. */
+/** The two-pass default (PR #281). Sonnet and Opus 5.5 ran it at a5df9293 behind its flag, with byte-identical prompts. */
 const TWO_PASS = 'cf31d518';
+
+/** Current main's two-pass default across every native adapter (PR #283 + Opus 5.6 and Antigravity native support). */
+const TWO_PASS_CURRENT = '470f5540';
 
 const NATIVE_HIGH = 'cba86bcd';
 
@@ -132,7 +153,7 @@ type Counts = readonly [
 ];
 
 /** One full held-out arm: all 22 PRs scored, all 18 labeled bugs in play. */
-function arm(model: ModelId, harness: Harness, effort: Effort, commit: string, counts: Counts): Arm {
+function arm(model: ModelId, harness: Harness, effort: Effort, commit: string, judge: JudgeId, counts: Counts): Arm {
 	const [confirmed, clusters, labeled, published, falseFindings, controlFalsePositives, reviewerUsd, totalUsd] = counts;
 
 	return {
@@ -140,6 +161,7 @@ function arm(model: ModelId, harness: Harness, effort: Effort, commit: string, c
 		harness,
 		effort,
 		commit,
+		judge,
 		scored: HELD_OUT.prs,
 		labeledTotal: HELD_OUT.labeledBugs,
 		confirmed,
@@ -154,25 +176,29 @@ function arm(model: ModelId, harness: Harness, effort: Effort, commit: string, c
 }
 
 export const ARMS: readonly Arm[] = [
-	arm('sonnet', 'raw', 'xhigh', RAW_CAPTURES, [32, 27, 8, 34, 1, 0, 0.2518, 0.2565]),
-	arm('sonnet', 'recoder', 'xhigh', TWO_PASS, [38, 30, 8, 40, 1, 0, 0.3069, 0.313]),
-	arm('opus', 'raw', 'xhigh', RAW_CAPTURES, [27, 23, 8, 30, 1, 0, 0.4557, 0.4614]),
-	arm('opus', 'recoder', 'xhigh', TWO_PASS, [31, 24, 9, 36, 1, 0, 0.6506, 0.6565]),
-	arm('terra', 'raw', 'xhigh', RAW_CAPTURES, [33, 26, 8, 36, 3, 0, 0.0539, 0.0589]),
-	arm('terra', 'recoder', 'xhigh', TWO_PASS, [49, 33, 9, 52, 2, 0, 0.112, 0.1193]),
-	arm('sol', 'raw', 'xhigh', RAW_CAPTURES, [63, 40, 10, 73, 5, 0, 0.2572, 0.2653]),
-	arm('sonnet', 'raw', 'high', RAW_CAPTURES, [29, 25, 8, 31, 1, 0, 0.158, 0.1623]),
-	arm('sonnet', 'recoder', 'high', NATIVE_HIGH, [35, 29, 8, 43, 1, 0, 0.3678, 0.3735]),
-	arm('opus', 'raw', 'high', RAW_CAPTURES, [20, 19, 7, 22, 1, 0, 0.2511, 0.255]),
-	arm('opus', 'recoder', 'high', NATIVE_HIGH, [23, 22, 7, 29, 1, 0, 0.5199, 0.5245]),
-	arm('terra', 'raw', 'high', RAW_CAPTURES, [31, 25, 9, 34, 3, 0, 0.0365, 0.0411]),
-	arm('terra', 'recoder', 'high', NATIVE_HIGH, [37, 33, 10, 46, 1, 0, 0.0992, 0.1052])
+	arm('sonnet', 'raw', 'xhigh', RAW_CAPTURES, 'terra', [32, 27, 8, 34, 1, 0, 0.2518, 0.2565]),
+	arm('sonnet', 'recoder', 'xhigh', TWO_PASS, 'terra', [38, 30, 8, 40, 1, 0, 0.3069, 0.313]),
+	arm('opus', 'raw', 'xhigh', RAW_CAPTURES, 'terra', [27, 23, 8, 30, 1, 0, 0.4557, 0.4614]),
+	arm('opus', 'recoder', 'xhigh', TWO_PASS, 'terra', [31, 24, 9, 36, 1, 0, 0.6506, 0.6565]),
+	arm('terra', 'raw', 'xhigh', RAW_CAPTURES, 'terra', [33, 26, 8, 36, 3, 0, 0.0539, 0.0589]),
+	arm('terra', 'recoder', 'xhigh', TWO_PASS, 'terra', [49, 33, 9, 52, 2, 0, 0.112, 0.1193]),
+	arm('sol', 'raw', 'xhigh', RAW_CAPTURES, 'terra', [63, 40, 10, 73, 5, 0, 0.2572, 0.2653]),
+	arm('opus-5-6', 'recoder', 'high', TWO_PASS_CURRENT, 'neon', [41, 28, 10, 45, 1, 0, 0.4347, 0.5386]),
+	arm('astra-6-3', 'recoder', 'high', TWO_PASS_CURRENT, 'neon', [66, 41, 8, 86, 14, 0, 1.0728, 1.328]),
+	arm('astra-6-2', 'recoder', 'high', TWO_PASS_CURRENT, 'neon', [68, 46, 10, 97, 10, 1, 0.6323, 0.9989]),
+	arm('helium', 'recoder', 'high', TWO_PASS_CURRENT, 'neon', [46, 32, 10, 58, 6, 1, 0.5087, 0.6831]),
+	arm('sonnet', 'raw', 'high', RAW_CAPTURES, 'terra', [29, 25, 8, 31, 1, 0, 0.158, 0.1623]),
+	arm('sonnet', 'recoder', 'high', NATIVE_HIGH, 'terra', [35, 29, 8, 43, 1, 0, 0.3678, 0.3735]),
+	arm('opus', 'raw', 'high', RAW_CAPTURES, 'terra', [20, 19, 7, 22, 1, 0, 0.2511, 0.255]),
+	arm('opus', 'recoder', 'high', NATIVE_HIGH, 'terra', [23, 22, 7, 29, 1, 0, 0.5199, 0.5245]),
+	arm('terra', 'raw', 'high', RAW_CAPTURES, 'terra', [31, 25, 9, 34, 3, 0, 0.0365, 0.0411]),
+	arm('terra', 'recoder', 'high', NATIVE_HIGH, 'terra', [37, 33, 10, 46, 1, 0, 0.0992, 0.1052])
 ];
 
 /** GPT-6.2 Sol on Recoder's two-pass default at xhigh: the Codex account's usage window ran out after 7 PRs. */
 export const SOL_PARTIAL: PartialRun = {
 	arm: {
-		...arm('sol', 'recoder', 'xhigh', TWO_PASS, [24, 13, 3, 30, 5, 1, 0.4237, 0.434]),
+		...arm('sol', 'recoder', 'xhigh', TWO_PASS, 'terra', [24, 13, 3, 30, 5, 1, 0.4237, 0.434]),
 		scored: 7,
 		labeledTotal: 5
 	},

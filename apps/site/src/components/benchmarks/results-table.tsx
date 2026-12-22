@@ -3,7 +3,7 @@
 import { Button, Icon, Meter, Pill, ScrollArea } from '@recoder/ui';
 import { useState } from 'react';
 
-import { HARNESS_NAME, HELD_OUT, type Effort } from '~/lib/benchmarks/data';
+import { HARNESS_NAME, HELD_OUT, JUDGE_SHORT, type Effort } from '~/lib/benchmarks/data';
 import {
 	formatBugs,
 	formatFalse,
@@ -49,7 +49,7 @@ function ResultRow({ result }: { result: Result }) {
 	return (
 		<tr data-harness={result.harness} data-partial={result.partial || undefined}>
 			<ModelCell model={result.modelInfo}>
-				{HARNESS_NAME[result.harness]}
+				{`${HARNESS_NAME[result.harness]} · ${JUDGE_SHORT[result.judge]}`}
 				{result.partial ? <Pill>{`${result.scored} of ${HELD_OUT.prs} PRs`}</Pill> : null}
 			</ModelCell>
 			<td className="bench-cell-bar">
@@ -74,7 +74,7 @@ function ResultRow({ result }: { result: Result }) {
  * The bar beside the model draws bugs per PR on a fixed 0 to 4 scale.
  */
 export function ResultsTable() {
-	const [effort, setEffort] = useState<Effort>('xhigh');
+	const [effort, setEffort] = useState<Effort>('high');
 	const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection }>({ key: 'bugsPerPr', direction: 'desc' });
 	const rows = sortResults(resultsAt(effort), sort.key, sort.direction);
 

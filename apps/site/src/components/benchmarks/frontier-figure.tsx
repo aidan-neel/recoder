@@ -42,7 +42,7 @@ function MarkKey() {
  * them forward on hover.
  */
 export function FrontierFigure() {
-	const [effort, setEffort] = useState<Effort>('xhigh');
+	const [effort, setEffort] = useState<Effort>('high');
 	const [harness, setHarness] = useState<HarnessFilter>('both');
 	const [hidden, setHidden] = useState<ReadonlySet<ModelId>>(new Set());
 	const [highlight, setHighlight] = useState<ModelId | null>(null);

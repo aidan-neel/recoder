@@ -27,3 +27,15 @@ test('every full Recoder run finds more bugs and more distinct ones than raw, wi
 		expect(falseShare(lift.recoder)).toBeLessThan(falseShare(lift.raw));
 	}
 });
+
+test('the four latest high-effort Recoder runs are included and marked with the Neon judge', () => {
+	const high = resultsAt('high');
+
+	for (const id of ['opus-5-6', 'astra-6-2', 'astra-6-3', 'helium'] as const) {
+		const arm = high.find((entry) => entry.model === id && entry.harness === 'recoder');
+
+		expect(arm).toBeDefined();
+		expect(arm?.judge).toBe('neon');
+		expect(arm?.scored).toBe(HELD_OUT.prs);
+	}
+});
