@@ -75,4 +75,14 @@ export function observeNativeTools(harness: string, line: string) {
 			if (tool?.type === 'tool_use') observeTool(tool.name, tool.input);
 		}
 	}
+
+	if (harness === 'antigravity' && event?.event === 'step_update') {
+		const step = row(event.step_update);
+		const info = row(step?.tool_info);
+		const params = row(info?.parameters);
+
+		if (step?.step_type === 'tool' && step?.state === 'ACTIVE' && step?.tool_name === 'run_command') {
+			if (typeof params?.CommandLine === 'string') observeReviewer(params.CommandLine, 'command');
+		}
+	}
 }

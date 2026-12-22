@@ -1,4 +1,4 @@
-import { HARNESS_NAME, HELD_OUT } from './data';
+import { HARNESS_NAME, HELD_OUT, JUDGE_SHORT } from './data';
 import { formatBugs, formatFalse, formatUsd, resultsAt } from './metrics';
 import { INTRO, LIMITATIONS, METHODOLOGY } from './prose';
 
@@ -8,6 +8,7 @@ function resultsTable(effort: 'xhigh' | 'high'): string {
 		[
 			result.modelInfo.name,
 			HARNESS_NAME[result.harness] + (result.partial ? ` (${result.scored} of ${HELD_OUT.prs} PRs)` : ''),
+			JUDGE_SHORT[result.judge],
 			formatBugs(result.bugsPerPr),
 			result.clusters,
 			`${result.labeled}/${result.labeledTotal}`,
@@ -17,8 +18,8 @@ function resultsTable(effort: 'xhigh' | 'high'): string {
 	);
 
 	return [
-		'| Model | Harness | Bugs per PR | ±4 clusters | Labeled | False positives | Price per PR |',
-		'| --- | --- | --: | --: | --: | --: | --: |',
+		'| Model | Harness | Judge | Bugs per PR | ±4 clusters | Labeled | False positives | Price per PR |',
+		'| --- | --- | --- | --: | --: | --: | --: | --: |',
 		...rows.map((row) => `| ${row} |`)
 	].join('\n');
 }
@@ -28,10 +29,10 @@ export function benchmarksMarkdown(): string {
 	return [
 		'# Benchmarks',
 		INTRO,
-		'## Results at xhigh',
-		resultsTable('xhigh'),
 		'## Results at high',
 		resultsTable('high'),
+		'## Results at xhigh',
+		resultsTable('xhigh'),
 		'## Methodology',
 		METHODOLOGY,
 		'## Limitations',

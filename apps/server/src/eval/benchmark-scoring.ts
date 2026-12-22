@@ -109,13 +109,17 @@ export function judgeModel(choice: string, effort: ReasoningEffort | undefined, 
 			config.provider === 'opencode' && (await opencode.isSelfHosted(config.model).catch(() => false))
 		);
 
-		return withRetries({ signal }, Date.now() + JUDGE_TIMEOUT_MS, (timeoutMs) => {
+		const limit = meter.attemptLimitMs();
+		const budgetMs = Number.isFinite(limit) ? limit : JUDGE_TIMEOUT_MS;
+
+		return withRetries({ signal }, Date.now() + budgetMs, (timeoutMs) => {
 			usage = null;
 
 			return meter.attempt(
 				signal ?? new AbortController().signal,
 				(attempt) => call(attempt, timeoutMs),
-				() => false
+				() => false,
+				timeoutMs
 			);
 		});
 	};

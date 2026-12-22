@@ -27,6 +27,25 @@ test('labels on points close together are placed without covering each other', (
 	expect(overlap(a, b) || overlap(a, c) || overlap(b, c)).toBe(false);
 });
 
+test('labels on a tight diagonal avoid covering neighbor dots', () => {
+	const anchors = [
+		{ id: 'helium', x: 410, y: 185, width: 110, height: 20 },
+		{ id: 'opus56', x: 438, y: 203, width: 110, height: 20 },
+		{ id: 'sonnet', x: 462, y: 224, width: 120, height: 20 }
+	];
+
+	const placed = placeLabels(anchors, frame);
+
+	for (const label of placed) {
+		for (const dot of anchors) {
+			const covers =
+				Math.abs(label.x - dot.x) < label.width / 2 + 5 && Math.abs(label.y - dot.y) < label.height / 2 + 5;
+
+			expect(covers).toBe(false);
+		}
+	}
+});
+
 test('a label at the edge of the plot is pulled inside it', () => {
 	const [label] = placeLabels([{ id: 'edge', x: frame.right, y: 200, width: 120, height: 20 }], frame);
 

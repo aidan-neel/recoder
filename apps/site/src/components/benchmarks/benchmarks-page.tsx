@@ -2,7 +2,7 @@ import { StaticMarkdown } from '@recoder/ui';
 
 import { DocBar } from '~/components/docs/doc-bar';
 import { DOC_CODE } from '~/components/docs/doc-code';
-import { HELD_OUT } from '~/lib/benchmarks/data';
+import { HELD_OUT, MODELS } from '~/lib/benchmarks/data';
 import { benchmarksMarkdown } from '~/lib/benchmarks/markdown';
 import { FRONTIER, INTRO, LIFT, LIMITATIONS, METHODOLOGY, RESULTS } from '~/lib/benchmarks/prose';
 import { BENCHMARK_SECTIONS } from '~/lib/benchmarks/sections';
@@ -21,7 +21,7 @@ function Prose({ children }: { children: string }) {
 	);
 }
 
-const META = [HELD_OUT.date, `${HELD_OUT.prs} held-out PRs`, '4 models', `Judge: ${HELD_OUT.judge}`];
+const META = [HELD_OUT.date, `${HELD_OUT.prs} held-out PRs`, `${MODELS.length} models`, `Judges: ${HELD_OUT.judges}`];
 
 /**
  * The benchmarks: a title with the run's facts under it, then numbered

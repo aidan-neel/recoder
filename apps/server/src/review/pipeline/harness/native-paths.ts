@@ -72,7 +72,7 @@ export function toSandboxPaths(text: string, paths: NativePaths): string {
 export interface NativeSandboxOptions {
 	binary: string;
 	name: string;
-	cwd?: 'head' | 'notes';
+	cwd?: 'head' | 'notes' | 'home';
 	/** The CLI runs its commands in a sandbox of its own, which Bubblewrap can nest and Seatbelt cannot. */
 	cliBlocksNetwork?: boolean;
 	/** Fills the agent's home, given by its host path; `paths` are the names the agent sees. */

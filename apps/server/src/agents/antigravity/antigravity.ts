@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { supportedEffort, type AgentStatus, type ModelEntry, type ReasoningEffort } from '@recoder/shared';
 import { LlmError } from '../../models/llm/errors';
@@ -8,15 +8,17 @@ import { CheckedCatalog } from '../checked-catalog';
 import { CliAgent, callDeadline, emptyDirectory, findCli, stopOnShutdown } from '../cli-process';
 import { promptText, systemText } from '../cli-prompt';
 import { CLI_OUTPUT_CAP_BYTES, LineSplitter } from '../cli-stream';
-import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup } from '../contract';
+import type { AgentModelSettings, AgentRun, AgentRunOptions, AgentSetup, NativeReviewCall } from '../contract';
 import { ConversationLedger, ConversationTracker } from './antigravity-conversations';
 import { antigravityEfforts, effortArgs, parseAntigravityModels } from './antigravity-models';
+import { nativeAntigravityReview } from './antigravity-native-review';
 import { ReplyReader, antigravityError, isSignedOutOutput } from './antigravity-output';
 import {
 	ANTIGRAVITY_CLI,
 	ANTIGRAVITY_LOGIN,
 	ANTIGRAVITY_PROBE_DIR,
 	ANTIGRAVITY_STREAM_ARGS,
+	antigravityConfigDir,
 	antigravityEnv,
 	stdinPrompt,
 	writeWorkspaceFiles
@@ -108,6 +110,11 @@ export class AntigravityAgent extends CliAgent {
 		);
 	}
 
+	/** Runs a native sandboxed review with `agy --no-server` and Recoder's wrapped offline command shell. */
+	nativeReview<T>(call: NativeReviewCall, parse: (text: string) => T): Promise<T> {
+		return nativeAntigravityReview(this.env, this.requireBinary(), this.known, call, parse);
+	}
+
 	/** Runs one tool-free completion, streaming deltas to `onToken` and deleting the saved conversation afterwards. */
 	async complete(opts: ChatOptions, onToken?: (text: string) => void): Promise<string> {
 		const binary = this.requireBinary();
@@ -186,7 +193,7 @@ export class AntigravityAgent extends CliAgent {
 
 	/** The CLI's app-data dir under the user's `~/.gemini`, where its OAuth token file lives. */
 	protected configDir(): string {
-		return join(this.env.HOME || homedir(), '.gemini', 'antigravity-cli');
+		return antigravityConfigDir(this.env);
 	}
 
 	/**

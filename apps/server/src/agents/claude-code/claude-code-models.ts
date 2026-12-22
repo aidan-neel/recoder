@@ -21,6 +21,7 @@ interface ClaudeCodeModel {
 
 /** The full ids, then the aliases `claude --help` documents, which follow the latest model of each family. */
 const MODELS: ClaudeCodeModel[] = [
+	{ model: 'claude-opus-5-6', label: 'Claude Opus 5.6', efforts: CLI_EFFORTS },
 	{ model: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: CLI_EFFORTS },
 	{ model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', efforts: CLI_EFFORTS },
 	{ model: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', efforts: CLI_EFFORTS },

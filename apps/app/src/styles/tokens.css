@@ -83,6 +83,8 @@
 	--chart-4: #c98500;
 	--chart-5: #d55181;
 	--chart-6: #9085e9;
+	--chart-7: #2fb3d4;
+	--chart-8: #7bc950;
 
 	/* Diff and code */
 	--diff-add: rgba(61, 214, 140, 0.09);
@@ -201,6 +203,8 @@
 	--chart-4: #eda100;
 	--chart-5: #e87ba4;
 	--chart-6: #6250d6;
+	--chart-7: #0e86a4;
+	--chart-8: #4a9626;
 
 	--diff-add: rgba(26, 127, 55, 0.09);
 	--diff-del: rgba(214, 53, 44, 0.08);

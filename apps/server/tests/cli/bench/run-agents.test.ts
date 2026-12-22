@@ -6,7 +6,7 @@ import { processTerminal } from '../../../src/cli/terminal/terminal';
 
 const claude = agentById('claude-code')!;
 const codex = agentById('codex')!;
-const antigravity = agentById('antigravity')!;
+const cursor = agentById('cursor')!;
 const listed: ModelEntry[] = [{ id: 'claude-code:sonnet', label: 'Sonnet' } as ModelEntry];
 const ready = (id: string) => ({ id, name: id, installed: true, signedIn: true }) as AgentStatus;
 
@@ -109,9 +109,9 @@ test('a prefetched listing that ignores its limit is cut off while the pick wait
 });
 
 test('the reviewer pick waits only on the agents that can review natively', async () => {
-	spyOn(antigravity, 'detect').mockReturnValue(new Promise<AgentStatus>(() => undefined));
+	spyOn(cursor, 'detect').mockReturnValue(new Promise<AgentStatus>(() => undefined));
 
-	const statuses = await setup(false, ['claude-code:sonnet', 'antigravity:gemini']).statuses(true);
+	const statuses = await setup(false, ['claude-code:sonnet', 'cursor:auto']).statuses(true);
 
 	expect(statuses.map(({ id }) => id)).toEqual(['claude-code']);
 });
@@ -150,19 +150,16 @@ test('with roles left to ask, an agent that cannot review natively lists its mod
 
 	await settle();
 	expect(lists.get('claude-code')).toHaveBeenCalledTimes(1);
-	expect(lists.get('antigravity')).not.toHaveBeenCalled();
+	expect(lists.get('cursor')).not.toHaveBeenCalled();
 
 	await agents.statuses();
-	expect(lists.get('antigravity')).toHaveBeenCalledTimes(1);
+	expect(lists.get('cursor')).toHaveBeenCalledTimes(1);
 });
 
 test('validation waits only on the agents that run the chosen models', async () => {
-	spyOn(antigravity, 'detect').mockReturnValue(new Promise<AgentStatus>(() => undefined));
+	spyOn(cursor, 'detect').mockReturnValue(new Promise<AgentStatus>(() => undefined));
 
-	const statuses = await setup(false, ['claude-code:sonnet', 'antigravity:gemini']).statusesOf([
-		'claude-code:sonnet',
-		null
-	]);
+	const statuses = await setup(false, ['claude-code:sonnet', 'cursor:auto']).statusesOf(['claude-code:sonnet', null]);
 
 	expect(statuses.map(({ id }) => id)).toEqual(['claude-code']);
 });

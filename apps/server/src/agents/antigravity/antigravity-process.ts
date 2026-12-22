@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { cliEnv, type CliLocation } from '../cli-process';
 import type { ToolLease } from '../tools/mcp-host';
@@ -71,6 +72,11 @@ export function antigravityEnv(env: Env): Record<string, string> {
 	return cliEnv(env, STRIPPED);
 }
 
+/** The CLI's app-data dir under the user's `~/.gemini`, where its OAuth token file lives. */
+export function antigravityConfigDir(env: Env): string {
+	return join(env.HOME || homedir(), '.gemini', 'antigravity-cli');
+}
+
 /** Encodes one user turn for `--input-format stream-json` on stdin. */
 export function stdinPrompt(text: string): string {
 	return `${JSON.stringify({ event: 'user', message: { content: text } })}\n`;
@@ -85,12 +91,20 @@ export function isConversationUuid(value: string): boolean {
  * permits only the leased MCP server when present, blocks access outside the scratch workspace, and clears any user
  * `modelProvider` override so standard CLI sign-in is used without `GEMINI_API_KEY`.
  */
-function sessionSettings(server: string | null): string {
+function sessionSettings(server: string | null, nativeShell = false): string {
+	const allow = nativeShell ? ['command(*)'] : server ? [`mcp(${server}/*)`] : [];
+
+	const deny = nativeShell
+		? [...DENIED_ACTIONS.filter((action) => action !== 'command(*)'), 'mcp(*)']
+		: server
+			? DENIED_ACTIONS
+			: [...DENIED_ACTIONS, 'mcp(*)'];
+
 	return JSON.stringify({
 		toolPermission: 'request-review',
 		permissions: {
-			allow: server ? [`mcp(${server}/*)`] : [],
-			deny: server ? DENIED_ACTIONS : [...DENIED_ACTIONS, 'mcp(*)']
+			allow,
+			deny
 		},
 		allowNonWorkspaceAccess: false,
 		disableSlashCommands: true,
@@ -103,20 +117,26 @@ function sessionSettings(server: string | null): string {
 }
 
 /**
- * Builds `<cwd>/.agents/agents/recoder.md`. `excludeDefaultComponents: true` with `tools: []` drops built-in tools
- * and default prompt sections; `inheritCustomizations: false` and `inheritMcp: false` keep user skills, rules,
- * plugins, subagents and personal MCP servers out; and `mcpServers` attaches only Recoder's leased HTTP slot with
- * each permitted tool registered eagerly so no lazy schema file read is needed.
+ * Builds `<cwd>/.agents/agents/recoder.md`. `excludeDefaultComponents: true` drops default prompt sections and
+ * built-in tools; `inheritCustomizations: false` and `inheritMcp: false` keep user skills, rules, plugins, subagents
+ * and personal MCP servers out. Native shell reviews allow only `run_command` (which invokes Recoder's wrapped
+ * offline shell); non-native reviews attach only Recoder's leased HTTP MCP slot with `tools: []`.
  */
-function agentMarkdown(system: string, lease: ToolLease | null, tools: readonly string[]): string {
+function agentMarkdown(
+	system: string,
+	lease: ToolLease | null,
+	tools: readonly string[],
+	nativeShell = false,
+	vendorPrompt = false
+): string {
 	const lines = [
 		'---',
 		`name: ${JSON.stringify(CUSTOM_AGENT_NAME)}`,
 		'description: "Recoder review agent"',
 		'mainAgent: true',
 		'subagent: false',
-		'commandExecutionPolicy: "off"',
-		'excludeDefaultComponents: true',
+		...(nativeShell ? [] : ['commandExecutionPolicy: "off"']),
+		`excludeDefaultComponents: ${vendorPrompt ? 'false' : 'true'}`,
 		'inheritCustomizations: false',
 		'inheritMcp: false',
 		'hooks: []',
@@ -126,7 +146,7 @@ function agentMarkdown(system: string, lease: ToolLease | null, tools: readonly 
 		'plugins: []'
 	];
 
-	if (lease && tools.length > 0) {
+	if (!nativeShell && lease && tools.length > 0) {
 		lines.push('mcpServers:');
 		lines.push(`  - name: ${JSON.stringify(lease.name)}`);
 		lines.push(`    serverUrl: ${JSON.stringify(lease.url)}`);
@@ -140,31 +160,46 @@ function agentMarkdown(system: string, lease: ToolLease | null, tools: readonly 
 		}
 	}
 
-	lines.push('tools: []', '---', '', system.trim(), '');
+	if (nativeShell) {
+		lines.push('tools:', '  - "run_command"', '---', '', system.trim(), '');
+	} else {
+		lines.push('tools: []', '---', '', system.trim(), '');
+	}
 
 	return lines.join('\n');
 }
 
 /**
- * Prepares the isolated workspace (`<root>/antigravity-empty`) and session-only `<root>/settings.json` for a single
- * call or an agent run. Nothing from the repository checkout or user config is copied in.
+ * Prepares the isolated workspace (`<root>/antigravity-empty` or `options.cwd`) and session-only `<root>/settings.json`
+ * for a single call, an agent run, or a native sandboxed review. Nothing from the repository checkout or user config
+ * is copied in.
  */
 export async function writeWorkspaceFiles(
 	root: string,
-	options: { system: string; lease: ToolLease | null; tools: readonly string[] }
+	options: {
+		cwd?: string;
+		settingsFile?: string;
+		system: string;
+		lease: ToolLease | null;
+		tools: readonly string[];
+		nativeShell?: boolean;
+		vendorPrompt?: boolean;
+	}
 ): Promise<{ cwd: string; settingsFile: string }> {
-	const cwd = join(root, 'antigravity-empty');
+	const cwd = options.cwd ?? join(root, 'antigravity-empty');
 	const agentsDir = join(cwd, '.agents', 'agents');
-	const settingsFile = join(root, 'settings.json');
-	const activeLease = options.tools.length > 0 ? options.lease : null;
+	const settingsFile = options.settingsFile ?? join(root, 'settings.json');
+	const activeLease = !options.nativeShell && options.tools.length > 0 ? options.lease : null;
 
 	await mkdir(agentsDir, { recursive: true });
 
 	await Promise.all([
-		writeFile(join(agentsDir, `${CUSTOM_AGENT_NAME}.md`), agentMarkdown(options.system, activeLease, options.tools), {
-			mode: 0o600
-		}),
-		writeFile(settingsFile, sessionSettings(activeLease?.name ?? null), { mode: 0o600 })
+		writeFile(
+			join(agentsDir, `${CUSTOM_AGENT_NAME}.md`),
+			agentMarkdown(options.system, activeLease, options.tools, options.nativeShell, options.vendorPrompt),
+			{ mode: 0o600 }
+		),
+		writeFile(settingsFile, sessionSettings(activeLease?.name ?? null, options.nativeShell), { mode: 0o600 })
 	]);
 
 	return { cwd, settingsFile };
