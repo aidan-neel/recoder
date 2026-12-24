@@ -16,7 +16,7 @@ Reader: an AI agent that has to understand, operate, change or evaluate Recoder'
 | [cli.md](cli.md)                     | run a review from the `recoder` command line, with no server, and install its agent skill |
 | [glossary.md](glossary.md)           | look up a term and the file that defines it                                     |
 
-Find a term first in the glossary, then open the file it names.
+Look a term up in [glossary.md](glossary.md) first: each entry names the file that defines it.
 
 ## Map of the pipeline
 
