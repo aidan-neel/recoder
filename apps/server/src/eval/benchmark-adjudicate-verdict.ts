@@ -30,6 +30,17 @@ export function parseAdjudication(raw: unknown, ids: readonly number[]): Adjudic
 	return verdicts;
 }
 
+/** Large reviews make the judge skip or repeat an id now and then, so a malformed answer is asked for again. */
+const ATTEMPTS = 3;
+
 export async function adjudicate(chat: JudgeChat, prompt: string, ids: number[]): Promise<AdjudicationVerdict[]> {
-	return parseAdjudication(extractJsonValue(await chat(SYSTEM, prompt)), ids);
+	for (let attempt = 1; ; attempt++) {
+		const answer = await chat(SYSTEM, prompt);
+
+		try {
+			return parseAdjudication(extractJsonValue(answer), ids);
+		} catch (error) {
+			if (attempt === ATTEMPTS) throw error;
+		}
+	}
 }

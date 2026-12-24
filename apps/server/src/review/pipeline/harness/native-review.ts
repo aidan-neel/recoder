@@ -4,6 +4,7 @@ import { extractJsonValue } from '../../../models/json-extract.js';
 import { withProductRegistry } from '../../../sandbox/product-registry.js';
 import { registrySocket } from '../../../sandbox/registry-session.js';
 import { reviewPausePoint } from '../../session/review-control.js';
+import { REVIEW_POLICY } from '../../session/review-policy.js';
 import { LENSES } from '../lenses/lenses.js';
 import { passConfirmations } from '../question-ledger.js';
 import { publishHeldBack } from '../consolidate.js';
@@ -12,15 +13,25 @@ import type { ReviewUnit } from '../units.js';
 import { canLaunchInvestigation, hasReviewTime } from '../agent-loop/budget.js';
 import { assignCoverage, recordFor, updateAssignment } from './assignments.js';
 import { consolidate } from './consolidation.js';
-import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
+import {
+	extendDeadlines,
+	poolContext,
+	publishBudget,
+	publishCoverage,
+	publishUnits,
+	type ReviewRun
+} from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { diversePasses, nativeArm, nativePasses, nativeSkeptic, type NativeModel } from './native-arm.js';
 import { exclusionLog, exclusionTrailer } from './native-exclusion.js';
 import { nativeLensBrief } from './native-lenses.js';
+import { nativeMethodBrief } from './native-methods.js';
+import { uncitedAsCorrectness } from './native-output.js';
 import { nativeRetries } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { runEnsemble } from './native-samples.js';
+import { nativeSlices } from './native-slices.js';
 import { anchoredInChange, applyNativeRepro, nativeRepros, verifyNativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
@@ -49,9 +60,6 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const revision = input.revision;
 	const signal = run.controller.signal;
 	const arm = nativeArm();
-	const passes = nativePasses();
-	const exclusion = passes.some((pass) => pass.excludesEarlier);
-	const skeptic = passes.length > 1 && !exclusion ? nativeSkeptic(passes) : null;
 
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
@@ -71,6 +79,11 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 	if (!patch.files.length) return completeReview(run, consolidate(run));
 
+	const passes = nativePasses(nativeSlices(run.inventory, patch));
+	const waves = passes.some((pass) => pass.wave) ? passes.map((pass) => pass.wave ?? 0) : undefined;
+	const hunt = passes.some((pass) => pass.hunt);
+	const skeptic = hunt || (passes.length > 1 && !waves) ? nativeSkeptic(passes) : null;
+
 	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
 	const count = passes.length;
 
@@ -84,6 +97,10 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 	run.candidates = [];
 	run.units = units;
+
+	if (hunt) extendDeadlines(run, count * REVIEW_POLICY.msPerAssignment);
+
+	const searchDeadline = run.deadlineAt - (hunt ? REVIEW_POLICY.reserveMsForVerification : 0);
 
 	run.assignments = units.map((unit, index) => ({
 		...unit,
@@ -123,7 +140,10 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			execution,
 			readTools,
 			contextWindow: pass.config.contextWindow,
-			lens: pass.lens && nativeLensBrief(pass.lens, { base, typecheck: base && toolchain }),
+			lens: pass.method
+				? nativeMethodBrief(pass.method)
+				: pass.lens && nativeLensBrief(pass.lens, { base, typecheck: base && toolchain }),
+			leads: hunt,
 			deep: arm.deep,
 			base: arm.base,
 			toolchain,
@@ -158,7 +178,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				await spendCall();
 
 				const outputLimit = compact ? arm.passOutputLimit : execution ? arm.execOutputLimit : undefined;
-				const followUp = pass.excludesEarlier && earlier ? exclusionTrailer(earlier) : undefined;
+				const followUp = earlier || pass.slice ? exclusionTrailer(earlier ?? [], pass.slice) : undefined;
 
 				const { output, repros } = await pass.review(
 					{ ...call(pass), ...nativeRetries(run), prompt: prompts[index], outputLimit, execution, followUp },
@@ -175,19 +195,20 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				);
 
 				const start = run.candidates.length;
+				const findings = output.findings.map((finding) => uncitedAsCorrectness(finding, run));
 
 				applyUnitResult(
 					units[index],
 					run.assignments,
 					{ ...poolContext(run), subagentRequests: 0, onFinished: undefined },
 					pass.config.model,
-					output,
+					{ ...output, findings },
 					[]
 				);
 
 				const candidates = run.candidates.slice(start);
 
-				if (exclusion) events?.onLog?.(exclusionLog(index, candidates, followUp ? earlier : undefined));
+				if (waves) events?.onLog?.(exclusionLog(index, candidates, followUp ? earlier : undefined));
 
 				for (const candidate of candidates) {
 					if (candidate.valid)
@@ -208,9 +229,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				updateAssignment(run.assignments, id, { status: 'error', completedAt: new Date().toISOString() });
 				events?.onAssignment?.(recordFor(run.assignments, id));
 			},
-			canRunPass: () => canLaunchInvestigation(run.deadlineAt, run.budget),
+			canRunPass: () => canLaunchInvestigation(searchDeadline, run.budget),
 			async repro(candidate, repro, votes) {
-				if (!hasReviewTime(run.deadlineAt)) {
+				if (!hasReviewTime(searchDeadline)) {
 					candidate.verification = {
 						status: 'unverified',
 						outcome: 'not-run',
@@ -280,7 +301,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		},
 		{
 			reprosPerPass: arm.reprosPerPass,
-			exclusion,
+			waves,
+			...(hunt && { verifier: { tools: execution, base: arm.base } }),
 			lensOf: arm.strictVotes ? undefined : (index) => passes[index]?.lens,
 			diverse: diversePasses(passes),
 			skeptic: {

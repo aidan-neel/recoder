@@ -1,10 +1,26 @@
-/** Pull a JSON value out of model output (tolerates fences and surrounding prose). */
+import { balanceJson, escapeStrayBackslashes } from './json-repair.js';
+
+/** Parses JSON, and when that fails, once more with stray backslashes and miscounted closers put right. */
+function parseJson(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch (error) {
+		const repaired = balanceJson(escapeStrayBackslashes(text));
+
+		if (repaired === text) throw error;
+
+		return JSON.parse(repaired);
+	}
+}
+
+/** Pull a JSON value out of model output (tolerates fences, surrounding prose, invalid escapes and miscounted closers). */
 export function extractJsonValue(output: string): unknown {
-	const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(output);
+	const bare = /^\s*[{[]/.test(output);
+	const fenced = bare ? null : /```(?:json)?\s*([\s\S]*?)```/.exec(output);
 	const candidate = (fenced ? fenced[1] : output).trim();
 
 	try {
-		return JSON.parse(candidate);
+		return parseJson(candidate);
 	} catch {}
 
 	const objStart = candidate.indexOf('{');
@@ -15,13 +31,13 @@ export function extractJsonValue(output: string): unknown {
 	if (arrStart !== -1 && (objStart === -1 || arrStart < objStart)) {
 		const end = candidate.lastIndexOf(']');
 
-		if (end > arrStart) return JSON.parse(candidate.slice(arrStart, end + 1));
+		if (end > arrStart) return parseJson(candidate.slice(arrStart, end + 1));
 	}
 
 	if (objStart !== -1) {
 		const end = candidate.lastIndexOf('}');
 
-		if (end > objStart) return JSON.parse(candidate.slice(objStart, end + 1));
+		if (end > objStart) return parseJson(candidate.slice(objStart, end + 1));
 	}
 
 	throw new Error('no JSON in model output');

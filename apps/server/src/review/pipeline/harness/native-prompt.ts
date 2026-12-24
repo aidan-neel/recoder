@@ -12,7 +12,7 @@ const PREFIX = `Review the proposed change. Report only actionable regressions i
 %TOOLS%
 Audit the change thoroughly before answering. Inspect each changed function, branch and guard. Finding one defect does not close a function or file: keep enumerating distinct failure modes. For each change, check boundary, empty and sentinel inputs on both sides of every new or changed condition, including precedence and ordering direction; caller and callee contracts in /head; mutation or aliasing of caller-owned, shared or cached state; and error and early-return paths.
 Before keeping a finding, confirm the exact condition or branch in /head. Do not report pre-existing behavior the diff does not touch, or documentation and comment wording that disagrees with code without broken runtime behavior. Returning "findings":[] is expected when no concrete regression exists. Check each lead against the old behavior, reachability, and existing guards. Keep distinct leads with a concrete trigger, execution path and consequence, even on the same branch and without running a test. Drop duplicates and unsupported speculation. A newly supported case that violates the new contract is actionable. Anchor on the changed decision that causes the failure; if you anchor on moved code, supply a moveReason explaining how its new scope, ordering or caller changes behavior. Return only JSON:
-{"findings":[{"file":"path","line":42,"side":"new","title":"Actionable title","body":"What breaks and when","category":"correctness","severity":"medium","moveReason":null,"claim":{"trigger":"reachable input or state","executionPath":[{"file":"path","line":42,"note":"which branch runs"}],"consequence":"observable failure","violatedContract":"expected behavior","existingGuard":null}}],"examinedHunks":["hunk ID"],"gaps":[{"hunkId":"hunk ID","reason":"what was not evaluated"}]}
+{"findings":[{"file":"path","line":42,"side":"new","title":"Actionable title","body":"What breaks and when","category":"correctness","severity":"medium","claim":{"trigger":"reachable input or state","executionPath":[{"file":"path","line":42,"note":"which branch runs"}],"existingGuard":null,"consequence":"observable failure","violatedContract":"expected behavior"},"moveReason":null}],"examinedHunks":["hunk ID"],"gaps":[{"hunkId":"hunk ID","reason":"what was not evaluated"}]}
 Use old side only for removed lines. Include only examined hunk IDs; findings can be empty.`;
 
 const SHELL_TOOLS =
@@ -24,6 +24,12 @@ const READ_TOOLS =
 const OFFLINE_EXECUTION = `For a concrete suspected non-security regression, spend at most two additional shell calls on a targeted repository test or minimal failing script in /notes/work (a writable copy of /head). Execute only functional tests; do not reproduce exploits or attacks. Shell commands time out after 20 seconds; networking, downloads and installs are unavailable. Missing runtimes, dependencies and timeouts are not evidence for or against a bug. If a test demonstrates the bug, include the expected behavior and observed result in the finding body. Optionally add "repro":{"command":"self-contained functional check","expected":"intended behavior","failureOutput":"exact diagnostic printed only when the assertion fails"} to the strongest affected findings. Recoder reruns it from the root of separate clean writable base and head copies. Include any script creation in the command, call the repository code, assert the expected behavior, and never hard-code the diagnostic as the result. Drop a lead only if a test actually refutes its trigger.`;
 
 const EMPTY_INVITATION = 'Returning "findings":[] is expected when no concrete regression exists.';
+
+/** The self-censoring rules of a pass whose own answer is final, and what a hunt pass, whose claims are all verified, reads instead. */
+const SETTLED_ONLY = 'Drop duplicates and unsupported speculation.';
+
+const REPORT_LEADS =
+	'An independent verifier with the same tools settles every report after you, so your job is to miss nothing: report each lead that has a concrete trigger and a plausible path to a wrong result, crash, leak, race, or broken contract, type or build, including rare inputs and low impact, and say in the body what you did not confirm. Give every distinct failure mode its own finding rather than one finding that lists several. Drop only exact duplicates, leads the code itself refutes, and anything that is not a defect in shipped behavior: missing tests, style, naming, comments.';
 
 const DEEP_EMPTY = 'Check every changed hunk before answering; an empty list is correct only after that.';
 
@@ -107,6 +113,8 @@ interface NativePromptOptions {
 	contextWindow?: number;
 	/** No empty-answer invitation or call cap, and more repro calls (`RECODER_NATIVE_DEEP`). */
 	deep?: boolean;
+	/** Report unsettled leads too, since a verifier follows (`RECODER_NATIVE_HUNT`). */
+	leads?: boolean;
 	/** The sandbox mounts `/base` and `/git` (`RECODER_NATIVE_BASE`). */
 	base?: boolean;
 	/** `/tools/bin` is mounted (`RECODER_NATIVE_TOOLCHAIN_DIR`). */
@@ -120,7 +128,7 @@ export function nativePrompt(
 	lenses: LensId[],
 	options: NativePromptOptions
 ): string {
-	const { compact, focus, lens, execution, readTools, contextWindow, deep, base, toolchain } = options;
+	const { compact, focus, lens, execution, readTools, contextWindow, deep, leads, base, toolchain } = options;
 	const { inventory, input } = run;
 	const guidance = inventory.instructionFiles.map((file) => `${file.path}\n${file.excerpt}`).join('\n\n');
 
@@ -161,6 +169,7 @@ export function nativePrompt(
 	const shellTools = base ? SHELL_TOOLS.replace('/diff. ', `/diff. ${BASE_TOOLS} `) : SHELL_TOOLS;
 
 	const prefix = PREFIX.replace(EMPTY_INVITATION, deep ? DEEP_EMPTY : EMPTY_INVITATION)
+		.replace(SETTLED_ONLY, leads ? REPORT_LEADS : SETTLED_ONLY)
 		.replace('%TOOLS%', readTools ? READ_TOOLS : shellTools)
 		.replace(
 			'%EXECUTION%',

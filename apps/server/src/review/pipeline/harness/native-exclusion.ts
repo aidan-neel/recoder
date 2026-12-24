@@ -1,5 +1,6 @@
 import type { NativeReviewCall } from '../../../agents/contract.js';
 import type { CandidateFinding } from '../consolidate.js';
+import { sliceBrief, type NativeSlice } from './native-slices.js';
 
 const REPORTED = `Findings already reported by an earlier pass of this review:`;
 
@@ -22,7 +23,10 @@ function reportedLine(candidate: CandidateFinding): string {
 export function exclusionLog(index: number, raised: CandidateFinding[], excluded?: CandidateFinding[]): string {
 	const valid = raised.filter(({ valid }) => valid).length;
 	const after = excluded ? ` after excluding ${excluded.filter(({ valid }) => valid).length}` : '';
-	const list = raised.map((c) => `${c.candidateId}${c.valid ? '' : ' (invalid)'} ${c.file}:${c.line ?? 0}`);
+
+	const list = raised.map(
+		(c) => `${c.candidateId}${c.valid ? '' : ` (invalid: ${c.dropReason})`} ${c.file}:${c.line ?? 0}`
+	);
 
 	return `Native two-pass: pass ${index + 1} raised ${valid} candidates${after}: ${list.join(', ') || 'none'}`;
 }
@@ -30,10 +34,14 @@ export function exclusionLog(index: number, raised: CandidateFinding[], excluded
 /**
  * The trailer a later native pass reads after the shared review prompt: the earlier passes' valid findings, which it
  * must not report again, or, when they raised none, a request to re-check every hunk. It goes last, so the prompt
- * before it stays byte-identical to the first pass's and the provider's prompt cache serves it.
+ * before it stays byte-identical to the first pass's and the provider's prompt cache serves it. A pass with a `slice`
+ * is told its lines last, in place of the request for new findings anywhere.
  */
-export function exclusionTrailer(earlier: CandidateFinding[]): string {
+export function exclusionTrailer(earlier: CandidateFinding[], slice?: NativeSlice): string {
 	const reported = earlier.filter(({ valid }) => valid);
+
+	if (slice)
+		return [...(reported.length ? [REPORTED, ...reported.map(reportedLine), ''] : []), sliceBrief(slice)].join('\n');
 
 	if (!reported.length) return RECHECK;
 
