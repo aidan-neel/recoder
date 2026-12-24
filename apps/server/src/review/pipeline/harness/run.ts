@@ -1,3 +1,4 @@
+import { REVIEW_SPEED_PLANS } from '@recoder/shared';
 import { reviewNow } from '../../session/review-control.js';
 import { ReviewAbortedError } from '../agent-loop.js';
 import { assertLensSelection, assertSameSelection } from '../lenses/lenses.js';
@@ -104,6 +105,11 @@ export async function runAdaptiveReview(
 
 			if (signedOut) throw new ModelBlockedError({ reason: signedOutReason(signedOut) });
 		}
+
+		if (REVIEW_SPEED_PLANS[input.speed ?? 'standard'].huntWaves)
+			events?.onLog?.(
+				'A Deep search needs the native reviewer, which is off or cannot run here. This review runs as Flash.'
+			);
 
 		await openWorkspace(run);
 

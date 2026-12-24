@@ -1,3 +1,4 @@
+import { REVIEW_SPEED_PLANS } from '@recoder/shared';
 import { env } from '../../../env.js';
 import { readBlob } from '../../../evidence/git.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
@@ -79,7 +80,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 	if (!patch.files.length) return completeReview(run, consolidate(run));
 
-	const passes = nativePasses(nativeSlices(run.inventory, patch));
+	const { huntWaves } = REVIEW_SPEED_PLANS[input.speed ?? 'standard'];
+	const passes = nativePasses(nativeSlices(run.inventory, patch), huntWaves);
 	const waves = passes.some((pass) => pass.wave) ? passes.map((pass) => pass.wave ?? 0) : undefined;
 	const hunt = passes.some((pass) => pass.hunt);
 	const skeptic = hunt || (passes.length > 1 && !waves) ? nativeSkeptic(passes) : null;

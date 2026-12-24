@@ -135,7 +135,7 @@ export interface Review {
 	};
 	/** False runs every baseline check again instead of reusing an earlier review's result; for a suspected flaky suite. */
 	baselineCache?: false;
-	/** `spark` for a fast review (`REVIEW_SPEED_PLANS`); absent is the standard one. */
+	/** `deep` or `spark` (`REVIEW_SPEED_PLANS`); absent is Flash, the default. */
 	speed?: ReviewSpeed;
 	/**
 	 * False keeps the findings this review raised and nothing else: none are carried from, or matched against, an
@@ -170,7 +170,7 @@ export interface CreateReviewInput {
 	start?: boolean;
 	/** False skips the baseline check cache for this review. */
 	baselineCache?: false;
-	/** `spark` runs the fast review (`REVIEW_SPEED_PLANS`); omitted or `standard` runs the full one. */
+	/** `deep` or `spark` (`REVIEW_SPEED_PLANS`); omitted or `standard` runs Flash, the default. */
 	speed?: ReviewSpeed;
 	/** False keeps the review's own findings without carrying earlier reviews' (`Review.findingHistory`). */
 	findingHistory?: false;

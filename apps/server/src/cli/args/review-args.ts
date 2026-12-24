@@ -95,18 +95,20 @@ function textOrFile(
 }
 
 /**
+ * Flash, the default, takes no flag, and `--deep` is the Deep speed, on the Medium budget unless one is given.
  * `--spark` is the Spark speed (`REVIEW_SPEED_PLANS`): the Low budget, no subagents and no code run, which the flags
  * that set those would contradict, and its low effort for the models whose effort is not given.
  */
 function resolveTuning(values: ReviewFlagValues): ReviewTuning {
-	for (const flag of ['budget', 'subagents', 'no-exec']) rejectMoreThanOne(values, ['spark', flag]);
+	for (const flag of ['deep', 'budget', 'subagents', 'no-exec']) rejectMoreThanOne(values, ['spark', flag]);
 
-	const speed = values.spark === true ? 'spark' : 'standard';
+	const speed = values.spark ? 'spark' : values.deep ? 'deep' : 'standard';
+	const defaultBudget = speed === 'deep' ? REVIEW_DEFAULTS.deepBudget : REVIEW_DEFAULTS.budget;
 	const { effort, tokenBudget, subagentCap } = REVIEW_SPEED_PLANS[speed];
 
 	return {
 		speed,
-		budget: tokenBudget ?? parseChoice('--budget', values.budget ?? REVIEW_DEFAULTS.budget, TOKEN_BUDGETS),
+		budget: tokenBudget ?? parseChoice('--budget', values.budget ?? defaultBudget, TOKEN_BUDGETS),
 		subagents: subagentCap ?? parseSubagents(values.subagents, REVIEW_FLAGS.subagents.bounds),
 		reviewerModel: parseText('--reviewer', values.reviewer),
 		workerModel: parseText('--worker', values.worker),
@@ -115,7 +117,7 @@ function resolveTuning(values: ReviewFlagValues): ReviewTuning {
 		workerEffort: parseChoiceOr('--worker-effort', values['worker-effort'], REASONING_EFFORTS, effort),
 		lenses: parseLenses(values),
 		reportLowSeverity: resolveLowSeverity(values),
-		exec: speed === 'standard' && values['no-exec'] !== true,
+		exec: speed !== 'spark' && values['no-exec'] !== true,
 		baselineCache: values['no-baseline-cache'] !== true,
 		maxFileChars: parseMaxFileChars(values['max-file-chars']),
 		levers: parseLevers(values.enable)

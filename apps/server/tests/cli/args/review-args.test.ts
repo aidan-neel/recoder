@@ -205,8 +205,21 @@ describe('--spark', () => {
 		});
 	});
 
-	test.each(['--budget=high', '--subagents=5', '--no-exec'])('refuses %s, which it already sets', (flag) => {
-		expect(usageMessage('--spark', flag)).toContain('--spark');
+	test.each(['--deep', '--budget=high', '--subagents=5', '--no-exec'])(
+		'refuses %s, which it contradicts or sets',
+		(flag) => {
+			expect(usageMessage('--spark', flag)).toContain('--spark');
+		}
+	);
+});
+
+describe('--deep', () => {
+	test('searches deep on the medium budget and still runs code', () => {
+		expect(parse('--deep').tuning).toMatchObject({ speed: 'deep', budget: 'medium', exec: true });
+	});
+
+	test('keeps a budget that is given', () => {
+		expect(parse('--deep', '--budget', 'low').tuning).toMatchObject({ speed: 'deep', budget: 'low' });
 	});
 });
 

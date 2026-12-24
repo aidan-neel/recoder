@@ -102,6 +102,19 @@ function terminalError(reviewId: string): Promise<void> {
 	});
 }
 
+test('a Deep review keeps its speed, so a restart or a retry still runs it Deep', async () => {
+	const review = await createReviewSession({
+		repoId: await setup(),
+		prNumber: 42,
+		prTitle: 'Review the feature branch',
+		speed: 'deep'
+	});
+
+	reviewIds.push(review.id);
+
+	expect((await db.reviews.get(review.id))?.speed).toBe('deep');
+});
+
 test('opening the same PR creates distinct persisted drafts with empty chats and no model calls', async () => {
 	const repoId = await setup();
 	let requests = 0;

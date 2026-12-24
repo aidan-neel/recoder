@@ -91,7 +91,7 @@ export interface AdaptiveReviewInput {
 	/**
 	 * `spark` is the fast review: one reviewer (the Low budget's limits) and no subagents, whatever `tokenBudget` and
 	 * `subagentCap` say, no code run, and no wait for a rule ledger that is not cached. The caller runs its models at the
-	 * speed's effort (`REVIEW_SPEED_PLANS`). Standard when unset.
+	 * speed's effort (`REVIEW_SPEED_PLANS`). `deep` is a native review's hunt. Flash (`standard`) when unset.
 	 */
 	speed?: ReviewSpeed;
 	/** The lenses reviewers apply (the selection); every lens that fits the slice when unset. */

@@ -59,7 +59,7 @@ export type ReviewLever = keyof typeof REVIEW_LEVERS;
 
 /** How hard the review works. A null field takes the budget's value, or the saved setting where the budget has none. */
 export interface ReviewTuning {
-	/** `spark` is the fast review; the flags it sets are already applied to the fields below. */
+	/** `deep` or `spark`, else `standard` for Flash; the flags Spark sets are already applied to the fields below. */
 	speed: ReviewSpeed;
 	budget: TokenBudget;
 	/** Subagents the review may run in all; null is the budget's cap. */
