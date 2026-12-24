@@ -107,7 +107,8 @@ into the run identity. A Spark review takes the same levers and passes; it only 
   - A change of four or more slices ends with a sweep, one pass that searches by running the code.
   - The passes also report leads they have not settled. Verifier calls then settle five claims each, with the skeptic's
     model and sandbox, and drop every claim they do not confirm. A claim whose verifier call fails stays, unverified.
-  - The review's deadline grows by a minute per pass, and the last eight minutes are kept for the verifier.
+  - The review's deadline grows by a minute per pass, and the last eight minutes are kept for the verifier:
+    no pass or repro starts in them.
   - It overrides `RECODER_NATIVE_LENSES` and `RECODER_NATIVE_SAMPLES`; `RECODER_NATIVE_ENSEMBLE` overrides it.
 - **RECODER_NATIVE_LENSES**: A comma-separated subset of `logic`, `contracts` and `state`; unset or blank is none.
   Runs one pass per lens on the review model, each with a brief that names its primary focus. It overrides

@@ -100,6 +100,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 	if (hunt) extendDeadlines(run, count * REVIEW_POLICY.msPerAssignment);
 
+	const searchDeadline = run.deadlineAt - (hunt ? REVIEW_POLICY.reserveMsForVerification : 0);
+
 	run.assignments = units.map((unit, index) => ({
 		...unit,
 		role: 'reviewer',
@@ -227,10 +229,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				updateAssignment(run.assignments, id, { status: 'error', completedAt: new Date().toISOString() });
 				events?.onAssignment?.(recordFor(run.assignments, id));
 			},
-			canRunPass: () =>
-				canLaunchInvestigation(run.deadlineAt - (hunt ? REVIEW_POLICY.reserveMsForVerification : 0), run.budget),
+			canRunPass: () => canLaunchInvestigation(searchDeadline, run.budget),
 			async repro(candidate, repro, votes) {
-				if (!hasReviewTime(run.deadlineAt)) {
+				if (!hasReviewTime(searchDeadline)) {
 					candidate.verification = {
 						status: 'unverified',
 						outcome: 'not-run',
