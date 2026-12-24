@@ -11,6 +11,8 @@ import { LENS_IDS, LEVER_IDS } from './lists.js';
 /** What a flag takes when it is left out and the default is a value rather than the saved setting. */
 export const REVIEW_DEFAULTS = {
 	budget: 'low',
+	/** `--deep` is for finding the most, so its models run at the Medium budget's effort. */
+	deepBudget: 'medium',
 	minSeverity: 'info',
 	failOn: 'never'
 } as const;
@@ -157,17 +159,22 @@ export const REVIEW_FLAGS = {
 		value: 'path',
 		description: 'Read the instructions from a file. Not with --instructions.'
 	},
+	deep: {
+		type: 'boolean',
+		group: 'tuning',
+		description: `Deep review: search the change piece by piece and check every bug. Best on large changes; slower, and costs more. Not with --spark. Default budget: ${REVIEW_DEFAULTS.deepBudget}.`
+	},
 	spark: {
 		type: 'boolean',
 		group: 'tuning',
 		description:
-			'Fast review: one reviewer at low effort, no subagents, no code run. Not with --budget, --subagents or --no-exec.'
+			'Quick look: one reviewer at low effort, no subagents, no code run. Not with --budget, --subagents or --no-exec.'
 	},
 	budget: {
 		type: 'string',
 		group: 'tuning',
 		choices: TOKEN_BUDGETS,
-		description: `How much to spend. Default: ${REVIEW_DEFAULTS.budget}.`
+		description: `How much to spend. Default: ${REVIEW_DEFAULTS.budget}, or ${REVIEW_DEFAULTS.deepBudget} with --deep.`
 	},
 	subagents: {
 		type: 'string',

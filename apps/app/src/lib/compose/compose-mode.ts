@@ -7,7 +7,7 @@ export type ComposeMode = 'review' | 'chat';
 interface ComposeModeState {
 	mode: ComposeMode;
 	setMode: (mode: ComposeMode) => void;
-	/** How fast a review started here runs: the standard review, or Spark. */
+	/** How a review started here runs: Flash, Deep or Spark. */
 	speed: ReviewSpeed;
 	setSpeed: (speed: ReviewSpeed) => void;
 }

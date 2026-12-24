@@ -1,4 +1,5 @@
 import { HELD_OUT, HELD_OUT_CASES, LANGUAGES, SOL_PARTIAL, type ModelId } from './data';
+import { distinctPerPr, LARGE_SET, SEARCH_SETS } from './flash-deep';
 import { bugsPerPr, formatBugs, formatFalse, formatUsd, modelById, resultFor } from './metrics';
 
 /**
@@ -28,15 +29,24 @@ const partial = SOL_PARTIAL.arm;
 const partialRaw = SOL_PARTIAL.rawSamePrs;
 const rust = LANGUAGES.find((language) => language.name === 'Rust');
 const rustPrs = rust ? rust.bugPrs + rust.controls : 0;
+const [large, small] = SEARCH_SETS;
+const [largeFlash, largeDeep] = large.runs;
+const [smallFlash, smallDeep] = small.runs;
 const caseList = HELD_OUT_CASES.join(',');
 
-export const INTRO = `How many real bugs Recoder's native review finds in pull requests it has never seen, compared with earlier models and raw CLIs, and what each review costs. One run per arm on ${HELD_OUT.prs} held-out PRs: the four latest high-effort runs use Recoder's two-pass default on \`main\` judged by Gemini 4 Neon, alongside the earlier Terra-judged baseline arms.`;
+export const INTRO = `How many real bugs Recoder's native review finds in pull requests it has never seen, compared with earlier models and raw CLIs, and what each review costs. One run per arm on ${HELD_OUT.prs} held-out PRs: the four latest high-effort runs use Recoder's two-pass default on \`main\` judged by Gemini 4 Neon, alongside the earlier Terra-judged baseline arms. All of those are Flash, the default review; [Deep](#flash-and-deep) searches harder and finds twice as many bugs on large pull requests.`;
 
 export const FRONTIER = `At high effort on Recoder's current two-pass default, ${astra62.modelInfo.name} leads at ${formatBugs(astra62.bugsPerPr)} bugs per PR (${astra62.clusters} ±4-line clusters) for ${formatUsd(astra62.reviewerUsd)}, followed by ${astra63.modelInfo.name} at ${formatBugs(astra63.bugsPerPr)} (${astra63.controlFalsePositives} control false positives) and ${helium.modelInfo.name} at ${formatBugs(helium.bugsPerPr)}. ${opus56.modelInfo.name} reaches ${formatBugs(opus56.bugsPerPr)} bugs per PR with ${formatFalse(opus56)} judged false and ${opus56.controlFalsePositives} control false positives at ${formatUsd(opus56.reviewerUsd)}, up from ${formatBugs(opus55High.bugsPerPr)} for ${opus55High.modelInfo.name}. At xhigh, Recoder beats the raw harness for every full run (${XHIGH_FULL.map(xhighGain).join(', ')}), and ${terra.modelInfo.name} on Recoder is the cheapest way past 2 bugs per PR at ${formatUsd(terra.reviewerUsd)}.`;
 
 export const RESULTS = `At high effort, ${astra62.modelInfo.name} finds the most bugs (${formatBugs(astra62.bugsPerPr)} per PR, ${astra62.clusters} clusters), ${astra63.modelInfo.name} finds ${formatBugs(astra63.bugsPerPr)} with ${astra63.controlFalsePositives} control false positives, and ${opus56.modelInfo.name} keeps the lowest false-positive share among the Neon-judged runs at ${formatFalse(opus56)}. At xhigh, the raw ${solRaw.modelInfo.name} harness leads full Terra-judged runs at ${formatBugs(solRaw.bugsPerPr)} bugs per PR (${formatFalse(solRaw)} false).`;
 
 export const LIFT = `In all six paired raw-versus-Recoder comparisons, Recoder finds more bugs and more ±4-line clusters than the raw harness, has a smaller share of findings judged false, and finds at least as many of the labeled bugs. ${modelById(partial.model).name} is not settled: its Recoder run stopped after ${partial.scored} PRs, where it found ${formatBugs(bugsPerPr(partial))} bugs per PR against ${formatBugs(bugsPerPr(partialRaw))} for the raw harness on the same PRs, with ${formatFalse(partial)} judged false against ${formatFalse(partialRaw)}, and ${partial.controlFalsePositives} false positive on a clean control PR.`;
+
+export const FLASH_AND_DEEP = `**Flash** is the default: two passes over the whole change, the second looking for what the first missed. **Deep** splits the change into slices, sends a reviewer into each one, searches again knowing what was found, and has a separate reviewer check every bug before you see it.
+
+On ${large.prs} large pull requests Deep found ${distinctPerPr(large, largeDeep)} distinct bugs per PR against ${distinctPerPr(large, largeFlash)} for Flash, and more on every one of them, for ${formatUsd(largeDeep.usd)} against ${formatUsd(largeFlash.usd)} a review. On the ${small.prs} held-out PRs, which are mostly small, it found ${smallDeep.distinct} bugs against ${smallFlash.distinct}, a gap too narrow to settle. Use Flash for everyday changes and Deep when a change is large or risky.
+
+Deep ran the code merged as \`c7a918d5\` and Flash an earlier commit of the same change. Both were scored by a stricter judge than the rest of this page: GPT-6.3 Astra at medium effort with the whole repository and the means to run code, merging findings that name the same bug. These numbers do not compare with the figures above. The large set is ${large.prs} merged PRs of ${LARGE_SET.minLines} to ${LARGE_SET.maxLines} changed lines from ${LARGE_SET.repos.map((repo) => `\`${repo}\``).join(', ')}, picked because several of their bugs were later fixed upstream, so an average large PR likely holds fewer.`;
 
 export const METHODOLOGY = `The held-out split holds ${HELD_OUT.prs} pull requests from \`real-pr-curated\`, a set of ${HELD_OUT.curated} PRs from ${HELD_OUT.curatedRepos} open-source repositories. Each of the ${HELD_OUT.bugPrs} bug PRs introduced a bug that its project later fixed upstream; the ${HELD_OUT.controls} control PRs are clean changes, where any finding is a false alarm. Recoder's settings were chosen on a separate ${HELD_OUT.devPrs}-PR dev split.
 

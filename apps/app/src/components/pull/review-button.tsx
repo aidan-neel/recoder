@@ -1,17 +1,18 @@
 'use client';
 
-import { REVIEW_SPEED_PLANS, type ReviewSpeed } from '@recoder/shared';
+import { REVIEW_SPEED_PLANS, REVIEW_SPEEDS, type ReviewSpeed } from '@recoder/shared';
 import { ConfirmDialog, DropdownMenuItem, Icon, Keycap, Spinner, SplitButton, SwapText } from '@recoder/ui';
 import { useState } from 'react';
 
 import { isLive } from '@/lib/run/run-phase';
+import { SPEED_ICON } from '@/lib/run/speed-icon';
 import type { RunView } from '@/lib/run/types';
 import { rejectWithToast } from '@/lib/shell/notify';
 import { useAction } from '@/lib/shell/use-action';
 import { useKeys } from '@/lib/shell/use-keys';
 
-/** The review the split button's menu offers beside the standard one. */
-const SPARK = REVIEW_SPEED_PLANS.spark;
+/** The reviews the split button's menu offers beside Flash, which the button itself starts. */
+const OTHER_SPEEDS = REVIEW_SPEEDS.filter((speed) => speed !== 'standard');
 
 /** What the control offers: start a review, continue a failed one, cancel a live one or resume a paused one. */
 type Face = 'review' | 'again' | 'continue' | 'cancel' | 'resume';
@@ -86,9 +87,9 @@ function FaceLabel({ face, next }: { face: Face; next: boolean }) {
 
 /**
  * The pull request page's one review control, at the end of the header's title row. It never leaves its place; it
- * reads where the review stands, each label at its own width, and a new label crossfades in as the width eases to it. Review (Review again after one ran) starts the standard
- * review on a click or `r`, and its menu offers Spark, the fast one; a failed review at the same head reads
- * Continue review. A queued or running review reads Cancel review, with a spinner that turns into a stop square
+ * reads where the review stands, each label at its own width, and a new label crossfades in as the width eases to it.
+ * Review (Review again after one ran) starts a Flash review on a click or `r`, and its menu offers Deep and Spark; a
+ * failed review at the same head reads Continue review. A queued or running review reads Cancel review, with a spinner that turns into a stop square
  * under the pointer, and its menu pauses it; a paused one reads Resume review, and its menu cancels it. Cancelling
  * a review that has started asks first, because its findings so far are dropped; a queued one has nothing to lose
  * and cancels at once, and the question closes itself if the review ends while it is open. The cancel shows on the
@@ -144,7 +145,7 @@ export function ReviewButton({ run }: { run: RunView }) {
 				onClick={press}
 				menuLabel={live ? 'Review controls' : 'Other ways to review'}
 				menuClassName="w-[300px]"
-				menu={live ? <LiveMenu run={run} onPause={action.run} onCancel={askCancel} /> : <SparkItem onStart={start} />}
+				menu={live ? <LiveMenu run={run} onPause={action.run} onCancel={askCancel} /> : <SpeedItems onStart={start} />}
 			>
 				<SwapText id={`${face} ${next}`} textClassName="review-control-label">
 					<FaceLabel face={face} next={next} />
@@ -164,16 +165,26 @@ export function ReviewButton({ run }: { run: RunView }) {
 	);
 }
 
-/** The menu's one row while no review runs: Spark, the fast review, and what it leaves out. */
-function SparkItem({ onStart }: { onStart: (speed: ReviewSpeed) => void }) {
-	return (
-		<DropdownMenuItem icon={<Icon name="bolt" />} className="split-option" onSelect={() => onStart('spark')}>
-			<span className="flex flex-col gap-0.5 whitespace-normal">
-				{SPARK.label} review
-				<span className="split-option-detail">{SPARK.description}</span>
-			</span>
-		</DropdownMenuItem>
-	);
+/** The menu while no review runs: the reviews besides Flash, each over what it trades. */
+function SpeedItems({ onStart }: { onStart: (speed: ReviewSpeed) => void }) {
+	return OTHER_SPEEDS.map((speed) => {
+		const { label, description } = REVIEW_SPEED_PLANS[speed];
+		const icon = SPEED_ICON[speed];
+
+		return (
+			<DropdownMenuItem
+				key={speed}
+				icon={icon ? <Icon name={icon} /> : undefined}
+				className="split-option"
+				onSelect={() => onStart(speed)}
+			>
+				<span className="flex flex-col gap-0.5 whitespace-normal">
+					{label} review
+					<span className="split-option-detail">{description}</span>
+				</span>
+			</DropdownMenuItem>
+		);
+	});
 }
 
 interface LiveMenuProps {

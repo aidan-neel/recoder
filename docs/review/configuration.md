@@ -38,7 +38,7 @@ or a container without Bubblewrap.
 `scoped-specialist` select other native benchmark arms. See [evaluation.md](evaluation.md).
 `RECODER_REVIEWER_TOOLS` and `RECODER_REVIEW_VARIANT` apply to the previous pipeline.
 
-A whole-PR native review (`compact` or `full`), Standard or Spark, runs two passes on the review model by default,
+A whole-PR native review (`compact` or `full`), Flash or Spark, runs two passes on the review model by default,
 one after the other, with no skeptic:
 
 - Pass 1 is one plain pass with the CLI's own system prompt, as `RECODER_NATIVE_VENDOR_PROMPT=1` gives.
@@ -98,7 +98,8 @@ into the run identity. A Spark review takes the same levers and passes; it only 
   commits, `base` and `HEAD`, built from the two trees alone. The real object store is never mounted, so no other ref
   or commit is reachable.
 - **RECODER_NATIVE_HUNT**: How many waves of passes search the change; a whole number from 0 to 3. `0`, the default,
-  keeps the two passes above; `2` is the setting to use, and it pays on large changes. On pull requests it was not
+  keeps the two passes above and lets a Deep review (`speed: 'deep'`, `--deep`) hunt with two waves; any other number
+  makes every whole-PR native review hunt with that many. `2` is the setting to use, and it pays on large changes. On pull requests it was not
   tuned on, with Opus 5.6 at medium effort, it found twice the default's distinct bugs on nine large ones (30 against
   15 each) for about nine times the cost, and 40 against 35 in total on 22 small ones for three times the cost:
   - Two passes read the whole change at once, one tracing every statement and one comparing behavior with the base.

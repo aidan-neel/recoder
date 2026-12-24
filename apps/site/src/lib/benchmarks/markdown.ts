@@ -1,6 +1,7 @@
 import { HARNESS_NAME, HELD_OUT, JUDGE_SHORT } from './data';
+import { distinctPerPr, realShare, SEARCH_SETS } from './flash-deep';
 import { formatBugs, formatFalse, formatUsd, resultsAt } from './metrics';
-import { INTRO, LIMITATIONS, METHODOLOGY } from './prose';
+import { FLASH_AND_DEEP, INTRO, LIMITATIONS, METHODOLOGY } from './prose';
 
 /** One effort's arms as a Markdown table. */
 function resultsTable(effort: 'xhigh' | 'high'): string {
@@ -24,7 +25,30 @@ function resultsTable(effort: 'xhigh' | 'high'): string {
 	].join('\n');
 }
 
-/** The page as one Markdown document, for Copy page: the intro, both results tables, the method and the limits. */
+/** Flash beside Deep on each set, as a Markdown table. */
+function searchTable(): string {
+	const rows = SEARCH_SETS.flatMap((set) =>
+		set.runs.map((run) =>
+			[
+				run.search,
+				`${set.name}, ${set.prs} PRs`,
+				distinctPerPr(set, run),
+				run.distinct,
+				realShare(run),
+				formatUsd(run.usd),
+				`${run.minutes} min`
+			].join(' | ')
+		)
+	);
+
+	return [
+		'| Review | PRs | Distinct bugs per PR | Distinct bugs | Real | Price per PR | Median time |',
+		'| --- | --- | --: | --: | --: | --: | --: |',
+		...rows.map((row) => `| ${row} |`)
+	].join('\n');
+}
+
+/** The page as one Markdown document, for Copy page: the intro, every table, the method and the limits. */
 export function benchmarksMarkdown(): string {
 	return [
 		'# Benchmarks',
@@ -33,6 +57,9 @@ export function benchmarksMarkdown(): string {
 		resultsTable('high'),
 		'## Results at xhigh',
 		resultsTable('xhigh'),
+		'## Flash and Deep',
+		FLASH_AND_DEEP,
+		searchTable(),
 		'## Methodology',
 		METHODOLOGY,
 		'## Limitations',

@@ -136,16 +136,19 @@ function huntPasses(review: NativeModel, waves: number, slices: NativeSlice[]): 
 
 /**
  * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else a hunt of
- * `RECODER_NATIVE_HUNT` waves over the change and its `slices`, else one per `RECODER_NATIVE_LENSES` lens on the
- * review model, else `RECODER_NATIVE_SAMPLES` identical passes on it, else, by default, two exclusion passes.
+ * `RECODER_NATIVE_HUNT` waves, or its speed's `huntWaves`, over the change and its `slices`, else one per
+ * `RECODER_NATIVE_LENSES` lens on the review model, else `RECODER_NATIVE_SAMPLES` identical passes on it, else, by
+ * default, two exclusion passes.
  */
-export function nativePasses(slices: NativeSlice[] = []): NativePass[] {
+export function nativePasses(slices: NativeSlice[] = [], huntWaves = 0): NativePass[] {
 	if (env.RECODER_NATIVE_ENSEMBLE.length)
 		return env.RECODER_NATIVE_ENSEMBLE.map((spec) => ({ ...specModel(spec), lens: spec.lens }));
 
 	const review = nativeModel(configForOrchestrator());
 
-	if (env.RECODER_NATIVE_HUNT) return huntPasses(review, env.RECODER_NATIVE_HUNT, slices);
+	const waves = env.RECODER_NATIVE_HUNT || huntWaves;
+
+	if (waves) return huntPasses(review, waves, slices);
 
 	if (env.RECODER_NATIVE_LENSES.length) return env.RECODER_NATIVE_LENSES.map((lens) => ({ ...review, lens }));
 

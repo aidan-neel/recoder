@@ -68,9 +68,17 @@ What the budget leaves alone, on purpose:
 - **`reportLowSeverity`.** It marks a low-severity candidate `belowBar`, which is still verified (queued after publishable ones), so it changes what is shown, not what is spent.
 - **`maxFiles` and `maxDiffChars`.** Enforced by `applyDiffLimits` in `createRun` (`apps/server/src/review/pipeline/harness/diff-limits.ts` and `context.ts`) before units and budgets are sized. Anything over either limit is left out with its reason recorded in `ReviewContext.omitted` (`file-cap` or `diff-cap`) and `CoverageLedger`. They are independent of the token budget.
 
-### Spark reviews
+### Flash, Deep and Spark reviews
 
-A person can pick a review's speed when starting it: `CreateReviewInput.speed` (`ReviewSpeed` in `packages/shared/src/review-speed.ts`: `standard` or `spark`), stored as `Review.speed` only on a Spark review. The app offers it on the New screen and behind the Review button's menu; the CLI takes `--spark`. Spark is for a fast first look. Standard is unchanged.
+A person can pick how a review runs when starting it: `CreateReviewInput.speed` (`ReviewSpeed` in `packages/shared/src/review-speed.ts`: `standard`, `deep` or `spark`). The names people see are the labels in `REVIEW_SPEED_PLANS`: `standard` is **Flash**, the default, and `Review.speed` is stored only on a Deep or Spark review. The app offers all three on the New screen, and Deep and Spark behind the Review button's menu; the CLI takes `--deep` and `--spark`.
+
+#### Deep
+
+Deep is a whole-PR native review that hunts: `REVIEW_SPEED_PLANS.deep.huntWaves` waves of passes over slices of the change, then verifiers on every claim, as `RECODER_NATIVE_HUNT` describes in [configuration.md](configuration.md#native-review-levers). A server that sets that variable to another number of waves keeps its own number, and one that sets it also hunts on Flash. Effort and budget stay as saved; the CLI's `--deep` defaults to the Medium budget, whose effort Deep was measured at. A review on the previous pipeline (`RECODER_REVIEWER_MODE=current`, or no sandbox) has no hunt, so it runs as Flash and logs that. Nothing picks Deep on its own.
+
+#### Spark
+
+Spark is for a quick first look.
 
 | Spark does                                                                                                                                                            | Where                                                                                                            |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |

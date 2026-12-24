@@ -61,25 +61,27 @@ Intent:
 
 Tuning:
 
-| Flag                           | Default                  | Meaning                                                                        |
-| ------------------------------ | ------------------------ | ------------------------------------------------------------------------------ |
-| `--budget <low\|medium\|high>` | `low`                    | How much to spend.                                                             |
-| `--subagents <n\|uncapped>`    | the budget's cap         | Most subagents the review may run.                                             |
-| `--reviewer <model id>`        | the saved Review model   | Model the reviewers run on. List the ids with `recoder models -p`.             |
-| `--worker <model id>`          | the saved pick           | Model the subagents run on.                                                    |
-| `--verifier <model id>`        | the saved pick           | Model the verifiers run on. Without one they follow the reviewers' model.      |
-| `--reviewer-effort <level>`    | the budget's             | Reviewer reasoning effort: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
-| `--worker-effort <level>`      | the budget's             | Worker reasoning effort, same levels.                                          |
-| `--lens <id>`                  | all                      | Run only these lenses. Repeatable or comma-separated.                          |
-| `--skip-lens <id>`             |                          | Run every lens but these. Not with `--lens`.                                   |
-| `--low-severity`               | the saved setting        | Keep low-severity findings.                                                    |
-| `--no-low-severity`            |                          | Drop low-severity findings.                                                    |
-| `--no-exec`                    |                          | Read only: run no code, so bugs are reported unverified.                       |
-| `--no-baseline-cache`          |                          | Run every baseline check again.                                                |
-| `--max-file-chars <n>`         | the saved setting        | Characters of one file a reviewer reads at once, 1 to 200000.                  |
-| `--enable <lever>`             |                          | Switch on optional stages. Repeatable or comma-separated.                      |
-| `--timeout <minutes>`          | the pipeline's own limit | Stop the review after this long.                                               |
-| `--keep-checkout`              |                          | Leave the throwaway checkout on disk.                                          |
+| Flag                           | Default                       | Meaning                                                                                                         |
+| ------------------------------ | ----------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `--deep`                       |                               | Deep review: finds the most on large changes; slower, and costs more. Not with `--spark`.                       |
+| `--spark`                      |                               | Quick look: low effort, no subagents, no code run. Not with `--deep`, `--budget`, `--subagents` or `--no-exec`. |
+| `--budget <low\|medium\|high>` | `low`, `medium` with `--deep` | How much to spend.                                                                                              |
+| `--subagents <n\|uncapped>`    | the budget's cap              | Most subagents the review may run.                                                                              |
+| `--reviewer <model id>`        | the saved Review model        | Model the reviewers run on. List the ids with `recoder models -p`.                                              |
+| `--worker <model id>`          | the saved pick                | Model the subagents run on.                                                                                     |
+| `--verifier <model id>`        | the saved pick                | Model the verifiers run on. Without one they follow the reviewers' model.                                       |
+| `--reviewer-effort <level>`    | the budget's                  | Reviewer reasoning effort: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.                                  |
+| `--worker-effort <level>`      | the budget's                  | Worker reasoning effort, same levels.                                                                           |
+| `--lens <id>`                  | all                           | Run only these lenses. Repeatable or comma-separated.                                                           |
+| `--skip-lens <id>`             |                               | Run every lens but these. Not with `--lens`.                                                                    |
+| `--low-severity`               | the saved setting             | Keep low-severity findings.                                                                                     |
+| `--no-low-severity`            |                               | Drop low-severity findings.                                                                                     |
+| `--no-exec`                    |                               | Read only: run no code, so bugs are reported unverified.                                                        |
+| `--no-baseline-cache`          |                               | Run every baseline check again.                                                                                 |
+| `--max-file-chars <n>`         | the saved setting             | Characters of one file a reviewer reads at once, 1 to 200000.                                                   |
+| `--enable <lever>`             |                               | Switch on optional stages. Repeatable or comma-separated.                                                       |
+| `--timeout <minutes>`          | the pipeline's own limit      | Stop the review after this long.                                                                                |
+| `--keep-checkout`              |                               | Leave the throwaway checkout on disk.                                                                           |
 
 Lenses: `correctness`, `security`, `concurrency`, `api-contract`, `performance`, `rules`, `conventions`, `readability`.
 

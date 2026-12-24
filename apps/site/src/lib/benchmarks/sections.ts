@@ -5,6 +5,7 @@ export const BENCHMARK_SECTIONS = [
 	{ id: 'frontier', title: 'Frontier' },
 	{ id: 'results', title: 'Results' },
 	{ id: 'lift', title: 'Raw vs Recoder' },
+	{ id: 'flash-and-deep', title: 'Flash and Deep' },
 	{ id: 'methodology', title: 'Methodology' },
 	{ id: 'limitations', title: 'Limitations' }
 ] as const;

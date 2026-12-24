@@ -62,7 +62,7 @@ export interface RunView {
 	failure: { message: string; action: FailureAction | null } | null;
 	/** `reconnecting` while the live connection is down; the progress shown may be old. */
 	connection: 'live' | 'reconnecting';
-	/** Starts a review of the pull request's current head: the standard one unless `speed` asks for Spark. */
+	/** Starts a review of the pull request's current head: Flash unless `speed` asks for Deep or Spark. */
 	start: (speed?: ReviewSpeed) => Promise<void>;
 	/** True from the click until the server answers. */
 	starting: boolean;

@@ -3,11 +3,11 @@ import { HELD_OUT, LANGUAGES } from '~/lib/benchmarks/data';
 
 import { Figure } from './figure';
 
-/** Figure 4: the held-out PRs by language, bug PRs and clean controls, with the repositories they come from. */
+/** Figure 5: the held-out PRs by language, bug PRs and clean controls, with the repositories they come from. */
 export function DatasetFigure() {
 	return (
 		<Figure
-			number={4}
+			number={5}
 			caption={`The ${HELD_OUT.prs} held-out PRs: ${HELD_OUT.bugPrs} each introduced one labeled bug, and ${HELD_OUT.controls} are clean controls.`}
 		>
 			<ScrollArea orientation="horizontal" className="bench-table-scroll">
