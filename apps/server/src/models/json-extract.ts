@@ -1,10 +1,24 @@
-/** Pull a JSON value out of model output (tolerates fences and surrounding prose). */
+/** Parses JSON, and when that fails, once more with each backslash that starts no JSON escape (`\d`) kept as text. */
+function parseJson(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch (error) {
+		const repaired = text.replace(/\\(?:["\\/bfnrt]|u[\da-fA-F]{4})|\\/g, (match) => (match === '\\' ? '\\\\' : match));
+
+		if (repaired === text) throw error;
+
+		return JSON.parse(repaired);
+	}
+}
+
+/** Pull a JSON value out of model output (tolerates fences, surrounding prose and invalid escapes). */
 export function extractJsonValue(output: string): unknown {
-	const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(output);
+	const bare = /^\s*[{[]/.test(output);
+	const fenced = bare ? null : /```(?:json)?\s*([\s\S]*?)```/.exec(output);
 	const candidate = (fenced ? fenced[1] : output).trim();
 
 	try {
-		return JSON.parse(candidate);
+		return parseJson(candidate);
 	} catch {}
 
 	const objStart = candidate.indexOf('{');
@@ -15,13 +29,13 @@ export function extractJsonValue(output: string): unknown {
 	if (arrStart !== -1 && (objStart === -1 || arrStart < objStart)) {
 		const end = candidate.lastIndexOf(']');
 
-		if (end > arrStart) return JSON.parse(candidate.slice(arrStart, end + 1));
+		if (end > arrStart) return parseJson(candidate.slice(arrStart, end + 1));
 	}
 
 	if (objStart !== -1) {
 		const end = candidate.lastIndexOf('}');
 
-		if (end > objStart) return JSON.parse(candidate.slice(objStart, end + 1));
+		if (end > objStart) return parseJson(candidate.slice(objStart, end + 1));
 	}
 
 	throw new Error('no JSON in model output');

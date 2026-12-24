@@ -2,6 +2,7 @@ import type { AgentAdapter } from '../../../agents/contract.js';
 import { env, type NativePassSpec } from '../../../env.js';
 import { configForModel, configForOrchestrator, type ModelConfig } from '../../../models/models.js';
 import type { NativeLensId } from './native-lenses.js';
+import { NATIVE_METHOD_IDS, type NativeMethodId } from './native-methods.js';
 import { nativeReviewer, type NativeReview } from './native-reviewer.js';
 import { NATIVE_COMMAND_TIMEOUT_SEC } from './native-paths.js';
 import { NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
@@ -71,11 +72,13 @@ export interface NativeModel {
 /** One independent pass of a whole-PR native review: its model, and the lens it focuses on, if any. */
 export interface NativePass extends NativeModel {
 	lens?: NativeLensId;
+	/** A hunt pass's search method. Such a pass reports unsettled leads too, and a verifier settles every claim. */
+	method?: NativeMethodId;
 	/**
-	 * Reads the earlier passes' findings after the prompt they share and reports only new ones. Such passes run in
-	 * order, and no skeptic follows them.
+	 * When the pass runs, 0 when absent. A later wave reads the earlier waves' findings after the prompt they share and
+	 * reports only new ones, and no skeptic follows it.
 	 */
-	excludesEarlier?: boolean;
+	wave?: number;
 }
 
 /** `config`'s native reviewer; throws, with the fallback hint, when the model cannot review natively. */
@@ -103,11 +106,22 @@ function specModel({ model, effort, vendorPrompt }: NativePassSpec): NativeModel
 function exclusionPasses(review: NativeModel): NativePass[] {
 	const first: NativePass = { ...review, vendorPrompt: true };
 
-	return [first, { ...first, excludesEarlier: true }];
+	return [first, { ...first, wave: 1 }];
+}
+
+/** The methods of a hunt's later waves: the ones that find the most once the obvious bugs are listed. */
+const LATER_METHODS: NativeMethodId[] = ['trace', 'differential', 'integration'];
+
+/** The passes of a hunt: every search method at once, then `waves - 1` smaller waves that look only for new bugs. */
+function huntPasses(review: NativeModel, waves: number): NativePass[] {
+	return Array.from({ length: waves }, (_, wave) =>
+		(wave ? LATER_METHODS : NATIVE_METHOD_IDS).map((method) => ({ ...review, vendorPrompt: true, method, wave }))
+	).flat();
 }
 
 /**
- * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else one per
+ * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else the search methods of
+ * `RECODER_NATIVE_HUNT` waves, else one per
  * `RECODER_NATIVE_LENSES` lens on the review model, else `RECODER_NATIVE_SAMPLES` identical passes on it, else, by
  * default, two exclusion passes.
  */
@@ -116,6 +130,8 @@ export function nativePasses(): NativePass[] {
 		return env.RECODER_NATIVE_ENSEMBLE.map((spec) => ({ ...specModel(spec), lens: spec.lens }));
 
 	const review = nativeModel(configForOrchestrator());
+
+	if (env.RECODER_NATIVE_HUNT) return huntPasses(review, env.RECODER_NATIVE_HUNT);
 
 	if (env.RECODER_NATIVE_LENSES.length) return env.RECODER_NATIVE_LENSES.map((lens) => ({ ...review, lens }));
 
@@ -131,7 +147,7 @@ export function nativeSkeptic(passes: NativePass[]): NativeModel {
 	return spec ? specModel(spec) : passes[0];
 }
 
-/** Whether the passes differ by lens or model, so each one's coverage is its own and votes of 1 are normal. */
+/** Whether the passes differ by lens, method or model, so each one's coverage is its own and votes of 1 are normal. */
 export function diversePasses(passes: NativePass[]): boolean {
-	return passes.some((pass) => pass.lens || pass.config.model !== passes[0].config.model);
+	return passes.some((pass) => pass.lens || pass.method || pass.config.model !== passes[0].config.model);
 }

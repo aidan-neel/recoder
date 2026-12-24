@@ -32,7 +32,7 @@ test.each([
 
 	expect(rest).toEqual([]);
 	expect(first).toMatchObject({ vendorPrompt: true });
-	expect(first.excludesEarlier).toBeUndefined();
-	expect(second).toMatchObject({ vendorPrompt: true, excludesEarlier: true });
+	expect(first.wave).toBeUndefined();
+	expect(second).toMatchObject({ vendorPrompt: true, wave: 1 });
 	expect(second.config).toBe(first.config);
 });

@@ -17,6 +17,7 @@ import { nativePatch, nativePrompt } from './native-prompt.js';
 import { diversePasses, nativeArm, nativePasses, nativeSkeptic, type NativeModel } from './native-arm.js';
 import { exclusionLog, exclusionTrailer } from './native-exclusion.js';
 import { nativeLensBrief } from './native-lenses.js';
+import { nativeMethodBrief } from './native-methods.js';
 import { nativeRetries } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
@@ -50,8 +51,9 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const signal = run.controller.signal;
 	const arm = nativeArm();
 	const passes = nativePasses();
-	const exclusion = passes.some((pass) => pass.excludesEarlier);
-	const skeptic = passes.length > 1 && !exclusion ? nativeSkeptic(passes) : null;
+	const waves = passes.some((pass) => pass.wave) ? passes.map((pass) => pass.wave ?? 0) : undefined;
+	const hunt = passes.some((pass) => pass.method);
+	const skeptic = hunt || (passes.length > 1 && !waves) ? nativeSkeptic(passes) : null;
 
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
@@ -123,7 +125,10 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 			execution,
 			readTools,
 			contextWindow: pass.config.contextWindow,
-			lens: pass.lens && nativeLensBrief(pass.lens, { base, typecheck: base && toolchain }),
+			lens: pass.method
+				? nativeMethodBrief(pass.method)
+				: pass.lens && nativeLensBrief(pass.lens, { base, typecheck: base && toolchain }),
+			leads: hunt,
 			deep: arm.deep,
 			base: arm.base,
 			toolchain,
@@ -158,7 +163,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				await spendCall();
 
 				const outputLimit = compact ? arm.passOutputLimit : execution ? arm.execOutputLimit : undefined;
-				const followUp = pass.excludesEarlier && earlier ? exclusionTrailer(earlier) : undefined;
+				const followUp = earlier && exclusionTrailer(earlier);
 
 				const { output, repros } = await pass.review(
 					{ ...call(pass), ...nativeRetries(run), prompt: prompts[index], outputLimit, execution, followUp },
@@ -187,7 +192,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 				const candidates = run.candidates.slice(start);
 
-				if (exclusion) events?.onLog?.(exclusionLog(index, candidates, followUp ? earlier : undefined));
+				if (waves) events?.onLog?.(exclusionLog(index, candidates, followUp ? earlier : undefined));
 
 				for (const candidate of candidates) {
 					if (candidate.valid)
@@ -280,7 +285,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 		},
 		{
 			reprosPerPass: arm.reprosPerPass,
-			exclusion,
+			waves,
+			...(hunt && { verifier: { tools: execution, base: arm.base } }),
 			lensOf: arm.strictVotes ? undefined : (index) => passes[index]?.lens,
 			diverse: diversePasses(passes),
 			skeptic: {

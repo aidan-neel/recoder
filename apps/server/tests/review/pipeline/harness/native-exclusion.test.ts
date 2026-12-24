@@ -98,10 +98,10 @@ test('exclusion passes run one after another, the second told the first pass can
 	const sibling = candidate('b2', 40, LOST_RETRY);
 	const seen = fake([[first], [restated, sibling]]);
 
-	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, exclusion: true });
+	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, waves: [0, 1] });
 
 	expect(seen.order).toEqual(['start 0', 'end 0', 'start 1', 'end 1']);
-	expect(seen.earlier).toEqual([[], ['a1']]);
+	expect(seen.earlier).toEqual([undefined, ['a1']]);
 	expect(seen.skeptics).toBe(0);
 	expect([first.valid, restated.valid, sibling.valid]).toEqual([true, false, true]);
 	expect(restated.coveredBy).toBe('a1');
@@ -111,9 +111,9 @@ test('after the first exclusion pass fails, the second runs as a plain pass and 
 	const lone = candidate('b1', 12);
 	const seen = fake([new Error('refused'), [lone]]);
 
-	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, exclusion: true });
+	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, waves: [0, 1] });
 
-	expect(seen.earlier).toEqual([[], undefined]);
+	expect(seen.earlier).toEqual([undefined, undefined]);
 	expect(lone.valid).toBe(true);
 });
 
@@ -134,7 +134,7 @@ test('an exclusion pass the review has no time left for is not started, and the 
 		reran.push(`${candidate.id}:${votes}`);
 	};
 
-	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, exclusion: true });
+	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, waves: [0, 1] });
 
 	expect(seen.order).toEqual(['start 0']);
 	expect(reran).toEqual(['a1:1']);
@@ -157,8 +157,17 @@ test('a later exclusion pass that restates an earlier claim adds no vote to its 
 		votes.push(count);
 	};
 
-	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, exclusion: true });
+	await runEnsemble(2, inventory, seen.calls, { reprosPerPass: 3, waves: [0, 1] });
 
 	expect(restated.coveredBy).toBe('a1');
 	expect(votes).toEqual([1]);
+});
+
+test('passes of one wave run together, and the next wave is told every candidate of the first', async () => {
+	const seen = fake([[candidate('a1', 12)], [candidate('b1', 40, LOST_RETRY)], []]);
+
+	await runEnsemble(3, inventory, seen.calls, { reprosPerPass: 3, waves: [0, 0, 1] });
+
+	expect(seen.order.slice(0, 2)).toEqual(['start 0', 'start 1']);
+	expect(seen.earlier).toEqual([undefined, undefined, ['a1', 'b1']]);
 });

@@ -25,6 +25,12 @@ const OFFLINE_EXECUTION = `For a concrete suspected non-security regression, spe
 
 const EMPTY_INVITATION = 'Returning "findings":[] is expected when no concrete regression exists.';
 
+/** The self-censoring rules of a pass whose own answer is final, and what a hunt pass, whose claims are all verified, reads instead. */
+const SETTLED_ONLY = 'Drop duplicates and unsupported speculation.';
+
+const REPORT_LEADS =
+	'An independent verifier with the same tools settles every report after you, so your job is to miss nothing: report each lead that has a concrete trigger and a plausible path to a wrong result, crash, leak, race, or broken contract, type or build, including rare inputs and low impact, and say in the body what you did not confirm. Give every distinct failure mode its own finding rather than one finding that lists several. Drop only exact duplicates, style, and leads the code itself refutes.';
+
 const DEEP_EMPTY = 'Check every changed hunk before answering; an empty list is correct only after that.';
 
 const CALL_CAP = 'Aim for at most twelve shell calls; do not spend one just on notes. ';
@@ -107,6 +113,8 @@ interface NativePromptOptions {
 	contextWindow?: number;
 	/** No empty-answer invitation or call cap, and more repro calls (`RECODER_NATIVE_DEEP`). */
 	deep?: boolean;
+	/** Report unsettled leads too, since a verifier follows (`RECODER_NATIVE_HUNT`). */
+	leads?: boolean;
 	/** The sandbox mounts `/base` and `/git` (`RECODER_NATIVE_BASE`). */
 	base?: boolean;
 	/** `/tools/bin` is mounted (`RECODER_NATIVE_TOOLCHAIN_DIR`). */
@@ -120,7 +128,7 @@ export function nativePrompt(
 	lenses: LensId[],
 	options: NativePromptOptions
 ): string {
-	const { compact, focus, lens, execution, readTools, contextWindow, deep, base, toolchain } = options;
+	const { compact, focus, lens, execution, readTools, contextWindow, deep, leads, base, toolchain } = options;
 	const { inventory, input } = run;
 	const guidance = inventory.instructionFiles.map((file) => `${file.path}\n${file.excerpt}`).join('\n\n');
 
@@ -161,6 +169,7 @@ export function nativePrompt(
 	const shellTools = base ? SHELL_TOOLS.replace('/diff. ', `/diff. ${BASE_TOOLS} `) : SHELL_TOOLS;
 
 	const prefix = PREFIX.replace(EMPTY_INVITATION, deep ? DEEP_EMPTY : EMPTY_INVITATION)
+		.replace(SETTLED_ONLY, leads ? REPORT_LEADS : SETTLED_ONLY)
 		.replace('%TOOLS%', readTools ? READ_TOOLS : shellTools)
 		.replace(
 			'%EXECUTION%',
