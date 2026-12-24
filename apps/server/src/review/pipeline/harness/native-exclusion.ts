@@ -22,6 +22,7 @@ function reportedLine(candidate: CandidateFinding): string {
 export function exclusionLog(index: number, raised: CandidateFinding[], excluded?: CandidateFinding[]): string {
 	const valid = raised.filter(({ valid }) => valid).length;
 	const after = excluded ? ` after excluding ${excluded.filter(({ valid }) => valid).length}` : '';
+
 	const list = raised.map(
 		(c) => `${c.candidateId}${c.valid ? '' : ` (invalid: ${c.dropReason})`} ${c.file}:${c.line ?? 0}`
 	);
