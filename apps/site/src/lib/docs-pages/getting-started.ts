@@ -69,6 +69,8 @@ Until the server is set up, the app shows a checklist in place of the pull reque
 
 Then the pull request list shows the open pull requests of every repository you track. Select one with \`j\` and \`k\` and press \`r\`, or press its Review button. To review a pull request from somewhere else, press \`c\` for a new review and paste its link.
 
+That runs a **Flash** review, the default. For a large or risky change, open the menu beside the Review button and pick **Deep**: it searches the change piece by piece and finds the most bugs, but takes longer and costs more. **Spark**, in the same menu, is a quick look that runs no code.
+
 To look around first, choose **Look at a sample** on the first-run screen.
 
 ## Review from a terminal or an agent

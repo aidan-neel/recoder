@@ -62,12 +62,28 @@ While it runs you see each stage and what every reviewer is doing. Then the repo
 
 \`--format markdown\` prints a document and \`--format json\` every field; \`--output <file>\` writes the report to a file. The report goes to standard output and progress to standard error, so \`recoder review > review.txt\` saves it without the progress, and without colors.
 
-Useful flags:
+## Flash and Deep
+
+\`recoder review\` runs a **Flash** review, the default: fast, and cheap enough to run on every change. Add \`--deep\` for a **Deep** review:
+
+\`\`\`bash
+recoder review --deep
+\`\`\`
+
+Deep splits the change into slices, sends a reviewer into each one, searches again for what they missed and checks every bug before reporting it. In our [benchmarks](/benchmarks#flash-and-deep) it found twice as many bugs as Flash on large pull requests, for about nine times the cost. On small ones the difference is slight, so keep it for changes that are large or risky.
+
+Deep needs a machine with a sandbox, which \`recoder doctor\` checks for. Without one the review runs as Flash and its log says so.
+
+\`--spark\` is the quickest look: one reviewer at low effort that reads the code and runs none of it.
+
+## Useful flags
 
 | Flag | What it does |
 | --- | --- |
 | \`--repo <path>\` | Reviews another repository. |
-| \`--budget low\\|medium\\|high\` | Sets how much the review spends. \`low\` is the default, since agents run reviews often. |
+| \`--deep\` | Runs a Deep review. |
+| \`--spark\` | Runs a Spark review. |
+| \`--budget low\\|medium\\|high\` | Sets how much the review spends. \`low\` is the default, since agents run reviews often; \`--deep\` uses \`medium\`. |
 | \`--reviewer <model id>\` | Picks the reviewers' model for this run. \`recoder models\` lists the ids. |
 | \`--worker <model id>\` | Picks the model of the reviewers' subagents. |
 | \`--verifier <model id>\` | Picks the verifiers' model. They follow the reviewers' model unless you name one. |
