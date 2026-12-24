@@ -4,6 +4,7 @@ import { extractJsonValue } from '../../../models/json-extract.js';
 import { withProductRegistry } from '../../../sandbox/product-registry.js';
 import { registrySocket } from '../../../sandbox/registry-session.js';
 import { reviewPausePoint } from '../../session/review-control.js';
+import { REVIEW_POLICY } from '../../session/review-policy.js';
 import { LENSES } from '../lenses/lenses.js';
 import { passConfirmations } from '../question-ledger.js';
 import { publishHeldBack } from '../consolidate.js';
@@ -12,7 +13,14 @@ import type { ReviewUnit } from '../units.js';
 import { canLaunchInvestigation, hasReviewTime } from '../agent-loop/budget.js';
 import { assignCoverage, recordFor, updateAssignment } from './assignments.js';
 import { consolidate } from './consolidation.js';
-import { poolContext, publishBudget, publishCoverage, publishUnits, type ReviewRun } from './context.js';
+import {
+	extendDeadlines,
+	poolContext,
+	publishBudget,
+	publishCoverage,
+	publishUnits,
+	type ReviewRun
+} from './context.js';
 import { nativePatch, nativePrompt } from './native-prompt.js';
 import { diversePasses, nativeArm, nativePasses, nativeSkeptic, type NativeModel } from './native-arm.js';
 import { exclusionLog, exclusionTrailer } from './native-exclusion.js';
@@ -89,6 +97,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 
 	run.candidates = [];
 	run.units = units;
+
+	if (hunt) extendDeadlines(run, count * REVIEW_POLICY.msPerAssignment);
 
 	run.assignments = units.map((unit, index) => ({
 		...unit,
@@ -217,7 +227,8 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				updateAssignment(run.assignments, id, { status: 'error', completedAt: new Date().toISOString() });
 				events?.onAssignment?.(recordFor(run.assignments, id));
 			},
-			canRunPass: () => canLaunchInvestigation(run.deadlineAt, run.budget),
+			canRunPass: () =>
+				canLaunchInvestigation(run.deadlineAt - (hunt ? REVIEW_POLICY.reserveMsForVerification : 0), run.budget),
 			async repro(candidate, repro, votes) {
 				if (!hasReviewTime(run.deadlineAt)) {
 					candidate.verification = {

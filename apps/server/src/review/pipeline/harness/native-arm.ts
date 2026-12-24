@@ -2,7 +2,7 @@ import type { AgentAdapter } from '../../../agents/contract.js';
 import { env, type NativePassSpec } from '../../../env.js';
 import { configForModel, configForOrchestrator, type ModelConfig } from '../../../models/models.js';
 import type { NativeLensId } from './native-lenses.js';
-import type { NativeMethodId } from './native-methods.js';
+import { OPENING_METHODS, type NativeMethodId } from './native-methods.js';
 import { nativeReviewer, type NativeReview } from './native-reviewer.js';
 import { NATIVE_COMMAND_TIMEOUT_SEC } from './native-paths.js';
 import type { NativeSlice } from './native-slices.js';
@@ -114,25 +114,30 @@ function exclusionPasses(review: NativeModel): NativePass[] {
 	return [first, { ...first, wave: 1 }];
 }
 
-/**
- * The passes of a hunt: one over the whole change that searches by running code, then `rounds` rounds of one pass per
- * slice, so a larger change gets more passes, then one over the whole change for what the others missed. Each wave
- * excludes the findings of the waves before it.
- */
-function huntPasses(review: NativeModel, rounds: number, slices: NativeSlice[]): NativePass[] {
-	const pass: NativePass = { ...review, vendorPrompt: true, hunt: true };
+/** The fewest slices of a change that a closing sweep pays for. */
+const SWEEP_MIN_SLICES = 4;
 
-	const reading = Array.from({ length: rounds }, (_, round) =>
-		slices.map((slice) => ({ ...pass, slice, wave: round + 1 }))
+/**
+ * The passes of a hunt: the opening methods over the whole change at once, then `waves - 1` waves of one pass per slice,
+ * so a larger change gets more passes, then on a large change one sweep over all of it.
+ */
+function huntPasses(review: NativeModel, waves: number, slices: NativeSlice[]): NativePass[] {
+	const pass: NativePass = { ...review, vendorPrompt: true, hunt: true };
+	const opening = OPENING_METHODS.map((method): NativePass => ({ ...pass, method, wave: 0 }));
+
+	const sliced = Array.from({ length: waves - 1 }, (_, index) =>
+		slices.map((slice): NativePass => ({ ...pass, slice, wave: index + 1 }))
 	).flat();
 
-	return [{ ...pass, method: 'probe', wave: 0 }, ...reading, { ...pass, method: 'sweep', wave: rounds + 1 }];
+	const closing: NativePass[] = slices.length < SWEEP_MIN_SLICES ? [] : [{ ...pass, method: 'sweep', wave: waves }];
+
+	return [...opening, ...sliced, ...closing];
 }
 
 /**
  * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else a hunt of
- * `RECODER_NATIVE_HUNT` rounds over the change's `slices`, else one per `RECODER_NATIVE_LENSES` lens on the review
- * model, else `RECODER_NATIVE_SAMPLES` identical passes on it, else, by default, two exclusion passes.
+ * `RECODER_NATIVE_HUNT` waves over the change and its `slices`, else one per `RECODER_NATIVE_LENSES` lens on the
+ * review model, else `RECODER_NATIVE_SAMPLES` identical passes on it, else, by default, two exclusion passes.
  */
 export function nativePasses(slices: NativeSlice[] = []): NativePass[] {
 	if (env.RECODER_NATIVE_ENSEMBLE.length)

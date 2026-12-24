@@ -55,7 +55,7 @@ function place({ file, line }: CandidateFinding): string {
 }
 
 /** The brief of one verifier call: settle `batch` from the code, with the other claims named so it can spot restatements. */
-export function verifierPrompt(batch: CandidateFinding[], all: CandidateFinding[], reach: VerifierReach): string {
+function verifierPrompt(batch: CandidateFinding[], all: CandidateFinding[], reach: VerifierReach): string {
 	const assigned = new Set(batch.map(({ candidateId }) => candidateId));
 
 	const claims = batch.map((candidate) => ({
