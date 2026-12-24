@@ -98,8 +98,9 @@ into the run identity. A Spark review takes the same levers and passes; it only 
   commits, `base` and `HEAD`, built from the two trees alone. The real object store is never mounted, so no other ref
   or commit is reachable.
 - **RECODER_NATIVE_HUNT**: How many waves of passes search the change; a whole number from 0 to 3. `0`, the default,
-  keeps the two passes above; `2` is the setting to use. A hunt finds more bugs for more money and time, and both grow
-  with the change:
+  keeps the two passes above; `2` is the setting to use, and it pays on large changes. On pull requests it was not
+  tuned on, with Opus 5.6 at medium effort, it found twice the default's distinct bugs on nine large ones (30 against
+  15 each) for about nine times the cost, and 40 against 35 in total on 22 small ones for three times the cost:
   - Two passes read the whole change at once, one tracing every statement and one comparing behavior with the base.
   - Each later wave runs one pass per slice of about 60 changed lines of shipped code, 16 slices at most, seven passes
     at a time. Every pass is told what the earlier waves found and reports only new bugs. Tests, docs, lockfiles and
