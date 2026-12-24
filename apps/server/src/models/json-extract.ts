@@ -1,9 +1,11 @@
-/** Parses JSON, and when that fails, once more with each backslash that starts no JSON escape (`\d`) kept as text. */
+import { balanceJson, escapeStrayBackslashes } from './json-repair.js';
+
+/** Parses JSON, and when that fails, once more with stray backslashes and miscounted closers put right. */
 function parseJson(text: string): unknown {
 	try {
 		return JSON.parse(text);
 	} catch (error) {
-		const repaired = text.replace(/\\(?:["\\/bfnrt]|u[\da-fA-F]{4})|\\/g, (match) => (match === '\\' ? '\\\\' : match));
+		const repaired = balanceJson(escapeStrayBackslashes(text));
 
 		if (repaired === text) throw error;
 
@@ -11,7 +13,7 @@ function parseJson(text: string): unknown {
 	}
 }
 
-/** Pull a JSON value out of model output (tolerates fences, surrounding prose and invalid escapes). */
+/** Pull a JSON value out of model output (tolerates fences, surrounding prose, invalid escapes and miscounted closers). */
 export function extractJsonValue(output: string): unknown {
 	const bare = /^\s*[{[]/.test(output);
 	const fenced = bare ? null : /```(?:json)?\s*([\s\S]*?)```/.exec(output);
