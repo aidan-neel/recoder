@@ -5,6 +5,7 @@ import type { NativeLensId } from './native-lenses.js';
 import { NATIVE_METHOD_IDS, type NativeMethodId } from './native-methods.js';
 import { nativeReviewer, type NativeReview } from './native-reviewer.js';
 import { NATIVE_COMMAND_TIMEOUT_SEC } from './native-paths.js';
+import type { NativeSlice } from './native-slices.js';
 import { NATIVE_REVIEW_FALLBACK } from './native-sandbox.js';
 
 /**
@@ -72,8 +73,12 @@ export interface NativeModel {
 /** One independent pass of a whole-PR native review: its model, and the lens it focuses on, if any. */
 export interface NativePass extends NativeModel {
 	lens?: NativeLensId;
-	/** A hunt pass's search method. Such a pass reports unsettled leads too, and a verifier settles every claim. */
+	/** Set on a hunt's passes, which report unsettled leads too: a verifier settles every claim. */
+	hunt?: boolean;
+	/** The hunt pass's search method over the whole change. */
 	method?: NativeMethodId;
+	/** The changed lines the hunt pass owns, in place of a method. */
+	slice?: NativeSlice;
 	/**
 	 * When the pass runs, 0 when absent. A later wave reads the earlier waves' findings after the prompt they share and
 	 * reports only new ones, and no skeptic follows it.
@@ -109,13 +114,17 @@ function exclusionPasses(review: NativeModel): NativePass[] {
 	return [first, { ...first, wave: 1 }];
 }
 
-/** The methods of a hunt's later waves: the ones that find the most once the obvious bugs are listed. */
-const LATER_METHODS: NativeMethodId[] = ['trace', 'differential', 'integration'];
+/**
+ * The passes of a hunt: every search method over the whole change at once, then `waves - 1` waves of one pass per slice,
+ * so a larger change gets more passes.
+ */
+function huntPasses(review: NativeModel, waves: number, slices: NativeSlice[]): NativePass[] {
+	const pass: NativePass = { ...review, vendorPrompt: true, hunt: true };
 
-/** The passes of a hunt: every search method at once, then `waves - 1` smaller waves that look only for new bugs. */
-function huntPasses(review: NativeModel, waves: number): NativePass[] {
 	return Array.from({ length: waves }, (_, wave) =>
-		(wave ? LATER_METHODS : NATIVE_METHOD_IDS).map((method) => ({ ...review, vendorPrompt: true, method, wave }))
+		wave
+			? slices.map((slice) => ({ ...pass, slice, wave }))
+			: NATIVE_METHOD_IDS.map((method) => ({ ...pass, method, wave }))
 	).flat();
 }
 
@@ -123,15 +132,15 @@ function huntPasses(review: NativeModel, waves: number): NativePass[] {
  * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else the search methods of
  * `RECODER_NATIVE_HUNT` waves, else one per
  * `RECODER_NATIVE_LENSES` lens on the review model, else `RECODER_NATIVE_SAMPLES` identical passes on it, else, by
- * default, two exclusion passes.
+ * default, two exclusion passes. `slices` are the change's, for a hunt's later waves.
  */
-export function nativePasses(): NativePass[] {
+export function nativePasses(slices: NativeSlice[] = []): NativePass[] {
 	if (env.RECODER_NATIVE_ENSEMBLE.length)
 		return env.RECODER_NATIVE_ENSEMBLE.map((spec) => ({ ...specModel(spec), lens: spec.lens }));
 
 	const review = nativeModel(configForOrchestrator());
 
-	if (env.RECODER_NATIVE_HUNT) return huntPasses(review, env.RECODER_NATIVE_HUNT);
+	if (env.RECODER_NATIVE_HUNT) return huntPasses(review, env.RECODER_NATIVE_HUNT, slices);
 
 	if (env.RECODER_NATIVE_LENSES.length) return env.RECODER_NATIVE_LENSES.map((lens) => ({ ...review, lens }));
 
@@ -147,7 +156,7 @@ export function nativeSkeptic(passes: NativePass[]): NativeModel {
 	return spec ? specModel(spec) : passes[0];
 }
 
-/** Whether the passes differ by lens, method or model, so each one's coverage is its own and votes of 1 are normal. */
+/** Whether the passes differ by lens, method, slice or model, so each one's coverage is its own and votes of 1 are normal. */
 export function diversePasses(passes: NativePass[]): boolean {
-	return passes.some((pass) => pass.lens || pass.method || pass.config.model !== passes[0].config.model);
+	return passes.some((pass) => pass.lens || pass.hunt || pass.config.model !== passes[0].config.model);
 }

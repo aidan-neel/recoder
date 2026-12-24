@@ -1,5 +1,13 @@
 /** The ways a hunt pass can search a change (`RECODER_NATIVE_HUNT`), each finding bugs the others tend to miss. */
-export const NATIVE_METHOD_IDS = ['trace', 'contract', 'differential', 'state', 'probe', 'integration'] as const;
+export const NATIVE_METHOD_IDS = [
+	'trace',
+	'contract',
+	'differential',
+	'state',
+	'probe',
+	'integration',
+	'platform'
+] as const;
 
 export type NativeMethodId = (typeof NATIVE_METHOD_IDS)[number];
 
@@ -15,7 +23,9 @@ const BRIEFS: Record<NativeMethodId, string> = {
 	probe:
 		'Work by experiment. When the runtime is available, write small scripts in /notes/work that call the changed code with many inputs at once (a table of ordinary, boundary, malformed and combined-option cases), print the results, and compare them with what the API promises and with the same script against the base tree. When it is not, simulate the same table by hand. Report every surprising result that you can trace to a changed line.',
 	integration:
-		'Look at how the change meets the rest of the system: every other option, mode, subclass, adapter, platform, language version, export path, type declaration, serializer, cache key, configuration format and error handler that can combine with it. For each pair ask what happens when both are used together. Report combinations that crash, are silently ignored, give a wrong result, or no longer compile.'
+		'Look at how the change meets the rest of the system: every other option, mode, subclass, adapter, platform, language version, export path, type declaration, serializer, cache key, configuration format and error handler that can combine with it. For each pair ask what happens when both are used together. Report combinations that crash, are silently ignored, give a wrong result, or no longer compile.',
+	platform:
+		'Audit every use the changed lines make of something the change does not define: language and standard library functions, regular expression classes and flags, runtime and framework APIs, third-party packages, and helpers from elsewhere in the repository. For each one, take the arguments one at a time and state what that API does with exactly this value, including what an omitted or defaulted argument means, what it returns or throws at the edges, and what it consumes, closes or mutates. Then read the manifest and CI files for the oldest and newest versions the project supports and check that the call exists and behaves the same on each. Report every use whose real semantics differ from what the surrounding code assumes.'
 };
 
 /** The brief that sets one pass's search method, shown after the shared rules. */

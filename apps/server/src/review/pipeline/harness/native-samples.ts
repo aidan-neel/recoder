@@ -1,4 +1,5 @@
 import { findingKind, findingTier } from '@recoder/shared';
+import { mapLimit } from '../../../util/map-limit.js';
 import { extractJsonValue } from '../../../models/json-extract.js';
 import type { CandidateFinding } from '../consolidate.js';
 import { OutOfTimeError, TimedOutError } from '../../../models/llm/errors.js';
@@ -26,6 +27,9 @@ const SAMPLE_CLAIM = 0.5;
 
 /** How far apart, in lines of one file, two passes' reports of one bug may sit. */
 const SAMPLE_LINES = 10;
+
+/** How many passes of one wave run at once: each is a CLI process with its own sandbox. */
+const WAVE_PARALLEL = 7;
 
 /** One claim the passes raised: the candidate that speaks for it and every pass's report of it, one per vote. */
 export interface SampleCluster {
@@ -208,14 +212,18 @@ async function settleInWaves(
 		const earlier = answered.length ? answered.flatMap(({ candidates }) => candidates) : undefined;
 		const members = waves.flatMap((entry, index) => (entry === wave ? [index] : []));
 
-		const results = await Promise.allSettled(
-			members.map(async (index) => {
-				if (settled.length && calls.canRunPass?.() === false)
-					throw new Error('The review has no time or model call left to start it.');
+		const start = async (index: number) => {
+			if (settled.length && calls.canRunPass?.() === false)
+				throw new Error('The review has no time or model call left to start it.');
 
-				return runPass(index, waves.length, retry, calls, earlier);
-			})
-		);
+			return runPass(index, waves.length, retry, calls, earlier);
+		};
+
+		const results = await mapLimit(members, WAVE_PARALLEL, async (index) => {
+			const [result] = await Promise.allSettled([start(index)]);
+
+			return result;
+		});
 
 		calls.signal.throwIfAborted();
 		settled.push(...results);

@@ -23,6 +23,7 @@ import { nativeRetries } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
 import { runEnsemble } from './native-samples.js';
+import { nativeSlices } from './native-slices.js';
 import { anchoredInChange, applyNativeRepro, nativeRepros, verifyNativeRepro } from './native-verification.js';
 import { completeReview } from './summary.js';
 import { applyUnitResult } from './unit-result.js';
@@ -51,10 +52,6 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const revision = input.revision;
 	const signal = run.controller.signal;
 	const arm = nativeArm();
-	const passes = nativePasses();
-	const waves = passes.some((pass) => pass.wave) ? passes.map((pass) => pass.wave ?? 0) : undefined;
-	const hunt = passes.some((pass) => pass.method);
-	const skeptic = hunt || (passes.length > 1 && !waves) ? nativeSkeptic(passes) : null;
 
 	if (!revision)
 		throw new Error(`Native review requires a local checkout of the head commit. ${NATIVE_REVIEW_FALLBACK}`);
@@ -73,6 +70,11 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 	const patch = nativePatch(run.inventory);
 
 	if (!patch.files.length) return completeReview(run, consolidate(run));
+
+	const passes = nativePasses(nativeSlices(run.inventory, patch));
+	const waves = passes.some((pass) => pass.wave) ? passes.map((pass) => pass.wave ?? 0) : undefined;
+	const hunt = passes.some((pass) => pass.hunt);
+	const skeptic = hunt || (passes.length > 1 && !waves) ? nativeSkeptic(passes) : null;
 
 	const lenses = [...(input.lenses ?? LENSES.map((lens) => lens.id))];
 	const count = passes.length;
@@ -164,7 +166,7 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				await spendCall();
 
 				const outputLimit = compact ? arm.passOutputLimit : execution ? arm.execOutputLimit : undefined;
-				const followUp = earlier && exclusionTrailer(earlier);
+				const followUp = earlier || pass.slice ? exclusionTrailer(earlier ?? [], pass.slice) : undefined;
 
 				const { output, repros } = await pass.review(
 					{ ...call(pass), ...nativeRetries(run), prompt: prompts[index], outputLimit, execution, followUp },
