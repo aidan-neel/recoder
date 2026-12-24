@@ -20,19 +20,19 @@ function slicesOf(...files: string[]) {
 	return nativeSlices(inventory, nativePatch(inventory));
 }
 
-test('one long added hunk is cut into slices that cover every line once, and tests are left out', () => {
-	expect(slicesOf(added('src/a.ts', 300), added('tests/a.test.ts', 200))).toEqual([
-		['src/a.ts:1-100'],
-		['src/a.ts:101-200'],
-		['src/a.ts:201-300']
+test('one long added hunk is cut into slices that cover every line once, and tests and examples are left out', () => {
+	expect(slicesOf(added('src/a.ts', 150), added('tests/a.test.ts', 200), added('examples/a.ts', 90))).toEqual([
+		['src/a.ts:1-50'],
+		['src/a.ts:51-100'],
+		['src/a.ts:101-150']
 	]);
 });
 
 test('a huge change gets larger slices instead of losing its tail', () => {
-	const slices = slicesOf(added('src/a.ts', 3000));
+	const slices = slicesOf(added('src/a.ts', 3200));
 
-	expect(slices).toHaveLength(10);
-	expect(slices.at(-1)).toEqual(['src/a.ts:2701-3000']);
+	expect(slices).toHaveLength(16);
+	expect(slices.at(-1)).toEqual(['src/a.ts:3001-3200']);
 });
 
 test('a change that only removes a line still gets a slice at the place it was', () => {

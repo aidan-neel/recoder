@@ -5,10 +5,10 @@ import type { nativePatch } from './native-prompt.js';
 export type NativeSlice = string[];
 
 /** How many changed lines a slice holds: few enough that a pass can take them one statement at a time. */
-const SLICE_LINES = 120;
+const SLICE_LINES = 60;
 
 /** The most slices a change is cut into; a larger change gets larger slices, never a dropped tail. */
-const MAX_SLICES = 10;
+const MAX_SLICES = 16;
 
 /** One changed line's place on the head; a removed line sits where the next kept line is. */
 interface ChangedLine {
@@ -16,9 +16,17 @@ interface ChangedLine {
 	line: number;
 }
 
-/** The changed lines of the shipped code, in the patch's order: highest-risk files first, no tests, docs or lockfiles. */
+/** Folders of code that shows how to use the project and does not ship with it. */
+const EXAMPLES = /(?:^|\/)(?:examples?|demos?|samples?)\//i;
+
+/**
+ * The changed lines of the shipped code, in the patch's order: highest-risk files first, with no tests, docs, lockfiles
+ * or examples.
+ */
 function changedLines(inventory: ReviewInventory, { files }: ReturnType<typeof nativePatch>): ChangedLine[] {
-	const shipped = files.filter(({ classification }) => classification === 'source' || classification === 'config');
+	const shipped = files.filter(
+		({ classification, path }) => (classification === 'source' || classification === 'config') && !EXAMPLES.test(path)
+	);
 
 	return shipped.flatMap(({ path }) => {
 		const hunks = inventory.diffs.find((file) => file.path === path)?.hunks ?? [];
