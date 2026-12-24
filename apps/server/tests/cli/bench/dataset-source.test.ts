@@ -6,7 +6,7 @@ import { parseBenchArgs } from '../../../src/cli/bench/bench-args';
 import { datasetArchive } from '../../../src/cli/bench/dataset-files';
 import { remoteArchive } from '../../../src/cli/bench/dataset-source';
 
-const CENTRAL = 'https://central.recoder.dev';
+const CENTRAL = 'https://api.recoder.dev';
 const PINNED = '46755382d87779d66020e2a6f92dcba7d031bf53d5469f3af2afe52cdf41742f';
 
 let root: string;

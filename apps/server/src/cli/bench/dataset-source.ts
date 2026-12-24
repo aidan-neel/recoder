@@ -6,7 +6,7 @@ import { usageError } from '../exit.js';
 export const DATASET_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
 const DIGEST = /^[a-f0-9]{64}$/i;
-const DEFAULT_CENTRAL = 'https://central.recoder.dev';
+const DEFAULT_CENTRAL = 'https://api.recoder.dev';
 const MAX_DIGEST_FILE = 4096;
 
 /** Archive digests of published central releases, so a short name installs pinned bytes without `--sha256`. */
