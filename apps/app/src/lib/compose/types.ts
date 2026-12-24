@@ -52,7 +52,7 @@ export interface ComposeView {
 	 */
 	text: string;
 	setText: (text: string) => void;
-	/** How fast the review Enter starts runs: the standard review, or Spark. It holds for the visit. */
+	/** How the review Enter starts runs: Flash, Deep or Spark. It holds for the visit. */
 	speed: ReviewSpeed;
 	setSpeed: (speed: ReviewSpeed) => void;
 	/** Empties the field and lets go of the pick: once the page it started has opened. */

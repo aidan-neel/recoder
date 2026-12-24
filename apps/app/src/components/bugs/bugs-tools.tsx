@@ -1,12 +1,13 @@
 'use client';
 
-import { REVIEW_SPEED_PLANS } from '@recoder/shared';
+import { REVIEW_SPEED_PLANS, type ReviewSpeed } from '@recoder/shared';
 import { Button, Icon, Pill, Tooltip } from '@recoder/ui';
 
 import type { BugsView } from '@/lib/bugs/types';
 import { shortSha } from '@/lib/files/ref-label';
 import { useDetailsShown } from '@/lib/lens/details-shown';
 import { isLive } from '@/lib/run/run-phase';
+import { SPEED_ICON } from '@/lib/run/speed-icon';
 import type { RunView } from '@/lib/run/types';
 import { rejectWithToast } from '@/lib/shell/notify';
 import { useAction } from '@/lib/shell/use-action';
@@ -71,22 +72,25 @@ function CommitPill({ sha }: { sha: string }) {
 	);
 }
 
-/** Says a review was Spark, the fast one, so a person knows why it found less; what Spark leaves out on hover. */
-function SparkPill() {
-	const spark = REVIEW_SPEED_PLANS.spark;
+/** Says a review was Deep or Spark, so a person knows why it found more or less; what it trades on hover. */
+function SpeedPill({ speed }: { speed: ReviewSpeed }) {
+	const { label, description } = REVIEW_SPEED_PLANS[speed];
+	const icon = SPEED_ICON[speed];
+
+	if (!icon) return null;
 
 	return (
-		<Tooltip content={spark.description}>
+		<Tooltip content={description}>
 			<span tabIndex={0} className="flex">
-				<Pill icon={<Icon name="bolt" />}>{spark.label}</Pill>
+				<Pill icon={<Icon name={icon} />}>{label}</Pill>
 			</span>
 		</Tooltip>
 	);
 }
 
 /**
- * The facts of the review being shown, as badges: the commit it read, when it ran, its model, whether it was Spark,
- * and how long it took.
+ * The facts of the review being shown, as badges: the commit it read, when it ran, its model, whether it was Deep
+ * or Spark, and how long it took.
  */
 function ReviewFacts({ view }: { view: BugsView }) {
 	return (
@@ -98,7 +102,7 @@ function ReviewFacts({ view }: { view: BugsView }) {
 				</Pill>
 			) : null}
 			{view.modelLabel ? <Pill>{view.modelLabel}</Pill> : null}
-			{view.speed === 'spark' ? <SparkPill /> : null}
+			<SpeedPill speed={view.speed} />
 			{view.duration ? <Pill icon={<Icon name="timer" />}>{view.duration}</Pill> : null}
 		</span>
 	);

@@ -129,7 +129,7 @@ export interface BugsView {
 	/** `6m 40s`. */
 	duration: string | null;
 	modelLabel: string | null;
-	/** How fast the review ran: `spark` says why it may have found less. */
+	/** How the review ran: `deep` or `spark` says why it may have found more or less than Flash. */
 	speed: ReviewSpeed;
 	/** True when the forge takes comments and a token with write access is connected. */
 	canPost: boolean;

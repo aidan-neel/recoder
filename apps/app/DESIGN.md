@@ -373,7 +373,8 @@ It departs from the root `DESIGN.md` (apps/web) in six places:
   menu and the merge button, on every tab. It never leaves that place or
   changes its width (every label it can show sizes it, unseen): it reads
   where the review stands. It reads Review until a review has run and Review
-  again after; `r` presses it and its menu offers Spark. On a failed review
+  again after; `r` presses it and starts a Flash review, and its menu offers
+  Deep and Spark. On a failed review
   at the same head it reads Continue review and continues from where the
   review stopped. It is the region's primary, with its `r` keycap, while a
   review is the next step (none yet, cancelled, failed, out of date) and an
@@ -652,7 +653,8 @@ comment field. There is no second implementation.
   serves the Reviewer model and names the model; it opens a menu: the
   Reviewer and Subagent models (each opens the Settings model dialog) and the
   Reviewer effort. On New in Review mode the menu also holds the review's
-  speed, Standard or Spark, and Spark's bolt follows the name on the trigger.
+  speed, Flash, Deep or Spark, and the glyph of Deep or Spark follows the name
+  on the trigger.
   No route takes a model per message, so a pick saves to Settings at once;
   the menu only adds a line when the admin sets the member's models. The
   comment field has no models; the sample shows only the speed.

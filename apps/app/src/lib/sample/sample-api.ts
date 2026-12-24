@@ -101,7 +101,7 @@ function createSampleReviews(world: SampleWorld) {
 				source: 'github',
 				prTitle: pull.title,
 				prUrl: pull.url,
-				...(input.speed === 'spark' && { speed: input.speed }),
+				...(input.speed && input.speed !== 'standard' && { speed: input.speed }),
 				createdAt: at,
 				updatedAt: at
 			};

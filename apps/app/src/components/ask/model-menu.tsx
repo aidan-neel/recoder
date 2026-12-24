@@ -16,6 +16,7 @@ import {
 } from '@recoder/ui';
 
 import { useApi } from '@/lib/api/client';
+import { SPEED_ICON } from '@/lib/run/speed-icon';
 import type { ModelRole } from '@/lib/settings/model-options';
 import { useModelPicker, type ModelPickerView } from '@/lib/settings/use-model-picker';
 
@@ -71,7 +72,7 @@ function ModelMenu({ speed }: { speed?: SpeedChoice }) {
 					name={review.label.text}
 					agent={review.pick?.option?.agent}
 					label={speed ? `${models}, ${speedName(speed.speed)}` : `Models: ${models}`}
-					spark={speed?.speed === 'spark'}
+					speed={speed?.speed}
 				/>
 				<DropdownMenuContent align="end" side="top" className="composer-models-menu">
 					{ROLES.map((role) => (
@@ -113,7 +114,7 @@ function SpeedMenu({ choice }: { choice: SpeedChoice }) {
 
 	return (
 		<DropdownMenu>
-			<MenuTrigger name={name} label={`Review speed: ${name}`} spark={choice.speed === 'spark'} />
+			<MenuTrigger name={name} label={`Review speed: ${name}`} speed={choice.speed} />
 			<DropdownMenuContent align="end" side="top" className="composer-models-menu">
 				<SpeedItems choice={choice} />
 			</DropdownMenuContent>
@@ -128,18 +129,20 @@ interface MenuTriggerProps {
 	agent?: string;
 	/** The trigger's whole name for a screen reader. */
 	label: string;
-	/** Spark is chosen: its mark follows the name. */
-	spark: boolean;
+	/** The chosen speed, whose glyph follows the name; Flash has none. */
+	speed?: ReviewSpeed;
 }
 
 /** The quiet trigger in the composer's bar. */
-function MenuTrigger({ name, agent, label, spark }: MenuTriggerProps) {
+function MenuTrigger({ name, agent, label, speed }: MenuTriggerProps) {
+	const speedIcon = speed ? SPEED_ICON[speed] : null;
+
 	return (
 		<DropdownMenuTrigger>
 			<Button variant="quiet" className="composer-models" aria-label={label}>
 				{agent ? <AgentMark agent={agent} className="composer-models-mark" /> : null}
 				<span className="composer-models-name">{name}</span>
-				{spark ? <Icon name="bolt" className="composer-models-spark" /> : null}
+				{speedIcon ? <Icon name={speedIcon} className="composer-models-speed" /> : null}
 				<Icon name="expand_more" className="composer-models-chevron" />
 			</Button>
 		</DropdownMenuTrigger>
