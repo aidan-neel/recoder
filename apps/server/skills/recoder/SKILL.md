@@ -69,6 +69,8 @@ Never put secrets in these. With `--pull` the forge's title and body are used un
 
 Start with the default: `--budget low` runs one reviewer, up to 3 subagents and low effort. Verifiers run in every budget.
 
+- Pass `--deep` when the change is large (about 400 changed lines or more) or risky, or when the user asks for a deep review. It searches the change piece by piece, checks every bug, and finds about twice as many on large changes, for up to nine times the cost and about three times the time. A small change gains little from it. Without it a review is Flash, the default.
+- `--spark` is the quickest look: low effort, no subagents, no code run.
 - Raise it to `--budget medium` (2 or 3 reviewers, up to 8 subagents) for a large or risky change. `--budget high` runs 4 reviewers and up to 12 subagents and takes the longest.
 - Narrow it when the change is big and you care about one thing: `--lens correctness,security` runs only those lenses, `--skip-lens readability` drops one. `--include "src/api/**"` and `--exclude "**/*.test.ts"` limit the paths.
 - Leave the models alone unless the user names one. When they do, `recoder models -p` prints the ids this machine accepts; pass one as `--reviewer <id>` (the reviewers), `--worker <id>` (the subagents) or `--verifier <id>` (the verifiers, which follow the reviewers' model otherwise). Each applies to this run only.
