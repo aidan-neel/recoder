@@ -51,7 +51,8 @@ one after the other, with no skeptic:
   OpenCode (vLLM included) and Devin at the end of their one user prompt. OpenCode and Devin have no system prompt
   of their own to keep, so the vendor-prompt switch changes nothing for them.
 
-Setting `RECODER_NATIVE_SAMPLES`, `RECODER_NATIVE_LENSES` or `RECODER_NATIVE_ENSEMBLE` replaces the two passes.
+Setting `RECODER_NATIVE_HUNT`, `RECODER_NATIVE_SAMPLES`, `RECODER_NATIVE_LENSES` or `RECODER_NATIVE_ENSEMBLE` replaces
+the two passes.
 
 **RECODER_NATIVE_SAMPLES**: How many identical passes a whole-PR native review runs in place of the default two; a
 whole number from 1 to 6. `1` is one plain pass. With 2 or more passes, from samples, lenses or an ensemble:
@@ -96,6 +97,18 @@ into the run identity. A Spark review takes the same levers and passes; it only 
 - **RECODER_NATIVE_BASE**: On by default; `0` turns it off. Mounts the base tree read-only at `/base`, and at `/git` a fresh repository with two
   commits, `base` and `HEAD`, built from the two trees alone. The real object store is never mounted, so no other ref
   or commit is reachable.
+- **RECODER_NATIVE_HUNT**: How many waves of passes search the change; a whole number from 0 to 3. `0`, the default,
+  keeps the two passes above; `2` is the setting to use. A hunt finds more bugs for more money and time, and both grow
+  with the change:
+  - Two passes read the whole change at once, one tracing every statement and one comparing behavior with the base.
+  - Each later wave runs one pass per slice of about 60 changed lines of shipped code, 16 slices at most, seven passes
+    at a time. Every pass is told what the earlier waves found and reports only new bugs. Tests, docs, lockfiles and
+    examples are in no slice, but the first two passes still read them.
+  - A change of four or more slices ends with a sweep, one pass that searches by running the code.
+  - The passes also report leads they have not settled. Verifier calls then settle five claims each, with the skeptic's
+    model and sandbox, and drop every claim they do not confirm. A claim whose verifier call fails stays, unverified.
+  - The review's deadline grows by a minute per pass, and the last eight minutes are kept for the verifier.
+  - It overrides `RECODER_NATIVE_LENSES` and `RECODER_NATIVE_SAMPLES`; `RECODER_NATIVE_ENSEMBLE` overrides it.
 - **RECODER_NATIVE_LENSES**: A comma-separated subset of `logic`, `contracts` and `state`; unset or blank is none.
   Runs one pass per lens on the review model, each with a brief that names its primary focus. It overrides
   `RECODER_NATIVE_SAMPLES`.
