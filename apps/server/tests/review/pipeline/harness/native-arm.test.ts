@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { DEFAULT_CONTEXT_WINDOW } from '@recoder/shared';
+import { env } from '../../../../src/env';
 import { runLocked } from '../../../../src/models/llm/locked-models';
 import type { ModelConfig } from '../../../../src/models/models';
 import { nativeArm, nativePasses } from '../../../../src/review/pipeline/harness/native-arm';
@@ -35,4 +36,26 @@ test.each([
 	expect(first.wave).toBeUndefined();
 	expect(second).toMatchObject({ vendorPrompt: true, wave: 1 });
 	expect(second.config).toBe(first.config);
+});
+
+test('a hunt probes the whole change, reads every slice in each round, then sweeps the whole change once', () => {
+	const config = cli('claude-code', 'claude-opus-5-6');
+	const slices = [['src/a.ts:1-60'], ['src/a.ts:61-90']];
+
+	env.RECODER_NATIVE_HUNT = 2;
+
+	try {
+		const passes = runLocked({ orchestrator: config, subagent: config, verifier: config }, () => nativePasses(slices));
+
+		expect(passes.map(({ method, slice, wave }) => [wave, method ?? slice?.[0]])).toEqual([
+			[0, 'probe'],
+			[1, 'src/a.ts:1-60'],
+			[1, 'src/a.ts:61-90'],
+			[2, 'src/a.ts:1-60'],
+			[2, 'src/a.ts:61-90'],
+			[3, 'sweep']
+		]);
+	} finally {
+		env.RECODER_NATIVE_HUNT = 0;
+	}
 });

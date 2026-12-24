@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import { extractJsonValue } from '../../../models/json-extract.js';
+import { mapLimit } from '../../../util/map-limit.js';
 import { withNativeOutputRetry } from './native-output.js';
 import type { CandidateFinding } from '../consolidate.js';
 
 /** How many claims one verifier call settles: few enough that each is traced through the code on its own. */
 const BATCH = 5;
+
+/** How many verifier calls run at once: each has its own sandbox and copy of the repository. */
+const PARALLEL = 7;
 
 const verdictList = z.object({
 	verdicts: z
@@ -164,7 +168,7 @@ interface VerifierCalls {
 }
 
 /**
- * Settles every valid claim with independent verifier calls that run together, a few claims each. A call that fails
+ * Settles every valid claim with independent verifier calls, several at a time and a few claims each. A call that fails
  * leaves its own claims as they were.
  */
 export async function askVerifier(
@@ -174,27 +178,22 @@ export async function askVerifier(
 ): Promise<void> {
 	const pending = leads.filter(({ valid }) => valid);
 
-	const answers = await Promise.all(
-		verifierBatches(pending).map(async (batch) => {
-			const ids = batch.map(({ candidateId }) => candidateId);
+	const answers = await mapLimit(verifierBatches(pending), PARALLEL, async (batch) => {
+		const ids = batch.map(({ candidateId }) => candidateId);
 
-			try {
-				return await withNativeOutputRetry<VerifierVerdict[]>(
-					verifierPrompt(batch, pending, reach),
-					(prompt, decode) => calls.skeptic(prompt, decode),
-					(text) => parseVerifier(extractJsonValue(text), ids)
-				);
-			} catch (error) {
-				calls.signal.throwIfAborted();
+		try {
+			return await withNativeOutputRetry<VerifierVerdict[]>(
+				verifierPrompt(batch, pending, reach),
+				(prompt, decode) => calls.skeptic(prompt, decode),
+				(text) => parseVerifier(extractJsonValue(text), ids)
+			);
+		} catch (error) {
+			calls.signal.throwIfAborted();
+			calls.log(`Native verifier failed, so ${ids.join(', ')} stay: ${error instanceof Error ? error.message : error}`);
 
-				calls.log(
-					`Native verifier failed, so ${ids.join(', ')} stay: ${error instanceof Error ? error.message : error}`
-				);
-
-				return [];
-			}
-		})
-	);
+			return [];
+		}
+	});
 
 	for (const line of applyVerifier(pending, answers.flat())) calls.log(`Native verifier: ${line}`);
 }

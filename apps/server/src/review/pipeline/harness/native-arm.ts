@@ -2,7 +2,7 @@ import type { AgentAdapter } from '../../../agents/contract.js';
 import { env, type NativePassSpec } from '../../../env.js';
 import { configForModel, configForOrchestrator, type ModelConfig } from '../../../models/models.js';
 import type { NativeLensId } from './native-lenses.js';
-import { NATIVE_METHOD_IDS, type NativeMethodId } from './native-methods.js';
+import type { NativeMethodId } from './native-methods.js';
 import { nativeReviewer, type NativeReview } from './native-reviewer.js';
 import { NATIVE_COMMAND_TIMEOUT_SEC } from './native-paths.js';
 import type { NativeSlice } from './native-slices.js';
@@ -115,24 +115,24 @@ function exclusionPasses(review: NativeModel): NativePass[] {
 }
 
 /**
- * The passes of a hunt: every search method over the whole change at once, then `waves - 1` waves of one pass per slice,
- * so a larger change gets more passes.
+ * The passes of a hunt: one over the whole change that searches by running code, then `rounds` rounds of one pass per
+ * slice, so a larger change gets more passes, then one over the whole change for what the others missed. Each wave
+ * excludes the findings of the waves before it.
  */
-function huntPasses(review: NativeModel, waves: number, slices: NativeSlice[]): NativePass[] {
+function huntPasses(review: NativeModel, rounds: number, slices: NativeSlice[]): NativePass[] {
 	const pass: NativePass = { ...review, vendorPrompt: true, hunt: true };
 
-	return Array.from({ length: waves }, (_, wave) =>
-		wave
-			? slices.map((slice) => ({ ...pass, slice, wave }))
-			: NATIVE_METHOD_IDS.map((method) => ({ ...pass, method, wave }))
+	const reading = Array.from({ length: rounds }, (_, round) =>
+		slices.map((slice) => ({ ...pass, slice, wave: round + 1 }))
 	).flat();
+
+	return [{ ...pass, method: 'probe', wave: 0 }, ...reading, { ...pass, method: 'sweep', wave: rounds + 1 }];
 }
 
 /**
- * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else the search methods of
- * `RECODER_NATIVE_HUNT` waves, else one per
- * `RECODER_NATIVE_LENSES` lens on the review model, else `RECODER_NATIVE_SAMPLES` identical passes on it, else, by
- * default, two exclusion passes. `slices` are the change's, for a hunt's later waves.
+ * The passes a whole-PR native review runs: one per `RECODER_NATIVE_ENSEMBLE` entry, else a hunt of
+ * `RECODER_NATIVE_HUNT` rounds over the change's `slices`, else one per `RECODER_NATIVE_LENSES` lens on the review
+ * model, else `RECODER_NATIVE_SAMPLES` identical passes on it, else, by default, two exclusion passes.
  */
 export function nativePasses(slices: NativeSlice[] = []): NativePass[] {
 	if (env.RECODER_NATIVE_ENSEMBLE.length)
