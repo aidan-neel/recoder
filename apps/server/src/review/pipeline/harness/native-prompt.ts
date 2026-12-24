@@ -29,7 +29,7 @@ const EMPTY_INVITATION = 'Returning "findings":[] is expected when no concrete r
 const SETTLED_ONLY = 'Drop duplicates and unsupported speculation.';
 
 const REPORT_LEADS =
-	'An independent verifier with the same tools settles every report after you, so your job is to miss nothing: report each lead that has a concrete trigger and a plausible path to a wrong result, crash, leak, race, or broken contract, type or build, including rare inputs and low impact, and say in the body what you did not confirm. Give every distinct failure mode its own finding rather than one finding that lists several. Drop only exact duplicates, style, and leads the code itself refutes.';
+	'An independent verifier with the same tools settles every report after you, so your job is to miss nothing: report each lead that has a concrete trigger and a plausible path to a wrong result, crash, leak, race, or broken contract, type or build, including rare inputs and low impact, and say in the body what you did not confirm. Give every distinct failure mode its own finding rather than one finding that lists several. Drop only exact duplicates, leads the code itself refutes, and anything that is not a defect in shipped behavior: missing tests, style, naming, comments.';
 
 const DEEP_EMPTY = 'Check every changed hunk before answering; an empty list is correct only after that.';
 

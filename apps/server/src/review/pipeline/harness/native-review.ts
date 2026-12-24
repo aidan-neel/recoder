@@ -18,6 +18,7 @@ import { diversePasses, nativeArm, nativePasses, nativeSkeptic, type NativeModel
 import { exclusionLog, exclusionTrailer } from './native-exclusion.js';
 import { nativeLensBrief } from './native-lenses.js';
 import { nativeMethodBrief } from './native-methods.js';
+import { uncitedAsCorrectness } from './native-output.js';
 import { nativeRetries } from './native-reviewer.js';
 import { NATIVE_REVIEW_FALLBACK, runNativeCheck } from './native-sandbox.js';
 import { runScopedNativeReview } from './native-scoped-review.js';
@@ -180,13 +181,14 @@ async function reviewWholePr(run: ReviewRun, compact: boolean, execution: boolea
 				);
 
 				const start = run.candidates.length;
+				const findings = output.findings.map((finding) => uncitedAsCorrectness(finding, run));
 
 				applyUnitResult(
 					units[index],
 					run.assignments,
 					{ ...poolContext(run), subagentRequests: 0, onFinished: undefined },
 					pass.config.model,
-					output,
+					{ ...output, findings },
 					[]
 				);
 
