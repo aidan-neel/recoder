@@ -5,10 +5,6 @@
 	</picture>
 </h1>
 
-> **Recoder has been merged into [Scuttle](https://github.com/aidan-neel/scuttle) and sunset as a standalone repository.**
->
-> All active development on code reviews, Spark/Flash/Deep review modes, and automated PR reviews now lives natively inside Scuttle's **Reviews** workspace and **Settings → Reviews**. Existing `RECODER.md` and `.recoder/REVIEW.md` repository guidelines continue to work automatically in Scuttle. See [docs/SUNSET.md](docs/SUNSET.md) for migration details.
-
 A self-hosted pull request reviewer.
 
 ![Recoder](assets/screenshot.png)
